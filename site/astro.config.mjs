@@ -6,12 +6,8 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "fartex",
-      description: "Open-source incident response, run on your own machine.",
-      sidebar: [
-        { label: "Quick start", slug: "quick-start" },
-        { label: "How it works", slug: "how-it-works" },
-        { label: "Status", slug: "status" },
-      ],
+      description: "Open-source, defensive AI agents for incident response.",
+      pagefind: false,
     }),
   ],
 });
