@@ -1,0 +1,8 @@
+.git
+node_modules
+**/node_modules
+research_notes
+reports
+.fartex
+dist
+**/dist

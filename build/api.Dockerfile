@@ -1,0 +1,56 @@
+# Stages: testsrc, test, dbtest, portal, build, runtime.
+#
+# Database tests need a real PostgreSQL 17. `docker build` cannot join a Docker
+# network, so run them from the dbtest image. Use a throwaway network and a
+# throwaway database container, and remove both when you are done:
+#
+#   docker network create fartex-test-net
+#   docker run -d --name fartex-test-pg --network fartex-test-net \
+#     -e POSTGRES_USER=fartex -e POSTGRES_PASSWORD=testpw -e POSTGRES_DB=fartex postgres:17.12
+#   # wait until: docker exec fartex-test-pg pg_isready -h 127.0.0.1 -U fartex -d fartex
+#   docker build -f build/api.Dockerfile --target dbtest -t fartex-api-dbtest:dev .
+#   docker run --rm --network fartex-test-net \
+#     -e FARTEX_TEST_DB_URL='postgresql://fartex:testpw@fartex-test-pg:5432/fartex?sslmode=disable' \
+#     fartex-api-dbtest:dev
+#   docker rm -f fartex-test-pg && docker network rm fartex-test-net
+#
+# Without FARTEX_TEST_DB_URL the database tests skip with a clear message.
+
+FROM golang:1.25.5-bookworm AS testsrc
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+
+FROM testsrc AS test
+RUN go vet ./... && go test ./...
+
+FROM testsrc AS dbtest
+CMD ["go", "test", "./...", "-count=1", "-p", "1"]
+
+FROM node:22.16.0-bookworm-slim AS portal
+WORKDIR /src/web/portal
+ENV CI=true
+COPY web/portal/package.json web/portal/package-lock.json ./
+RUN npm ci
+COPY web/portal/ ./
+RUN npm test && npm run build
+
+FROM test AS build
+ARG VERSION=dev
+RUN mkdir -p /out /out/data/evidence && CGO_ENABLED=0 go build -trimpath \
+    -ldflags "-s -w -X github.com/oguzhanf/fartex/internal/version.Version=${VERSION}" \
+    -o /out/fartex-api ./cmd/fartex-api
+
+FROM scratch AS runtime
+WORKDIR /app
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/fartex-api /app/fartex-api
+COPY --from=portal /src/web/portal/dist/ /app/portal/
+# The evidence directory is created here and owned by the runtime user. Docker
+# copies this ownership into a new named volume on first use, so the non-root
+# user can write to a fresh /data/evidence volume.
+COPY --from=build --chown=65532:65532 /out/data /data
+USER 65532:65532
+EXPOSE 7780
+ENTRYPOINT ["/app/fartex-api"]

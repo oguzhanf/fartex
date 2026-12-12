@@ -1,0 +1,54 @@
+services:
+  ledger:
+    image: postgres:17.12
+    # PostgreSQL starts as root, fixes the ownership of its data directory and
+    # drops to its own user. These are the only capabilities it gets back.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql
+    environment:
+      POSTGRES_USER: fartex
+      POSTGRES_DB: fartex
+      POSTGRES_PASSWORD: ${FARTEX_DB_PASSWORD:?Database password is required}
+    volumes:
+      - fartex-ledger:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fartex", "-d", "fartex"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  api:
+    image: fartex-api:${FARTEX_VERSION:?Fartex version is required}
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    depends_on:
+      ledger:
+        condition: service_healthy
+    environment:
+      FARTEX_DB_URL: postgresql://fartex:${FARTEX_DB_PASSWORD:?Database password is required}@ledger:5432/fartex?sslmode=disable
+      FARTEX_EVIDENCE_DIR: /data/evidence
+    volumes:
+      - fartex-evidence:/data/evidence
+    ports:
+      - "127.0.0.1:${FARTEX_PORT:?Portal port is required}:7780"
+    healthcheck:
+      test: ["CMD", "/app/fartex-api", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  fartex-ledger:
+    name: fartex-ledger
+  fartex-evidence:
+    name: fartex-evidence

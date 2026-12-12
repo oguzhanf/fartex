@@ -1,0 +1,9 @@
+.fartex/
+dist/
+site-dist/
+node_modules/
+web/portal/dist/
+site/dist/
+site/.astro/
+
+.private/

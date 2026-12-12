@@ -1,0 +1,99 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/oguzhanf/fartex/internal/auth"
+)
+
+const linkInvalidMessage = "This sign-in link has expired or was already used. Run: fartex login-link"
+
+func (s *Server) registerRoutes() {
+	rt := &s.routes
+	// Public routes. Only login also needs the request header.
+	rt.add("GET", "/healthz", true, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	rt.add("GET", "/readyz", true, s.ready)
+	rt.add("GET", "/api/v1/status", true, s.status)
+	rt.add("POST", "/api/v1/session/login", true, s.login)
+
+	// Everything else needs a session.
+	rt.add("GET", "/api/v1/session", false, s.getSession)
+	rt.add("POST", "/api/v1/session/logout", false, s.logout)
+
+	rt.add("GET", "/api/v1/cases", false, s.listCases)
+	rt.add("POST", "/api/v1/cases", false, s.createCase)
+	rt.add("GET", "/api/v1/cases/{id}", false, s.getCase)
+	rt.add("GET", "/api/v1/cases/{id}/evidence", false, s.listEvidence)
+	rt.add("POST", "/api/v1/cases/{id}/evidence", false, s.uploadEvidence)
+	rt.add("GET", "/api/v1/cases/{id}/findings", false, s.listFindings)
+	rt.add("GET", "/api/v1/cases/{id}/events", false, s.streamEvents)
+	rt.add("GET", "/api/v1/evidence/{id}", false, s.getEvidence)
+	rt.add("GET", "/api/v1/evidence/{id}/custody", false, s.getCustody)
+	rt.add("GET", "/api/v1/evidence/{id}/content", false, s.getEvidenceContent)
+	rt.add("GET", "/api/v1/findings/{id}", false, s.getFinding)
+}
+
+func (s *Server) sessionCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     auth.CookieName,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	}
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if s.backend.Auth == nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "Sign-in is not available yet. Try again shortly.")
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", `Send a JSON body like {"token": "<token from the sign-in link>"}.`)
+		return
+	}
+	sessionToken, _, err := s.backend.Auth.Login(r.Context(), body.Token)
+	switch {
+	case errors.Is(err, auth.ErrLinkInvalid):
+		writeError(w, http.StatusUnauthorized, "link_invalid", linkInvalidMessage)
+		return
+	case err != nil:
+		log.Printf("sign-in failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal", "Sign-in failed. Check that the database is running and try again.")
+		return
+	}
+	http.SetCookie(w, s.sessionCookie(sessionToken, int(auth.SessionTTL/time.Second)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	session := sessionFrom(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"operator":   map[string]string{"id": session.Operator.ID, "name": session.Operator.Name},
+		"expires_at": session.ExpiresAt.UTC().Format(time.RFC3339),
+	})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(auth.CookieName); err == nil {
+		if err := s.backend.Auth.Logout(r.Context(), cookie.Value); err != nil {
+			log.Printf("sign-out failed: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal", "Sign-out failed. Try again.")
+			return
+		}
+	}
+	http.SetCookie(w, s.sessionCookie("", -1))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}

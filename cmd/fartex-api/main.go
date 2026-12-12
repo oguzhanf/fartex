@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/oguzhanf/fartex/internal/api"
+	"github.com/oguzhanf/fartex/internal/auth"
+	"github.com/oguzhanf/fartex/internal/evidence"
+	"github.com/oguzhanf/fartex/internal/ledger"
+)
+
+const (
+	databaseStartupTimeout = 60 * time.Second
+	databaseRetryInterval  = 2 * time.Second
+	shutdownTimeout       = 5 * time.Second
+)
+
+func main() {
+	log.SetFlags(0)
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := api.Healthcheck(context.Background(), envOrDefault("FARTEX_LISTEN", "0.0.0.0:7780")); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "login-link" {
+		if err := loginLink(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx)
+	stop()
+	if err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	startedAt := time.Now()
+	databaseURL := os.Getenv("FARTEX_DB_URL")
+	if databaseURL == "" {
+		return errors.New("The database connection is missing. Start Fartex with the launcher to set FARTEX_DB_URL.")
+	}
+	database, err := ledger.Open(ctx, databaseURL)
+	if err != nil {
+		return errors.New("The database connection settings are invalid. Restart Fartex with the launcher.")
+	}
+	defer database.Close()
+
+	listener, err := net.Listen("tcp", envOrDefault("FARTEX_LISTEN", "0.0.0.0:7780"))
+	if err != nil {
+		return errors.New("Fartex could not open its listening address. Check that the address is valid and the port is available.")
+	}
+	defer listener.Close()
+
+	store, err := evidence.NewStore(envOrDefault("FARTEX_EVIDENCE_DIR", "/data/evidence"))
+	if err != nil {
+		return errors.New("Fartex could not open its evidence directory. Check that the evidence volume is mounted and writable, and that FARTEX_EVIDENCE_DIR is correct.")
+	}
+
+	handler := api.NewServer(database, envOrDefault("FARTEX_PORTAL_DIR", "/app/portal"), startedAt)
+	handler.SetAllowedHosts(api.ParseAllowedHosts(os.Getenv("FARTEX_ALLOWED_HOSTS")))
+	handler.SetBackend(api.Backend{
+		Auth:     &auth.Service{Store: database},
+		Ledger:   database,
+		Evidence: store,
+	})
+	// These limits suit small requests. The routes that stream (event stream,
+	// uploads and downloads of evidence) replace them with per-route deadlines.
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	defer shutDown(server)
+	startupCtx, cancelStartup := context.WithCancel(ctx)
+	defer cancelStartup()
+
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(listener) }()
+	bootstrapDone := make(chan error, 1)
+	go func() { bootstrapDone <- bootstrap(startupCtx, database, handler) }()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-serverDone:
+			if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
+				return nil
+			}
+			return errors.New("Fartex could not keep serving requests. Restart Fartex and check that its port is available.")
+		case err := <-bootstrapDone:
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			bootstrapDone = nil
+		}
+	}
+}
+
+func bootstrap(ctx context.Context, database *ledger.DB, handler *api.Server) error {
+	if err := waitForDatabase(ctx, database); err != nil {
+		return errors.New("Fartex could not reach the database within 60 seconds. Check that the database is running and restart Fartex.")
+	}
+	schemaVersion, err := ledger.LatestSchemaVersion()
+	if err != nil {
+		return errors.New("Fartex could not read the ledger migrations. Rebuild the Fartex API image.")
+	}
+	if _, err := ledger.Migrate(ctx, database.Pool); err != nil {
+		return errors.New("Fartex could not apply the ledger migrations. Check that the database is running and its account can update the schema.")
+	}
+	// Expired sign-in links and ended sessions are of no use. A failure here is
+	// not fatal: the rows are harmless, and the next start tries again.
+	if links, sessions, err := database.PurgeExpired(ctx, time.Now().UTC()); err != nil {
+		log.Printf("Fartex could not remove expired sign-in links and sessions: %v", err)
+	} else if links+sessions > 0 {
+		log.Printf("Fartex removed %d expired sign-in links and %d ended sessions.", links, sessions)
+	}
+	handler.MarkMigrationsApplied(schemaVersion)
+	return nil
+}
+
+func waitForDatabase(ctx context.Context, database *ledger.DB) error {
+	ctx, cancel := context.WithTimeout(ctx, databaseStartupTimeout)
+	defer cancel()
+	ticker := time.NewTicker(databaseRetryInterval)
+	defer ticker.Stop()
+
+	for ctx.Err() == nil {
+		attempt, cancelAttempt := context.WithTimeout(ctx, databaseRetryInterval)
+		err := database.Ping(attempt)
+		cancelAttempt()
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+	return ctx.Err()
+}
+
+func shutDown(server *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		_ = server.Close()
+	}
+}
+
+func envOrDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+// loginLink creates a sign-in link and prints only its token on standard
+// output. The launcher builds the URL from it. Nothing else goes to standard
+// output, and the token is never logged.
+func loginLink(ctx context.Context) error {
+	databaseURL := os.Getenv("FARTEX_DB_URL")
+	if databaseURL == "" {
+		return errors.New("The database connection is missing. Run this command inside the Fartex api container.")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	database, err := ledger.Open(ctx, databaseURL)
+	if err != nil {
+		return errors.New("The database connection settings are invalid. Restart Fartex with the launcher.")
+	}
+	defer database.Close()
+	token, err := (&auth.Service{Store: database}).NewLoginLink(ctx)
+	if err != nil {
+		return errors.New("Fartex could not create a sign-in link. Check that Fartex is running and ready, then try again.")
+	}
+	fmt.Println(token)
+	return nil
+}
