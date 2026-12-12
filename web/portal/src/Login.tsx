@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { Mark } from "./Icons";
 import { parseToken, replaceTo } from "./route";
 import { redeemToken } from "./session";
 import { ErrorLine } from "./ui";
@@ -32,6 +33,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   };
 
   useEffect(() => {
+    document.title = "Sign in - fartex";
     const token = parseToken(window.location.hash);
     if (!token || posted.has(token)) return;
     posted.add(token);
@@ -40,41 +42,37 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   }, []);
 
   return (
-    <main>
-      <h1>Sign in</h1>
-      {busy && <p role="status">Signing in...</p>}
-      {error && <ErrorLine message={error} />}
-      <p>
-        Run <code>fartex login-link</code> in a terminal. Open the link it
-        prints, or paste it below. A link works once and expires after 10
-        minutes.
-      </p>
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const t = parseToken(pasted);
-          if (!t) {
-            setError("That is not a sign-in link. Run: fartex login-link");
-            return;
-          }
-          setPasted("");
-          signIn(t);
-        }}
-      >
-        <label htmlFor="link">Sign-in link</label>
-        <input
-          id="link"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={pasted}
-          onChange={(e) => setPasted(e.target.value)}
-        />
-        <button type="submit" disabled={busy || pasted.trim() === ""}>
-          Sign in
-        </button>
-      </form>
+    <main className="login">
+      <div className="login-card">
+        <div className="login-brand">
+          <Mark />
+          <span className="brand-name">fartex</span>
+        </div>
+        <h1>Sign in</h1>
+        {busy && <p role="status">Signing in...</p>}
+        {error && <ErrorLine message={error} />}
+        <p>
+          Run <code>fartex login-link</code> in a terminal. Open the link it prints, or paste it below. A link works once and expires after 10 minutes.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const t = parseToken(pasted);
+            if (!t) {
+              setError("That is not a sign-in link. Run: fartex login-link");
+              return;
+            }
+            setPasted("");
+            signIn(t);
+          }}
+        >
+          <label htmlFor="link">Sign-in link</label>
+          <input id="link" className="field" type="password" autoComplete="off" spellCheck={false} value={pasted} onChange={(e) => setPasted(e.target.value)} />
+          <button type="submit" className="btn primary" disabled={busy || pasted.trim() === ""}>
+            Sign in
+          </button>
+        </form>
+      </div>
     </main>
   );
 }

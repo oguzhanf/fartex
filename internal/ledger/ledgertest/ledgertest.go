@@ -28,7 +28,13 @@ const SkipMessage = "FARTEX_TEST_DB_URL is not set, so this database test is ski
 // Open returns a ledger with all migrations applied in a fresh schema. The
 // schema is dropped when the test ends. The test is skipped when
 // FARTEX_TEST_DB_URL is unset.
-func Open(t testing.TB) *ledger.DB {
+func Open(t testing.TB) *ledger.DB { return open(t, true) }
+
+// OpenUnmigrated returns the owner pool on a fresh, empty schema. It is for tests
+// that build an older schema and upgrade it.
+func OpenUnmigrated(t testing.TB) *ledger.DB { return open(t, false) }
+
+func open(t testing.TB, migrate bool) *ledger.DB {
 	t.Helper()
 	url := os.Getenv("FARTEX_TEST_DB_URL")
 	if url == "" {
@@ -70,8 +76,17 @@ func Open(t testing.TB) *ledger.DB {
 		_, _ = admin.Exec(dropCtx, "DROP SCHEMA "+schema+" CASCADE")
 		admin.Close(dropCtx)
 	})
+	if !migrate {
+		return &ledger.DB{Pool: pool}
+	}
 	if _, err := ledger.Migrate(ctx, pool); err != nil {
 		t.Fatalf("migrate the test schema: %v", err)
 	}
-	return &ledger.DB{Pool: pool}
+	owner := &ledger.DB{Pool: pool}
+	if role := os.Getenv("FARTEX_TEST_AS_ROLE"); role != "" {
+		// Run an existing suite as a service role: used once to find out what a
+		// role really needs. Setup that writes what the role may not write fails.
+		return RolesFor(t, owner).as(role)
+	}
+	return owner
 }

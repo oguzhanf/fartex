@@ -1,0 +1,17 @@
+# DEVELOPMENT AND TESTS ONLY. This file is not part of Fartex. The launcher does
+# not embed it, copy it or start it.
+#
+# It shortens the overall deadline of a collection, so that a test of the
+# deadline does not wait for about 50 minutes. The collector reads
+# FARTEX_TEST_DEADLINE_SECONDS only in this mode (see cmd/fartex-collector) and
+# sets the wait allowance, the grace and the timeout cap to that many seconds
+# each. The deadline of a collection is then three times that value after the
+# time it was requested. It works only in a collector image that was built with
+# the test hooks (build/collector.Dockerfile --build-arg GOTAGS=fartextest); the
+# normal image ignores the variable. The kit file never sets it. Add this file to the same
+# compose command as dev-endpoint.yaml and run `up -d collector` to apply it;
+# run `up -d collector` again without this file to go back.
+services:
+  collector:
+    environment:
+      FARTEX_TEST_DEADLINE_SECONDS: "20"

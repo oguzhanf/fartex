@@ -7,11 +7,15 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build && node scripts/check-size.mjs",
+    "check:size": "node scripts/check-size.mjs"
   },
   "dependencies": {
+    "graphology": "0.26.0",
+    "graphology-types": "0.24.8",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "sigma": "3.0.3"
   },
   "devDependencies": {
     "@types/react": "18.3.32",

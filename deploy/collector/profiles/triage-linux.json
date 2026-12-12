@@ -1,0 +1,26 @@
+{
+  "id": "triage-linux",
+  "title": "Linux triage",
+  "description": "Copies the main system logs and account files and lists running processes, network connections and cron jobs. Files are stored as evidence with their hashes.",
+  "os": "linux",
+  "order": 2,
+  "artifacts": [
+    "Generic.Collectors.File",
+    "Linux.Sys.Pslist",
+    "Linux.Network.Netstat",
+    "Linux.Sys.Crontab"
+  ],
+  "tables": ["Linux.Sys.Pslist", "Linux.Network.Netstat", "Linux.Sys.Crontab"],
+  "parameters": {
+    "Generic.Collectors.File": {
+      "Root": "/",
+      "collectionSpec": "Glob\n/etc/passwd\n/etc/group\n/etc/hosts\n/etc/hostname\n/etc/os-release\n/etc/crontab\n/var/log/auth.log*\n/var/log/secure*\n/var/log/syslog*\n/var/log/messages*\n/var/log/audit/audit.log*\n/root/.bash_history\n/home/*/.bash_history\n"
+    }
+  },
+  "limits": {
+    "timeout_seconds": 900,
+    "max_bytes": 1073741824,
+    "cpu_percent": 25,
+    "max_files": 10000
+  }
+}

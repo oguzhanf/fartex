@@ -16,7 +16,8 @@
 #
 # Without FARTEX_TEST_DB_URL the database tests skip with a clear message.
 
-FROM golang:1.25.5-bookworm AS testsrc
+# golang:1.26.12-bookworm, held by the digest of its multi-platform index.
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS testsrc
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -36,9 +37,12 @@ RUN npm ci
 COPY web/portal/ ./
 RUN npm test && npm run build
 
-FROM test AS build
+# Built from the sources alone, not from the test stage: a release image is not a
+# by-product of a test run. Run the test stage when you want the tests.
+FROM testsrc AS build
 ARG VERSION=dev
-RUN mkdir -p /out /out/data/evidence && CGO_ENABLED=0 go build -trimpath \
+ARG GOTAGS=
+RUN mkdir -p /out /out/data/evidence && CGO_ENABLED=0 go build -trimpath -tags "${GOTAGS}" \
     -ldflags "-s -w -X github.com/oguzhanf/fartex/internal/version.Version=${VERSION}" \
     -o /out/fartex-api ./cmd/fartex-api
 

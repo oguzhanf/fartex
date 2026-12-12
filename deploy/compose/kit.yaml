@@ -1,6 +1,23 @@
+# The Fartex kit file. `fartex up` copies it to the state directory and starts it
+# with Docker Compose.
+#
+# Passwords are files, never environment variables. The launcher writes one file
+# for each database account into <state directory>/secrets, and Compose gives
+# each service only the file that it needs, at /run/secrets/<name>. An
+# environment variable can be read by every process of the container and shows in
+# `docker inspect`; a file in /run/secrets cannot be seen there.
+#
+# Every long-running service restarts unless it was stopped, runs a small init
+# process (it reaps the children and passes on signals), and has a limit on the
+# number of processes. Every tmpfs has a size and is mounted noexec, nosuid and
+# nodev. The one-shot steps (ledger-init, collector-init) never restart.
 services:
   ledger:
-    image: postgres:17.12
+    # postgres:17.12, held by the digest of its multi-platform index.
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    restart: unless-stopped
+    init: true
+    pids_limit: 512
     # PostgreSQL starts as root, fixes the ownership of its data directory and
     # drops to its own user. These are the only capabilities it gets back.
     cap_drop: [ALL]
@@ -9,14 +26,25 @@ services:
       - no-new-privileges:true
     read_only: true
     tmpfs:
-      - /tmp
-      - /run/postgresql
+      - /tmp:size=64m,noexec,nosuid,nodev
+      - /run/postgresql:size=16m,noexec,nosuid,nodev
     environment:
       POSTGRES_USER: fartex
       POSTGRES_DB: fartex
-      POSTGRES_PASSWORD: ${FARTEX_DB_PASSWORD:?Database password is required}
+      # The owner account. Only the database image and ledger-init know its
+      # password; no service of Fartex connects as the owner.
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner
+    secrets:
+      - db_owner
     volumes:
       - fartex-ledger:/var/lib/postgresql/data
+    # The ledger is also on the detect network, so the detection service reaches
+    # it and nothing else, and on the agents network, so the investigator service
+    # reaches it and nothing else.
+    networks:
+      - default
+      - detect
+      - agents_db
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fartex", "-d", "fartex"]
       interval: 2s
@@ -24,8 +52,17 @@ services:
       retries: 30
       start_period: 5s
 
-  api:
+  # The one-shot step that makes the ledger ready: it connects as the owner,
+  # applies the schema migrations (which create the four service accounts and
+  # grant each only what its service needs), and sets the password of each service
+  # account from its secret file. It runs at every start and can run again. It is
+  # the only part of Fartex that holds the owner password and the only one that
+  # changes the schema. It uses the api image. The api, collector and detect
+  # services start after it has ended with success.
+  ledger-init:
     image: fartex-api:${FARTEX_VERSION:?Fartex version is required}
+    command: ["migrate"]
+    restart: "no"
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -34,10 +71,45 @@ services:
       ledger:
         condition: service_healthy
     environment:
-      FARTEX_DB_URL: postgresql://fartex:${FARTEX_DB_PASSWORD:?Database password is required}@ledger:5432/fartex?sslmode=disable
+      FARTEX_DB_OWNER_URL: postgresql://fartex@ledger:5432/fartex?sslmode=disable
+      FARTEX_DB_OWNER_PASSWORD_FILE: /run/secrets/db_owner
+      FARTEX_ROLE_PASSWORD_FILE_API: /run/secrets/db_api
+      FARTEX_ROLE_PASSWORD_FILE_COLLECTOR: /run/secrets/db_collector
+      FARTEX_ROLE_PASSWORD_FILE_DETECT: /run/secrets/db_detect
+      FARTEX_ROLE_PASSWORD_FILE_AGENTS: /run/secrets/db_agents
+    secrets:
+      - db_owner
+      - db_api
+      - db_collector
+      - db_detect
+      - db_agents
+
+  api:
+    image: fartex-api:${FARTEX_VERSION:?Fartex version is required}
+    restart: unless-stopped
+    init: true
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    depends_on:
+      ledger:
+        condition: service_healthy
+      ledger-init:
+        condition: service_completed_successfully
+    environment:
+      FARTEX_DB_URL: postgresql://fartex_api@ledger:5432/fartex?sslmode=disable
+      FARTEX_DB_PASSWORD_FILE: /run/secrets/db_api
       FARTEX_EVIDENCE_DIR: /data/evidence
+      # Non-secret model status that the launcher writes (see model-status in the
+      # state directory). The api reads it to show which model is connected.
+      FARTEX_MODEL_STATUS_DIR: /run/fartex-model
+    secrets:
+      - db_api
     volumes:
       - fartex-evidence:/data/evidence
+      - ./model-status:/run/fartex-model:ro
     ports:
       - "127.0.0.1:${FARTEX_PORT:?Portal port is required}:7780"
     healthcheck:
@@ -47,8 +119,295 @@ services:
       retries: 30
       start_period: 5s
 
+  # The one-shot step that prepares Velociraptor: the server configuration, the
+  # client configuration and the API identities. It is the only fartex service
+  # that mounts the Velociraptor volumes writable, and it exits when it is done.
+  # The long-running collector, which handles the files that endpoints send, does
+  # not have those volumes. It uses the same image as the collector. It has no
+  # database password.
+  collector-init:
+    image: fartex-collector:${FARTEX_VERSION:?Fartex version is required}
+    command: ["bootstrap"]
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    environment:
+      FARTEX_ENDPOINT_URL: https://${FARTEX_ENDPOINT_ADDRESS:-velociraptor}:8000/
+    volumes:
+      - fartex-vr-config:/vr-config
+      - fartex-vr-data:/vr-data
+      - fartex-collector-keys:/vr-keys
+      - fartex-vr-client:/vr-client
+
+  # Velociraptor, the collection server. It is not published on the host: only
+  # the collector reaches its API (port 8001) and the endpoints reach its
+  # frontend (port 8000), and that only when `fartex up --endpoint-address` was
+  # given (see endpoint.yaml). It starts after collector-init has finished,
+  # because that step writes its configuration and users and Velociraptor reads
+  # its users only at start. The image is the official one, pinned by digest. It
+  # has no database password.
+  velociraptor:
+    image: ghcr.io/velocidex/velociraptor-server:0.77.4@sha256:cc6b012eadea16d21b9e3ab9cc13dad81396f66be4e344aad3fe8efd53b20756
+    restart: unless-stopped
+    init: true
+    pids_limit: 512
+    # The image's own entrypoint creates an administrator with a known password.
+    entrypoint: ["/bin/velociraptor"]
+    command: ["--config", "/vr-config/server.config.yaml", "frontend"]
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    depends_on:
+      collector-init:
+        condition: service_completed_successfully
+    volumes:
+      - fartex-vr-config:/vr-config:ro
+      - fartex-vr-data:/vr-data
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':8000 '"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  # The collection service. It reads the Velociraptor API keys (read-only; the
+  # init step wrote them) and stores what the endpoints send as evidence. It has
+  # no access to the server configuration, the server data or the client
+  # configuration. It does not publish a port. It connects to the ledger as the
+  # account fartex_collector, which can write endpoints, collections and the
+  # evidence that it stores, and cannot read sign-in sessions or write findings.
+  collector:
+    image: fartex-collector:${FARTEX_VERSION:?Fartex version is required}
+    restart: unless-stopped
+    init: true
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    depends_on:
+      ledger:
+        condition: service_healthy
+      ledger-init:
+        condition: service_completed_successfully
+      collector-init:
+        condition: service_completed_successfully
+    environment:
+      FARTEX_DB_URL: postgresql://fartex_collector@ledger:5432/fartex?sslmode=disable
+      FARTEX_DB_PASSWORD_FILE: /run/secrets/db_collector
+      FARTEX_EVIDENCE_DIR: /data/evidence
+    secrets:
+      - db_collector
+    volumes:
+      - fartex-collector-keys:/vr-keys:ro
+      - fartex-evidence:/data/evidence
+    healthcheck:
+      test: ["CMD", "/app/fartex-collector", "healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 5s
+
+  # The detection service. It parses event logs from evidence with a program that
+  # fartex does not write, so it gets the least it can work with. It mounts the
+  # evidence volume read only. It has no published port. It is on the detect
+  # network only, an internal network that holds the ledger and this service and
+  # has no route out. Its scratch folder is a size-limited tmpfs, private to the
+  # service; a copy of the event log is made there for the engine and removed after
+  # each run. The scratch size and the memory limit follow from the largest file
+  # that is analysed (1 GiB) and the engine memory limit (2 GiB):
+  #   1 GiB of scratch + 2 GiB of engine + room for the service = 3.5 GiB.
+  # It connects to the ledger as the account fartex_detect, which can read
+  # evidence and write detection results, and nothing else: it cannot read the
+  # sign-in sessions and it cannot change custody records. Chainsaw runs as the
+  # same user as the service and could read the password file; a stolen password
+  # gives the rights of that account and no more. Its CPU use is limited
+  # (FARTEX_DETECT_CPUS in compose.env).
+  detect:
+    image: fartex-detect:${FARTEX_VERSION:?Fartex version is required}
+    restart: unless-stopped
+    init: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+      - /scratch:size=1152m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+    mem_limit: 3584m
+    memswap_limit: 3584m
+    pids_limit: 256
+    cpus: ${FARTEX_DETECT_CPUS:-4}
+    depends_on:
+      ledger:
+        condition: service_healthy
+      ledger-init:
+        condition: service_completed_successfully
+    environment:
+      FARTEX_DB_URL: postgresql://fartex_detect@ledger:5432/fartex?sslmode=disable
+      FARTEX_DB_PASSWORD_FILE: /run/secrets/db_detect
+      FARTEX_EVIDENCE_DIR: /data/evidence
+      FARTEX_SCRATCH_DIR: /scratch
+    secrets:
+      - db_detect
+    volumes:
+      - fartex-evidence:/data/evidence:ro
+    networks:
+      - detect
+    healthcheck:
+      test: ["CMD", "/app/fartex-detect", "healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 5s
+
+  # The model gateway (M1d). It is the only service that holds a model credential
+  # and the only one that may reach a model provider. It listens on its service
+  # address (FARTEX_GATEWAY_ADDR) on the gateway network, which holds the agents
+  # service and nothing else, and it publishes no port. The kit alone gives it no
+  # route out: with no provider configured it idles, and the network with a route
+  # out (egress) comes only with the model overlay (model.yaml; see there for what
+  # Compose cannot limit). The key that the agents service must send is a secret
+  # file, never an environment value. Compose bind-mounts a file secret and, outside
+  # swarm, ignores the mode that the compose file names, so the mounted file is
+  # readable in the container; the gateway copies it into its private tmpfs
+  # (/run/private, owner 65532, mode 0700) at mode 0400 and opens the copy.
+  # The image is built without the fake provider.
+  gateway:
+    image: fartex-gateway:${FARTEX_VERSION:?Fartex version is required}
+    restart: unless-stopped
+    init: true
+    pids_limit: 128
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+      - /run/private:size=1m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+    environment:
+      FARTEX_GATEWAY_ADDR: 0.0.0.0:7790
+      FARTEX_GATEWAY_KEY_SOURCE: /run/secrets/gateway_key
+      FARTEX_GATEWAY_KEY_FILE: /run/private/gateway_key
+    secrets:
+      - gateway_key
+    networks:
+      - gateway_net
+    healthcheck:
+      test: ["CMD", "/app/fartex-gateway", "healthcheck"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 5s
+
+  # The investigator service (M1d). It runs the read-only lead investigator: it
+  # takes a job from the ledger, asks the gateway for each turn, runs the tool calls
+  # against the ledger as the account fartex_agents (which can read what its tools
+  # show and write only its own run, step and note rows), and writes every step to
+  # the ledger. It holds no model credential and has no route out: it is on the
+  # agents network (the ledger and this service) and on the gateway network (this
+  # service and the gateway), and both are internal. It publishes no port. The
+  # gateway key is a secret file, copied to a private tmpfs at mode 0400 like the
+  # gateway does.
+  agents:
+    image: fartex-agents:${FARTEX_VERSION:?Fartex version is required}
+    restart: unless-stopped
+    init: true
+    pids_limit: 128
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+      - /run/private:size=1m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+    depends_on:
+      ledger:
+        condition: service_healthy
+      ledger-init:
+        condition: service_completed_successfully
+      gateway:
+        condition: service_healthy
+    environment:
+      FARTEX_DB_URL: postgresql://fartex_agents@ledger:5432/fartex?sslmode=disable
+      FARTEX_DB_PASSWORD_FILE: /run/secrets/db_agents
+      FARTEX_GATEWAY_URL: http://gateway:7790
+      FARTEX_GATEWAY_KEY_SOURCE: /run/secrets/gateway_key
+      FARTEX_GATEWAY_KEY_FILE: /run/private/gateway_key
+    secrets:
+      - db_agents
+      - gateway_key
+    networks:
+      - agents_db
+      - gateway_net
+    healthcheck:
+      test: ["CMD", "/app/fartex-agents", "healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 5s
+
+networks:
+  # No route out of this network. Only the ledger and the detect service are on it.
+  detect:
+    name: fartex_detect
+    internal: true
+  # No route out. The ledger and the investigator service are on it.
+  agents_db:
+    name: fartex_agents
+    internal: true
+  # No route out. The investigator service and the gateway are on it. The api, the
+  # detection service and every other service are not.
+  gateway_net:
+    name: fartex_gateway
+    internal: true
+
+# One file for each database account. The launcher makes them, at first start (a
+# state directory from before the database accounts gets the new files at its next
+# start). db_owner holds the same password as secrets.env.
+secrets:
+  db_owner:
+    file: ./secrets/db_owner
+  db_api:
+    file: ./secrets/db_api
+  db_collector:
+    file: ./secrets/db_collector
+  db_detect:
+    file: ./secrets/db_detect
+  db_agents:
+    file: ./secrets/db_agents
+  # The key that the agents service sends to the gateway. Both read it, nothing else.
+  gateway_key:
+    file: ./secrets/gateway_key
+
 volumes:
   fartex-ledger:
     name: fartex-ledger
   fartex-evidence:
     name: fartex-evidence
+  fartex-vr-config:
+    name: fartex-vr-config
+  fartex-vr-data:
+    name: fartex-vr-data
+  fartex-collector-keys:
+    name: fartex-collector-keys
+  # Holds client.config.yaml only. A test client mounts this volume and no other.
+  fartex-vr-client:
+    name: fartex-vr-client

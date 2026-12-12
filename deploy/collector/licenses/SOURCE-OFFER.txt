@@ -1,0 +1,27 @@
+Velociraptor source offer
+=========================
+
+The file /usr/local/bin/velociraptor in this image is the unmodified
+Velociraptor binary taken from the official image
+
+  ghcr.io/velocidex/velociraptor-server:0.77.4
+  (index digest sha256:cc6b012eadea16d21b9e3ab9cc13dad81396f66be4e344aad3fe8efd53b20756)
+
+Upstream version: 0.77.4, commit f48c1eb, built 2026-11-23.
+Licence: GNU Affero General Public License version 3 (see
+velociraptor-LICENSE-AGPL-3.0.txt in this directory).
+
+The complete corresponding source code of exactly this version is at
+
+  https://github.com/Velocidex/velociraptor/tree/v0.77.4
+  https://github.com/Velocidex/velociraptor/archive/refs/tags/v0.77.4.tar.gz
+
+fartex does not modify Velociraptor and does not link to it. The fartex
+collector starts the binary as a separate program with an argument list.
+
+The fartex collector program is a separate work. It is built from the source
+tree of this project; see the repository that this image was built from.
+
+The artifact Windows.Triage.Targets (MIT licence) is built into the fartex
+collector program. It comes from the Velociraptor Triage Artifact project; see
+/licenses/triage/ for its SOURCE.txt and licence files.

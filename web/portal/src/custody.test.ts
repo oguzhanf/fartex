@@ -86,6 +86,6 @@ describe("describeCustody: the stored file", () => {
 
   it("shows a time it cannot read as escaped text", () => {
     const v = describeCustody(chain({ file_verified_at: "bad\ntime" }));
-    expect(v.file.text).toContain("bad\\ntime");
+    expect(v.file.text).toContain("bad[U+000A]time");
   });
 });

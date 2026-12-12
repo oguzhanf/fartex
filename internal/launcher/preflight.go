@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	defaultPort    = 7780
-	gibibyte       = 1 << 30
-	requiredDisk   = 20 * gibibyte
+	defaultPort  = 7780
+	gibibyte     = 1 << 30
+	requiredDisk = 20 * gibibyte
 	// Engines report slightly less than the nominal 8 GB they were given.
 	minimumMemory  = 15 * gibibyte / 2
 	commandTimeout = 10 * time.Second

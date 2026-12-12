@@ -57,7 +57,7 @@ func kitService(t *testing.T, name string) string {
 // TestKitServicesAreHardened: no Linux capability beyond what a service needs,
 // no new privileges, and a read-only root file system where the image allows it.
 func TestKitServicesAreHardened(t *testing.T) {
-	for _, name := range []string{"ledger", "api"} {
+	for _, name := range []string{"ledger", "api", "velociraptor", "collector", "detect"} {
 		block := kitService(t, name)
 		for _, want := range []string{"cap_drop: [ALL]", "no-new-privileges:true", "read_only: true"} {
 			if !strings.Contains(block, want) {
@@ -78,7 +78,7 @@ func TestKitServicesAreHardened(t *testing.T) {
 
 // TestKitPinsTheLedgerImageToAMinorVersion: postgres:17 moves with every release.
 func TestKitPinsTheLedgerImageToAMinorVersion(t *testing.T) {
-	pinned := regexp.MustCompile(`(?m)^    image: (postgres:17\.[0-9]+)$`).FindStringSubmatch(kit.Kit)
+	pinned := regexp.MustCompile(`(?m)^    image: (postgres:17\.[0-9]+)@sha256:[0-9a-f]{64}$`).FindStringSubmatch(kit.Kit)
 	if pinned == nil {
 		t.Fatalf("the ledger image is not pinned to a minor version:\n%s", kitService(t, "ledger"))
 	}

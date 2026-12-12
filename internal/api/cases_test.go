@@ -100,6 +100,10 @@ func TestCaseRoutesAnswer404ForBadAndUnknownIds(t *testing.T) {
 		"/api/v1/evidence/" + ledger.NewID() + "/custody",
 		"/api/v1/evidence/" + ledger.NewID() + "/content",
 		"/api/v1/findings/" + ledger.NewID(),
+		"/api/v1/findings/" + ledger.NewID() + "/occurrences",
+		"/api/v1/cases/" + ledger.NewID() + "/timeline",
+		"/api/v1/cases/" + ledger.NewID() + "/graph",
+		"/api/v1/cases/" + ledger.NewID() + "/detection",
 	} {
 		assertError(t, f.do("GET", path, nil, ""), http.StatusNotFound, "not_found")
 	}

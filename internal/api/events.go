@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/auth"
+	"github.com/oguzhanf/fartex/internal/ledger"
 )
 
 // These are variables so tests can shorten them.
@@ -88,7 +89,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 				// The type is chosen by the server. json.Marshal makes the payload one
 				// line and escapes < > & and the line separators, so text from evidence
 				// (a file name) is never raw markup in the stream.
-				data, err := json.Marshal(event.Payload)
+				data, err := caseEventData(event)
 				if err != nil {
 					return err
 				}
@@ -133,6 +134,25 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func caseEventData(event ledger.CaseEvent) ([]byte, error) {
+	if event.Type != ledger.EventAgentStep {
+		return json.Marshal(event.Payload)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(event.Payload, &fields); err != nil {
+		return json.Marshal(event.Payload)
+	}
+	var summary string
+	if err := json.Unmarshal(fields["summary"], &summary); err == nil {
+		shown, err := json.Marshal(showText(summary))
+		if err != nil {
+			return nil, err
+		}
+		fields["summary"] = shown
+	}
+	return json.Marshal(fields)
 }
 
 func logStreamError(err error) {

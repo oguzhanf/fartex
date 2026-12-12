@@ -394,8 +394,9 @@ func TestDiscardRemovesOnlyUnreferencedUnheldContent(t *testing.T) {
 	ctx := context.Background()
 	data := []byte("discard me")
 	exists := func() bool { _, err := os.Lstat(storedPath(dir, sha(data))); return err == nil }
-	never := func(context.Context, string) (bool, error) { return false, nil }
-	always := func(context.Context, string) (bool, error) { return true, nil }
+	// decide is what the ledger does: it removes the file only when no row names it.
+	never := func(ctx context.Context, hash string, remove func() error) (bool, error) { return true, remove() }
+	always := func(ctx context.Context, hash string, remove func() error) (bool, error) { return false, nil }
 
 	put, err := store.PutFile(ctx, bytes.NewReader(data), 1<<20)
 	if err != nil {

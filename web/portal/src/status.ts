@@ -87,10 +87,3 @@ export function guardOverlap<T>(
   };
 }
 
-/** Time with a timezone, as DG-18 requires. */
-export function formatTime(d: Date): string {
-  return d.toLocaleTimeString(undefined, {
-    hour12: false,
-    timeZoneName: "short",
-  });
-}

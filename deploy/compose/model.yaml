@@ -1,0 +1,42 @@
+# The model overlay. `fartex model set` writes this file into the state directory
+# next to kit.yaml, and `fartex model remove` deletes it. Without it, the gateway
+# has no provider, no credential and no route out, and the stack runs in full.
+#
+# What it adds, all to the gateway and to nothing else:
+#
+# * The provider file (family, address, model id; never a credential), from the
+#   folder ./model of the state directory, read only.
+# * The credential, as a secret file. It is never an environment value. Compose
+#   ignores the mode of a file secret outside swarm, so the file is readable inside
+#   the container; the gateway copies it into its private tmpfs at mode 0400 and
+#   opens the copy (see internal/procsec.InstallPrivateCopy).
+# * A network with a route out. This is the only way out of the whole stack.
+#
+# What Compose cannot say: it cannot limit a route out to one host. The gateway can
+# reach every address that its host can reach. What holds the gateway to the
+# configured provider is its own code (it dials only the base URL of the provider
+# file, with no redirects and no proxy from the environment) and its read only,
+# capability-free container. A firewall rule on the host, outside Compose, is the
+# way to pin the address; the setup text in the portal says which host receives
+# case data.
+services:
+  gateway:
+    environment:
+      FARTEX_GATEWAY_PROVIDER_FILE: /run/model/provider.json
+      FARTEX_GATEWAY_CREDENTIAL_SOURCE: /run/secrets/model_credential
+      FARTEX_GATEWAY_CREDENTIAL_FILE: /run/private/model_credential
+    secrets:
+      - model_credential
+    volumes:
+      - ./model:/run/model:ro
+    networks:
+      - egress
+
+networks:
+  # The network with a route out. Only the gateway joins it, and only with this file.
+  egress:
+    name: fartex_egress
+
+secrets:
+  model_credential:
+    file: ./secrets/model_credential

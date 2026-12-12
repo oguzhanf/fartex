@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/auth"
+	"github.com/oguzhanf/fartex/internal/collector"
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/version"
@@ -43,6 +44,10 @@ type Backend struct {
 	Evidence *evidence.Store
 	// MaxUploadBytes is the size limit of one evidence file. Zero means 4 GiB.
 	MaxUploadBytes int64
+	// Profiles are the collection profiles that ship with this version. The first is the default.
+	Profiles []collector.Profile
+	// ModelStatusDir is the directory where the launcher writes status.json.
+	ModelStatusDir string
 }
 
 // SetBackend installs the backend. Call it before the server starts.
@@ -206,7 +211,6 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		Version:   version.Version,
 		Profile:   "kit",
 		Database:  "down",
-		Model:     "not configured",
 		StartedAt: s.startedAt.UTC().Format(time.RFC3339),
 	}
 	if err := s.database.Ping(ctx); err == nil {
@@ -216,6 +220,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	response.Ready = s.notReadyReason(ctx) == ""
+	response.Model = readModelStatus(s.backend.ModelStatusDir).Label
 	writeJSON(w, http.StatusOK, response)
 }
 

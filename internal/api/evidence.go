@@ -49,7 +49,12 @@ func (s *Server) listEvidence(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "case")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	views, err := s.evidenceViews(r.Context(), items)
+	if err != nil {
+		writeLedgerError(w, err, "case")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": views})
 }
 
 func (s *Server) getEvidence(w http.ResponseWriter, r *http.Request) {
@@ -62,12 +67,24 @@ func (s *Server) getEvidence(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "evidence item")
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	if !s.caseExists(w, r, item.CaseID, "evidence item") {
+		return
+	}
+	kind, analysis := s.analysisOf(r.Context(), item)
+	writeJSON(w, http.StatusOK, evidenceView{EvidenceItem: item, DisplayKind: kind, Analysis: analysis})
 }
 
 func (s *Server) getCustody(w http.ResponseWriter, r *http.Request) {
 	id, ok := idParam(w, r, "evidence item")
 	if !ok || !s.ledgerReady(w) {
+		return
+	}
+	item, err := s.backend.Ledger.GetEvidence(r.Context(), id)
+	if err != nil {
+		writeLedgerError(w, err, "evidence item")
+		return
+	}
+	if !s.caseExists(w, r, item.CaseID, "evidence item") {
 		return
 	}
 	report, err := s.backend.Ledger.CustodyReport(r.Context(), id)
@@ -92,7 +109,9 @@ func (s *Server) getCustody(w http.ResponseWriter, r *http.Request) {
 
 type evidenceResponse struct {
 	ledger.EvidenceItem
-	Duplicate bool `json:"duplicate"`
+	DisplayKind string                  `json:"display_kind"`
+	Analysis    ledger.EvidenceAnalysis `json:"analysis"`
+	Duplicate   bool                    `json:"duplicate"`
 }
 
 type bodyCloser struct {
@@ -216,8 +235,13 @@ func (s *Server) storeUploadedFile(w http.ResponseWriter, r *http.Request, caseI
 	}, stored.Hash, stored.Size)
 	if err != nil {
 		// Nothing in the ledger names the file yet: do not leave it behind.
-		if _, discardErr := stored.DiscardIfUnreferenced(ctx, s.backend.Ledger.HashReferenced); discardErr != nil {
+		if _, discardErr := stored.DiscardIfUnreferenced(ctx, s.backend.Ledger.RemoveBlobIfUnreferenced); discardErr != nil {
 			log.Printf("removing a stored file after a failed ledger write failed: %v", discardErr)
+		}
+		if errors.Is(err, ledger.ErrBlobMissing) {
+			writeError(w, http.StatusServiceUnavailable, "retry_upload",
+				"Fartex could not finish storing this file because another process cleaned up at the same moment. Nothing was added. Send the file again.")
+			return
 		}
 		writeLedgerError(w, err, "case")
 		return
@@ -226,7 +250,8 @@ func (s *Server) storeUploadedFile(w http.ResponseWriter, r *http.Request, caseI
 	if !created {
 		status = http.StatusOK
 	}
-	writeJSON(w, status, evidenceResponse{EvidenceItem: item, Duplicate: !created})
+	kind, analysis := s.analysisOf(ctx, item)
+	writeJSON(w, status, evidenceResponse{EvidenceItem: item, DisplayKind: kind, Analysis: analysis, Duplicate: !created})
 }
 
 // rawFileName returns the filename exactly as the client sent it. It does not

@@ -15,24 +15,35 @@ import (
 )
 
 const healthyServices = `{"Service":"ledger","State":"running","Health":"healthy"}
+{"Service":"velociraptor","State":"running","Health":"healthy"}
+{"Service":"collector","State":"running","Health":"healthy"}
+{"Service":"detect","State":"running","Health":"healthy"}
+{"Service":"gateway","State":"running","Health":"healthy"}
+{"Service":"agents","State":"running","Health":"healthy"}
 {"Service":"api","State":"running","Health":"healthy","Publishers":[{"URL":"127.0.0.1","TargetPort":7780,"PublishedPort":7780,"Protocol":"tcp"}]}`
 
 type fakeRunner struct {
 	calls          [][]string
 	dockerInfoExit int
 	imageExit      int
-	upExit         int
-	upError        string
-	services       string
-	startServices  string
-	logOutput      string
-	dockerVersion  string
-	infoStderr     string
-	volumeOut      string
-	startQueue     []string
-	started        bool
-	execOut        string
-	execExit       int
+	// missingImages are image tags that inspect reports as absent; inspected records every tag asked for.
+	missingImages []string
+	inspected     []string
+	upExit        int
+	upError       string
+	services      string
+	startServices string
+	logOutput     string
+	dockerVersion string
+	infoStderr    string
+	volumeOut     string
+	networkOut    string
+	startQueue    []string
+	started       bool
+	execOut       string
+	execExit      int
+	// execFn, when set, answers a compose exec: it gets the arguments from "exec" on.
+	execFn func(args []string) (string, int)
 	// Commands that are not docker are browser launches. onOpen sees their
 	// arguments while the command runs.
 	onOpen   func(args []string)
@@ -63,15 +74,21 @@ func (r *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 	case "volume":
 		return r.volumeOut, "", 0, nil
 	case "network":
-		return "", "", 0, nil
+		return r.networkOut, "", 0, nil
 	case "image":
+		if len(args) > 2 {
+			r.inspected = append(r.inspected, args[2])
+			if slices.Contains(r.missingImages, args[2]) {
+				return "", "", 1, errors.New("no such image")
+			}
+		}
 		return "", "", r.imageExit, nil
 	case "compose":
 		if slices.Equal(args[1:], []string{"version", "--short"}) {
 			return "2.40.0", "", 0, nil
 		}
-		if len(args) > 11 {
-			switch args[11] {
+		if action := composeAction(args); action != "" {
+			switch action {
 			case "ps":
 				if r.started && len(r.startQueue) > 0 {
 					next := r.startQueue[0]
@@ -86,6 +103,20 @@ func (r *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 				}
 				return "", r.upError, r.upExit, nil
 			case "exec":
+				if r.execFn != nil {
+					last := 0
+					for i, arg := range args {
+						if arg == "--env-file" {
+							last = i
+						}
+					}
+					out, exit := r.execFn(args[last+3:])
+					var err error
+					if exit != 0 {
+						err = errors.New("exit status")
+					}
+					return out, "", exit, err
+				}
 				return r.execOut, "", r.execExit, nil
 			case "logs":
 				return r.logOutput, "", 0, nil
@@ -99,10 +130,25 @@ func (r *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 	return "", "", -1, errors.New("unexpected Docker arguments")
 }
 
+// composeAction returns the compose subcommand: the first argument after the
+// last --env-file pair. args start with "compose".
+func composeAction(args []string) string {
+	last := -1
+	for i, arg := range args {
+		if arg == "--env-file" {
+			last = i
+		}
+	}
+	if last < 0 || last+2 >= len(args) {
+		return ""
+	}
+	return args[last+2]
+}
+
 func (r *fakeRunner) count(action string) int {
 	count := 0
 	for _, call := range r.calls {
-		if len(call) > 12 && call[1] == "compose" && call[12] == action {
+		if len(call) > 1 && call[1] == "compose" && composeAction(call[1:]) == action {
 			count++
 		}
 	}
@@ -364,7 +410,7 @@ func TestUpPrintsSignInLink(t *testing.T) {
 		t.Fatalf("exec ran %d times, want 1", runner.count("exec"))
 	}
 	for _, call := range runner.calls {
-		if len(call) > 12 && call[12] == "exec" {
+		if len(call) > 1 && call[1] == "compose" && composeAction(call[1:]) == "exec" {
 			if got := strings.Join(call[12:], " "); got != "exec -T api /app/fartex-api login-link" {
 				t.Fatalf("exec command = %q", got)
 			}

@@ -1,0 +1,25 @@
+{
+  "id": "triage-windows",
+  "title": "Windows triage",
+  "description": "Copies the Windows event logs and lists running processes, network connections and scheduled tasks. Files are stored as evidence with their hashes.",
+  "os": "windows",
+  "order": 1,
+  "artifacts": [
+    "Windows.Triage.Targets",
+    "Windows.System.Pslist",
+    "Windows.Network.Netstat",
+    "Windows.System.TaskScheduler"
+  ],
+  "tables": ["Windows.System.Pslist", "Windows.Network.Netstat", "Windows.System.TaskScheduler"],
+  "parameters": {
+    "Windows.Triage.Targets": {
+      "Targets": "[\"EventLogs\"]"
+    }
+  },
+  "limits": {
+    "timeout_seconds": 900,
+    "max_bytes": 1073741824,
+    "cpu_percent": 25,
+    "max_files": 10000
+  }
+}

@@ -103,6 +103,30 @@ describe("openEventStream", () => {
     expect(seen.map((e) => e.id)).toEqual(["1", "2"]);
   });
 
+  it("starts after a known event id and tells the last id it saw, so a paused stream can come back", async () => {
+    const sentIds: (string | undefined)[] = [];
+    let handle: { close(): void; lastId(): string | undefined } | undefined;
+    await new Promise<void>((resolve) => {
+      const fetchFn = (async (_u: string, init: RequestInit) => {
+        sentIds.push((init.headers as Record<string, string>)["Last-Event-ID"]);
+        return streamResponse(["id: 8\nevent: x\ndata: {}\n\n", "id: 9\nevent: x\ndata: {}\n\n"]);
+      }) as unknown as typeof fetch;
+      handle = openEventStream({
+        url: "/x",
+        fetchFn,
+        sleep: async () => {},
+        lastEventId: "7",
+        onState: () => {},
+        onEvent: (e) => {
+          if (e.id === "9") resolve();
+        },
+      });
+    });
+    expect(sentIds[0]).toBe("7");
+    expect(handle?.lastId()).toBe("9");
+    handle?.close();
+  });
+
   it("decodes a character split across two chunks", async () => {
     const bytes = enc.encode('id: 1\ndata: "é"\n\n');
     const cut = bytes.indexOf(0xc3) + 1;

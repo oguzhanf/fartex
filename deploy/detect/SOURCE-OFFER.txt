@@ -1,0 +1,63 @@
+Fartex detection service: where the source of the bundled programs is
+===================================================================
+
+This image holds Chainsaw, a program that is licensed under the GNU General
+Public License, version 3 (GPL-3.0). Fartex runs it unmodified, as a separate
+program, with an argument list. Fartex does not link to it. The licence text is
+in /licenses/chainsaw/LICENCE.
+
+The offer
+---------
+
+To anyone who receives this image (not only to the operator of the installation
+that runs it): you can get the complete corresponding source code of the
+Chainsaw binary in this image, at no charge beyond the cost of the transfer.
+This offer is valid for at least three years from the day you received the
+image, and for as long as the fartex project distributes this version.
+
+Where the source is
+-------------------
+
+Chainsaw 2.18.1
+  Upstream release tag: v2.18.1
+  Upstream commit:      a9501263afe05c6ecc7bb9d04e492f9492dfadb4
+  Exact source archive of that tag:
+    https://github.com/WithSecureOpenSource/chainsaw/archive/refs/tags/v2.18.1.tar.gz
+    SHA-256 68b9abf1037ab0460554cfc3fa1d2d79505204fa2fea2b2b0547e39d5a99603e
+  Binary used in this image (the official release build, unchanged):
+    https://github.com/WithSecureOpenSource/chainsaw/releases/download/v2.18.1/chainsaw_x86_64-unknown-linux-gnu.tar.gz
+    SHA-256 903c993dcf43455992863437b0215e6d79a7746d6a362c50401ed3373073f901
+  Project page and repository:
+    https://github.com/WithSecureOpenSource/chainsaw
+
+  The build of fartex checks the SHA-256 of the binary archive on every build.
+  The source archive is checked by the test stage of build/detect.Dockerfile.
+  GitHub makes archives of a tag when asked. If GitHub ever changes how it
+  builds them, the hash can differ although the source is the same; the commit
+  above names the exact source.
+
+A second place (a promise, not yet in place)
+--------------------------------------------
+
+The fartex project intends to attach a copy of this source archive, with its
+SHA-256, to each release of fartex on the release page of the fartex project,
+so that the source does not depend on one outside host. Not yet in place: no
+fartex release exists yet. Until the release page carries the copy, the
+upstream address above is the place of the source. This is an open item for the
+release milestone (see docs/plans/M1c-detection-graph.md, "Open items after the
+security review").
+
+The source of the fartex programs themselves is in the fartex repository.
+
+Sigma rules
+===========
+
+The detection rules in /app/rules/windows are from the SigmaHQ rule set, release
+r2026-07-01 (commit 552f3fee420ef232a8e5790c4fae591847e32347), unchanged. Only
+the files under rules/windows are kept. They are licensed under the
+Detection Rule License (DRL) 1.1. The licence text is in /licenses/sigma/. Each finding
+that fartex records shows the names of the authors of the rule that matched, as
+the licence requires.
+
+  https://github.com/SigmaHQ/sigma
+  https://github.com/SigmaHQ/Detection-Rule-License

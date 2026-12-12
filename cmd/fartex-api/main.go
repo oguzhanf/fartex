@@ -12,16 +12,20 @@ import (
 	"syscall"
 	"time"
 
+	assets "github.com/oguzhanf/fartex/deploy/collector"
 	"github.com/oguzhanf/fartex/internal/api"
 	"github.com/oguzhanf/fartex/internal/auth"
+	"github.com/oguzhanf/fartex/internal/collector"
+	"github.com/oguzhanf/fartex/internal/detect/evtx"
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/procsec"
 )
 
 const (
 	databaseStartupTimeout = 60 * time.Second
 	databaseRetryInterval  = 2 * time.Second
-	shutdownTimeout       = 5 * time.Second
+	shutdownTimeout        = 5 * time.Second
 )
 
 func main() {
@@ -40,7 +44,12 @@ func main() {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx)
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		err = migrateCommand(ctx, os.Stdout)
+	} else {
+		err = run(ctx)
+	}
 	stop()
 	if err != nil {
 		log.Print(err)
@@ -54,7 +63,13 @@ func run(ctx context.Context) error {
 	if databaseURL == "" {
 		return errors.New("The database connection is missing. Start Fartex with the launcher to set FARTEX_DB_URL.")
 	}
-	database, err := ledger.Open(ctx, databaseURL)
+	// The password comes from a secret file that is read once. The process is made
+	// non-dumpable right after, before anything else can start.
+	password, err := procsec.LoadSecret(os.Getenv("FARTEX_DB_PASSWORD_FILE"))
+	if err != nil {
+		return errors.New("The database password file could not be read. Restart Fartex with the launcher.")
+	}
+	database, err := ledger.OpenWithPassword(ctx, databaseURL, password)
 	if err != nil {
 		return errors.New("The database connection settings are invalid. Restart Fartex with the launcher.")
 	}
@@ -70,13 +85,24 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return errors.New("Fartex could not open its evidence directory. Check that the evidence volume is mounted and writable, and that FARTEX_EVIDENCE_DIR is correct.")
 	}
+	// Adding evidence checks, under a lock, that the file is still stored. The
+	// collector shares the volume and may discard a file it no longer needs.
+	database.SetBlobCheck(func(_ context.Context, hash string) (bool, error) { return store.HasBlob(hash), nil })
+	// A new evidence file that starts with the event-log magic is queued for analysis.
+	database.SetEvtxCheck(evtx.StoreCheck(store))
+	profiles, err := collector.LoadProfiles(assets.Files)
+	if err != nil {
+		return errors.New("The built-in collection profiles are not valid. Rebuild the Fartex API image.")
+	}
 
 	handler := api.NewServer(database, envOrDefault("FARTEX_PORTAL_DIR", "/app/portal"), startedAt)
 	handler.SetAllowedHosts(api.ParseAllowedHosts(os.Getenv("FARTEX_ALLOWED_HOSTS")))
 	handler.SetBackend(api.Backend{
-		Auth:     &auth.Service{Store: database},
-		Ledger:   database,
-		Evidence: store,
+		Auth:           &auth.Service{Store: database},
+		Ledger:         database,
+		Evidence:       store,
+		Profiles:       profiles,
+		ModelStatusDir: os.Getenv("FARTEX_MODEL_STATUS_DIR"),
 	})
 	// These limits suit small requests. The routes that stream (event stream,
 	// uploads and downloads of evidence) replace them with per-route deadlines.
@@ -118,15 +144,17 @@ func run(ctx context.Context) error {
 }
 
 func bootstrap(ctx context.Context, database *ledger.DB, handler *api.Server) error {
-	if err := waitForDatabase(ctx, database); err != nil {
+	if err := waitForDatabase(ctx, database, databaseStartupTimeout, databaseRetryInterval); err != nil {
 		return errors.New("Fartex could not reach the database within 60 seconds. Check that the database is running and restart Fartex.")
 	}
 	schemaVersion, err := ledger.LatestSchemaVersion()
 	if err != nil {
 		return errors.New("Fartex could not read the ledger migrations. Rebuild the Fartex API image.")
 	}
-	if _, err := ledger.Migrate(ctx, database.Pool); err != nil {
-		return errors.New("Fartex could not apply the ledger migrations. Check that the database is running and its account can update the schema.")
+	// The api connects as its own role, which cannot change the schema. The
+	// one-shot ledger-init step migrates; the api only waits for its result.
+	if err := waitForSchema(ctx, database, schemaVersion, schemaWaitTimeout, schemaCheckInterval); err != nil {
+		return err
 	}
 	// Expired sign-in links and ended sessions are of no use. A failure here is
 	// not fatal: the rows are harmless, and the next start tries again.
@@ -139,14 +167,14 @@ func bootstrap(ctx context.Context, database *ledger.DB, handler *api.Server) er
 	return nil
 }
 
-func waitForDatabase(ctx context.Context, database *ledger.DB) error {
-	ctx, cancel := context.WithTimeout(ctx, databaseStartupTimeout)
+func waitForDatabase(ctx context.Context, database *ledger.DB, timeout, retry time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	ticker := time.NewTicker(databaseRetryInterval)
+	ticker := time.NewTicker(retry)
 	defer ticker.Stop()
 
 	for ctx.Err() == nil {
-		attempt, cancelAttempt := context.WithTimeout(ctx, databaseRetryInterval)
+		attempt, cancelAttempt := context.WithTimeout(ctx, retry)
 		err := database.Ping(attempt)
 		cancelAttempt()
 		if err == nil {
@@ -186,7 +214,11 @@ func loginLink(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	database, err := ledger.Open(ctx, databaseURL)
+	password, err := procsec.LoadSecret(os.Getenv("FARTEX_DB_PASSWORD_FILE"))
+	if err != nil {
+		return errors.New("The database password file could not be read. Run this command inside the Fartex api container.")
+	}
+	database, err := ledger.OpenWithPassword(ctx, databaseURL, password)
 	if err != nil {
 		return errors.New("The database connection settings are invalid. Restart Fartex with the launcher.")
 	}

@@ -48,3 +48,23 @@ func TestMigrationOrder(t *testing.T) {
 		}
 	})
 }
+
+// Every service waits for LatestSchemaVersion before it starts, so adding the
+// migration of the model and the gateway heartbeat raises what each service needs
+// to 13. A floor, not an exact number: a later migration raises it again.
+func TestRequiredSchemaVersionIncludesTheModelAndHealthMigration(t *testing.T) {
+	latest, err := LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest < 13 {
+		t.Fatalf("the latest schema version is %d, want 13 or more", latest)
+	}
+	migrations, err := embeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := migrations[12].path; got != "migrations/0013_model_of_run_and_gateway_health.sql" {
+		t.Errorf("migration 13 is %q", got)
+	}
+}

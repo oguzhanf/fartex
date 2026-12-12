@@ -10,7 +10,7 @@ import (
 
 func TestStateStoresPasswordOnlyInSecretsFile(t *testing.T) {
 	home := t.TempDir()
-	inst, err := saveInstallation(home, installation{}, defaultPort, "dev")
+	inst, err := saveInstallation(home, installation{}, defaultPort, "dev", endpointRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestStateStoresPasswordOnlyInSecretsFile(t *testing.T) {
 
 func TestStateRejectsMissingPasswordForExistingInstallation(t *testing.T) {
 	home := t.TempDir()
-	if _, err := saveInstallation(home, installation{}, defaultPort, "dev"); err != nil {
+	if _, err := saveInstallation(home, installation{}, defaultPort, "dev", endpointRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(home, "secrets.env")); err != nil {
@@ -56,7 +56,7 @@ func TestStateRejectsMissingPasswordForExistingInstallation(t *testing.T) {
 // records the pinned image.
 func TestStateFromBeforeThePinStillLoadsAndIsUpgraded(t *testing.T) {
 	home := t.TempDir()
-	inst, err := saveInstallation(home, installation{}, defaultPort, "dev")
+	inst, err := saveInstallation(home, installation{}, defaultPort, "dev", endpointRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestStateFromBeforeThePinStillLoadsAndIsUpgraded(t *testing.T) {
 	if err != nil || loaded.state == nil {
 		t.Fatalf("the earlier state did not load: %v", err)
 	}
-	saved, err := saveInstallation(home, loaded, defaultPort, "dev")
+	saved, err := saveInstallation(home, loaded, defaultPort, "dev", endpointRequest{})
 	if err != nil || saved.state.Images.Ledger != ledgerImage {
 		t.Fatalf("saving did not record the pinned image: %+v, %v", saved.state, err)
 	}

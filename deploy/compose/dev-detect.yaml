@@ -1,0 +1,22 @@
+# DEVELOPMENT AND TESTS ONLY. This file is not part of Fartex. The launcher does
+# not embed it, copy it or start it.
+#
+# It makes the detection service write its matches in tiny batches with a pause
+# after each one, so that a test can stop the service between two batches of a
+# run on a real log (the public sample logs are small) and check that the retry
+# writes nothing twice.
+#
+# The setting works only in an image that was built with the test hooks:
+#
+#   docker build -f build/detect.Dockerfile --build-arg GOTAGS=fartextest -t fartex-detect:<tag> .
+#
+# The normal image has no such code: cmd/fartex-detect/testhooks_stub.go ignores
+# these variables, and the file that reads them has the build tag fartextest. The
+# kit file never sets them. Add this file to the same compose command as kit.yaml
+# and run `up -d detect` to apply it; run `up -d detect` again without this file
+# (and with the normal image) to go back.
+services:
+  detect:
+    environment:
+      FARTEX_TEST_BATCH_SIZE: "5"
+      FARTEX_TEST_BATCH_PAUSE_MS: "1500"

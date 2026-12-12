@@ -1,38 +1,36 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Operator } from "./api";
-import { CaseScreen } from "./CaseScreen";
 import { Cases } from "./Cases";
-import { createChord, ignoreKey } from "./keys";
+import { isModalOpen, runCommand } from "./commands";
+import { clampPanel, loadPrefs, savePrefs, type LayoutPrefs } from "./layoutPrefs";
+import { createKeymap } from "./keymap";
 import { Login } from "./Login";
-import { ErrorLine, Safe } from "./ui";
-import { parseRoute, parseToken, replaceTo, type Route } from "./route";
+import { MODEL_POLL_MS, readModel } from "./modelStatus";
+import type { PaletteItem } from "./palette";
+import { allowDemo, parseRoute, parseToken, replaceTo, sectionHref, type Route } from "./route";
 import { signOut as endSession } from "./session";
-import {
-  describeState,
-  fetchStatus,
-  formatTime,
-  guardOverlap,
-  type StateView,
-  type StatusResponse,
-} from "./status";
+import { AppFrame } from "./shell/AppFrame";
+import { LayoutContext, type LayoutValue } from "./shell/layout";
+import { notify, shell, useShell } from "./shellStore";
+import { describeState, fetchStatus, guardOverlap, type StateView, type StatusResponse } from "./status";
+import { ErrorLine, NowContext, useTick } from "./ui";
+
+const CaseWorkspace = lazy(() => import("./workspace/CaseWorkspace"));
+const Palette = lazy(() => import("./shell/Palette"));
+const KeyHelp = lazy(() => import("./shell/KeyHelp"));
+/** The graph demo is in `vite dev` and in a build made with VITE_DEMO=1. A production build has neither the route nor the code. */
+const DEMO = import.meta.env.DEV || import.meta.env.VITE_DEMO === "1";
+const DevGraph = DEMO ? lazy(() => import("./DevGraph")) : null;
 
 const POLL_MS = 5000;
-
-const GLYPH = {
-  Ready: "●",
-  Starting: "◐",
-  "Cannot reach the server": "▲",
-} as const;
-
-const CLASS = {
-  Ready: "ready",
-  Starting: "starting",
-  "Cannot reach the server": "down",
-} as const;
+/** Relative times ("3 min ago") move once in a while. The strip has its own one-second clock. */
+const CLOCK_MS = 15000;
 
 function currentRoute(): Route {
-  return parseRoute(window.location.pathname, window.location.hash);
+  return allowDemo(parseRoute(window.location.pathname, window.location.hash), DEMO);
 }
+
+const pageTitle = (route: Route): string => (route.name === "cases" ? "Cases" : route.name === "case" ? "Case" : "fartex");
 
 export function App() {
   const [view, setView] = useState<StateView | null>(null);
@@ -41,7 +39,23 @@ export function App() {
   // undefined: still checking. null: not signed in.
   const [operator, setOperator] = useState<Operator | null | undefined>(undefined);
   const [logoutError, setLogoutError] = useState<string | null>(null);
-  const chord = useRef(createChord());
+  const [prefs, setPrefs] = useState<LayoutPrefs>(() => loadPrefs());
+  const keymap = useRef(createKeymap());
+  const now = useTick(CLOCK_MS);
+  const s = useShell();
+
+  const layout = useMemo<LayoutValue>(
+    () => ({
+      prefs,
+      update: (patch) =>
+        setPrefs((p) => {
+          const next = { ...p, ...patch };
+          savePrefs(next);
+          return next;
+        }),
+    }),
+    [prefs],
+  );
 
   useEffect(() => {
     let stop = false;
@@ -64,6 +78,23 @@ export function App() {
     };
   }, []);
 
+  // The AI model: read from its own route, once signed in, and again now and then.
+  const signedInNow = !!operator;
+  useEffect(() => {
+    if (!signedInNow) return;
+    let stop = false;
+    const tick = async () => {
+      const m = await readModel(() => api.getModel());
+      if (!stop) shell.setModel(m);
+    };
+    void tick();
+    const id = setInterval(tick, MODEL_POLL_MS);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
+  }, [signedInNow]);
+
   // Route and session.
   useEffect(() => {
     const onRoute = () => setRoute(currentRoute());
@@ -76,7 +107,7 @@ export function App() {
     window.addEventListener("fartex:unauthorized", onUnauth);
     api
       .getSession()
-      .then((s) => setOperator(s.operator))
+      .then((x) => setOperator(x.operator))
       .catch(() => setOperator(null));
     return () => {
       window.removeEventListener("hashchange", onRoute);
@@ -85,9 +116,9 @@ export function App() {
     };
   }, []);
 
-  // Signed out: go to sign-in. Signed in with no token: leave sign-in.
+  // Signed out: go to sign-in. Signed in with no token: leave sign-in. The demo route needs no session.
   useEffect(() => {
-    if (operator === undefined) return;
+    if (operator === undefined || route.name === "dev-graph") return;
     if (operator === null && route.name !== "login") {
       replaceTo(window.location.pathname, "#/login");
     } else if (operator && route.name === "login" && !parseToken(window.location.hash)) {
@@ -95,28 +126,96 @@ export function App() {
     }
   }, [operator, route]);
 
-  // g then c: back to the case list, from any screen.
+  // The case that "go to" keys refer to: the open one.
+  const caseId = route.name === "case" ? route.id : (s.caseInfo?.id ?? null);
+
+  const newCase = useCallback(() => {
+    if (runCommand("newCase")) return;
+    shell.setPending("newCase");
+    window.location.hash = "#/";
+  }, []);
+
+  // Global keys. The keymap keeps the state of the two-key commands.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
-      if (ignoreKey(e, { tag: t?.tagName ?? "", editable: !!t?.isContentEditable })) return;
-      if (chord.current.press(e.key, Date.now()) === "cases") {
-        window.location.hash = "#/";
+      const cmd = keymap.current.handle({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        target: { tag: t?.tagName ?? "", editable: !!t?.isContentEditable },
+        now: Date.now(),
+      });
+      if (!cmd || route.name === "login") return;
+      const st = shell.get();
+      if (cmd.type === "palette") {
+        e.preventDefault();
+        if (st.paletteOpen) shell.closePalette();
+        else if (!isModalOpen()) shell.openPalette();
+        return;
+      }
+      if (isModalOpen()) return;
+      switch (cmd.type) {
+        case "rail":
+          e.preventDefault();
+          layout.update({ railCollapsed: !prefs.railCollapsed });
+          break;
+        case "panel":
+          e.preventDefault();
+          layout.update({ panelCollapsed: !prefs.panelCollapsed });
+          break;
+        case "help":
+          e.preventDefault();
+          shell.openHelp();
+          break;
+        case "newCase":
+          if (route.name === "case" || route.name === "cases") {
+            e.preventDefault();
+            newCase();
+          }
+          break;
+        case "goto":
+          e.preventDefault();
+          if (cmd.target === "cases") window.location.hash = "#/";
+          else if (caseId) window.location.hash = sectionHref(caseId, cmd.target);
+          else notify("Open a case first.");
+          break;
+        case "collect":
+        case "upload":
+        case "investigate":
+          if (!runCommand(cmd.type)) notify("Open a case first.");
+          break;
+        default:
+          runCommand(cmd.type);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [route, caseId, prefs.railCollapsed, prefs.panelCollapsed, layout, newCase]);
+
+  // Keep the lower panel inside the window when the window gets smaller.
+  useEffect(() => {
+    const onResize = () => {
+      if (prefs.panelHeight === null) return; // the default follows the window by itself
+      const h = clampPanel(prefs.panelHeight, window.innerHeight - 70);
+      if (h !== prefs.panelHeight) layout.update({ panelHeight: h });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [prefs.panelHeight, layout]);
 
   const signedIn = () => {
     api
       .getSession()
-      .then((s) => setOperator(s.operator))
+      .then((x) => setOperator(x.operator))
       .catch(() => setOperator(null));
   };
   // Sign out only when the server says the session ended. A failed request
   // leaves the person signed in, and the page says so.
-  const signOut = () => {
+  const signOut = useCallback(() => {
     void endSession(() => api.logout()).then((result) => {
       if (result.signedOut) {
         setLogoutError(null);
@@ -126,82 +225,79 @@ export function App() {
         setLogoutError(result.message);
       }
     });
-  };
+  }, []);
 
-  const unreachable = view?.label === "Cannot reach the server";
-  const model = last ? last.model : "unknown";
+  // Items that every screen offers in the palette.
+  useEffect(() => {
+    const items: PaletteItem[] = [
+      { id: "go-cases", group: "Go to", title: "Case list", hint: "g c", keywords: ["cases"], run: () => (window.location.hash = "#/") },
+      { id: "act-new", group: "Actions", title: "New case", hint: "n", run: newCase },
+      { id: "act-help", group: "Actions", title: "Show the list of keys", hint: "?", keywords: ["help", "shortcuts"], run: shell.openHelp },
+      { id: "act-signout", group: "Actions", title: "Sign out", keywords: ["log out"], run: signOut },
+    ];
+    shell.setPaletteItems("app", operator ? items : null);
+  }, [newCase, signOut, operator]);
 
   let body;
-  if (route.name === "login") {
+  if (route.name === "dev-graph" && DevGraph) {
+    body = (
+      <Suspense fallback={<p role="status">Loading the graph...</p>}>
+        <DevGraph n={route.n} open={/[?&]open(=1)?(&|$)/.test(window.location.hash)} />
+      </Suspense>
+    );
+  } else if (route.name === "login") {
     body = <Login onSignedIn={signedIn} />;
   } else if (operator === undefined) {
     body = (
-      <main>
+      <main className="login">
         <p role="status">Checking your sign-in...</p>
       </main>
     );
   } else if (operator === null) {
     body = (
-      <main>
+      <main className="login">
         <p role="status">Going to sign-in...</p>
       </main>
     );
-  } else if (route.name === "cases") {
-    body = <Cases />;
-  } else if (route.name === "case") {
-    body = <CaseScreen key={route.id} caseId={route.id} />;
   } else {
+    let inner;
+    if (route.name === "cases") inner = <Cases />;
+    else if (route.name === "case") {
+      inner = (
+        <Suspense fallback={<p className="ws-message" role="status">Loading the case...</p>}>
+          <CaseWorkspace key={route.id} caseId={route.id} section={route.section} />
+        </Suspense>
+      );
+    } else {
+      inner = (
+        <div className="ws-message">
+          <h1>Page not found</h1>
+          <a href="#/" className="btn">
+            Go to the case list
+          </a>
+        </div>
+      );
+    }
     body = (
-      <main>
-        <h1>Page not found</h1>
-        <p>
-          <a href="#/">Go to the case list</a>
-        </p>
-      </main>
+      <AppFrame route={route} heading={pageTitle(route)} operator={operator} view={view} last={last} onSignOut={signOut}>
+        {logoutError && <ErrorLine message={logoutError} />}
+        {inner}
+      </AppFrame>
     );
   }
 
+  const signedInShell = route.name !== "login" && route.name !== "dev-graph" && operator;
   return (
-    <>
-      <header className="bar">
-        <a className="name" href="#/">
-          fartex
-        </a>
-        <span className="version">
-          {last
-            ? `version ${last.version}${unreachable ? " (last known)" : ""}`
-            : "version unknown"}
-        </span>
-        <span
-          className={`state ${view ? CLASS[view.label] : "starting"}`}
-          role="status"
-          aria-live="polite"
-        >
-          <span aria-hidden="true">{view ? GLYPH[view.label] : GLYPH.Starting}</span>{" "}
-          {view ? view.label : "Starting"}
-        </span>
-        {operator && (
-          <span className="who">
-            Signed in as <Safe text={operator.name} />{" "}
-            <button type="button" onClick={signOut}>
-              Sign out
-            </button>
-          </span>
+    <NowContext.Provider value={now}>
+      <LayoutContext.Provider value={layout}>
+        {body}
+        {signedInShell && (
+          <Suspense fallback={null}>
+            {s.paletteOpen && <Palette />}
+            {s.helpOpen && <KeyHelp />}
+          </Suspense>
         )}
-      </header>
-      {logoutError && operator && <ErrorLine message={logoutError} />}
-      {unreachable && (
-        <p className="notice banner">
-          {view?.lastGoodAt
-            ? `The last good answer came at ${formatTime(view.lastGoodAt)}. What is shown below may be out of date.`
-            : "No answer from the server yet."}
-        </p>
-      )}
-      {body}
-      <footer className="foot">
-        AI model: {model}
-        {unreachable && last ? " (last known)" : ""}
-      </footer>
-    </>
+      </LayoutContext.Provider>
+    </NowContext.Provider>
   );
 }

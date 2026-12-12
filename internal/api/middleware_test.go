@@ -107,6 +107,16 @@ var protectedRoutes = []struct{ method, path string }{
 	{"GET", "/api/v1/evidence/" + sampleID + "/custody"},
 	{"GET", "/api/v1/evidence/" + sampleID + "/content"},
 	{"GET", "/api/v1/findings/" + sampleID},
+	{"GET", "/api/v1/findings/" + sampleID + "/occurrences"},
+	{"GET", "/api/v1/cases/" + sampleID + "/timeline"},
+	{"GET", "/api/v1/cases/" + sampleID + "/graph"},
+	{"GET", "/api/v1/cases/" + sampleID + "/detection"},
+	{"POST", "/api/v1/evidence/" + sampleID + "/analyse"},
+	{"GET", "/api/v1/endpoints"},
+	{"GET", "/api/v1/collection-profiles"},
+	{"GET", "/api/v1/cases/" + sampleID + "/collections"},
+	{"POST", "/api/v1/cases/" + sampleID + "/collections"},
+	{"POST", "/api/v1/collections/" + sampleID + "/cancel"},
 }
 
 func TestProtectedRoutesRequireSession(t *testing.T) {

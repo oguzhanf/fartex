@@ -1,0 +1,7 @@
+# Added by the launcher only when `fartex up --endpoint-address <host-or-ip>` was
+# given. It publishes the Velociraptor frontend (the port that endpoints connect
+# to) on the host. Without that option, no endpoint port is published.
+services:
+  velociraptor:
+    ports:
+      - "${FARTEX_ENDPOINT_BIND:?Endpoint bind address is required}:8000:8000"

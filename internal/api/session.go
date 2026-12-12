@@ -37,6 +37,23 @@ func (s *Server) registerRoutes() {
 	rt.add("GET", "/api/v1/evidence/{id}/custody", false, s.getCustody)
 	rt.add("GET", "/api/v1/evidence/{id}/content", false, s.getEvidenceContent)
 	rt.add("GET", "/api/v1/findings/{id}", false, s.getFinding)
+	rt.add("GET", "/api/v1/findings/{id}/occurrences", false, s.listOccurrences)
+	rt.add("GET", "/api/v1/entities/{id}", false, s.getEntity)
+	rt.add("GET", "/api/v1/cases/{id}/timeline", false, s.getTimeline)
+	rt.add("GET", "/api/v1/cases/{id}/graph", false, s.getGraph)
+	rt.add("GET", "/api/v1/cases/{id}/detection", false, s.getDetection)
+	rt.add("POST", "/api/v1/evidence/{id}/analyse", false, s.analyseEvidence)
+	rt.add("GET", "/api/v1/endpoints", false, s.listEndpoints)
+	rt.add("GET", "/api/v1/collection-profiles", false, s.listProfiles)
+	rt.add("GET", "/api/v1/cases/{id}/collections", false, s.listCollections)
+	rt.add("POST", "/api/v1/cases/{id}/collections", false, s.createCollection)
+	rt.add("POST", "/api/v1/collections/{id}/cancel", false, s.cancelCollection)
+	rt.add("GET", "/api/v1/model", false, s.getModel)
+	rt.add("POST", "/api/v1/cases/{id}/investigations", false, s.startInvestigation)
+	rt.add("GET", "/api/v1/cases/{id}/investigations", false, s.listInvestigations)
+	rt.add("GET", "/api/v1/investigations/{id}", false, s.getInvestigation)
+	rt.add("POST", "/api/v1/investigations/{id}/stop", false, s.stopInvestigation)
+	rt.add("GET", "/api/v1/cases/{id}/notes", false, s.listInvestigationNotes)
 }
 
 func (s *Server) sessionCookie(value string, maxAge int) *http.Cookie {

@@ -82,3 +82,10 @@ func lockFile(file *os.File) error {
 func openBrowser(ctx context.Context, runner Runner, url string) bool {
 	return runCommand(ctx, runner, "rundll32.exe", "url.dll,FileProtocolHandler", url).ok()
 }
+
+// shareSecret is protectSecret on Windows: the file is readable only by the user
+// of the launcher. Docker Desktop reads the file as that user and gives it to the
+// container, so no other right is needed.
+func shareSecret(file *os.File) error {
+	return protectSecret(file)
+}

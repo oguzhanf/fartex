@@ -1,0 +1,34 @@
+[
+  {
+    "result": {
+      "blocks": [
+        {"kind": "tool_use", "id": "call-1", "name": "list_findings", "arguments": {}},
+        {"kind": "provider_state", "state": { "cursor": "turn-1", "version": 1 }}
+      ],
+      "stop_reason": "tool_use",
+      "usage": {"input_tokens": 120, "output_tokens": 30},
+      "provider_request_id": "request-1"
+    }
+  },
+  {
+    "result": {
+      "blocks": [
+        {"kind": "tool_use", "id": "call-2", "name": "read_evidence", "arguments": {"id": "evidence-1"}},
+        {"kind": "tool_use", "id": "call-3", "name": "read_occurrence", "arguments": {"id": "occurrence-1"}}
+      ],
+      "stop_reason": "tool_use",
+      "usage": {"input_tokens": 210, "output_tokens": 58},
+      "provider_request_id": "request-2"
+    }
+  },
+  {
+    "result": {
+      "blocks": [
+        {"kind": "text", "text": "The evidence records the login [evidence-1, occurrence-1]. Its purpose remains unknown."}
+      ],
+      "stop_reason": "end",
+      "usage": {"input_tokens": 320, "output_tokens": 37},
+      "provider_request_id": "request-3"
+    }
+  }
+]

@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +38,11 @@ type Launcher struct {
 	// writePage writes the owner-only redirect page for a sign-in link in the
 	// state directory and returns its path.
 	writePage func(home, link string) (string, error)
+	// in is standard input. stdinTTY says whether it is a terminal, and hiddenPrompt
+	// asks for a line with the echo turned off (used for the model credential).
+	in           io.Reader
+	stdinTTY     func() bool
+	hiddenPrompt func(out io.Writer, prompt string) (string, error)
 }
 
 func New(runner Runner, out io.Writer) *Launcher {
@@ -43,10 +50,14 @@ func New(runner Runner, out io.Writer) *Launcher {
 		runner: runner, out: out, runtime: dockerRuntime, portFree: canBind,
 		diskFree: freeAtStateHome, internet: registryReachable, ready: portalReady,
 		writePage: writeSignInPage,
+		in:        os.Stdin, stdinTTY: stdinIsTerminal, hiddenPrompt: hiddenPromptTTY,
 	}
 }
 
 func (l *Launcher) Execute(ctx context.Context, args []string) int {
+	if len(args) > 0 && args[0] == "model" {
+		return l.modelCommand(ctx, args[1:])
+	}
 	if len(args) == 0 || (args[0] != "up" && args[0] != "preflight" && len(args) != 1) {
 		return l.usage()
 	}
@@ -105,14 +116,20 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 }
 
 func (l *Launcher) usage() int {
-	fmt.Fprintln(l.out, "Usage: fartex preflight [--port N] | up [--port N] [--no-open] | down | status | doctor | login-link | version")
+	fmt.Fprintln(l.out, "Usage: fartex preflight [--port N] | up [--port N] [--no-open] [--endpoint-address IP | --clear-endpoint-address] | down | status | doctor | login-link | model set|status|check|remove | version")
 	return 2
 }
 
 type upOptions struct {
 	port   int
 	noOpen bool
+	// endpoint is the IP address that endpoints connect to. The Velociraptor
+	// frontend port is published on exactly that address. clearEndpoint removes it.
+	endpoint      string
+	clearEndpoint bool
 }
+
+const invalidEndpointMessage = "The endpoint address is not valid. Give a literal IP address that other machines can reach, for example fartex up --endpoint-address 192.0.2.10. A host name, 0.0.0.0, a loopback address and a multicast address are not accepted."
 
 const invalidPortMessage = "The port is not valid. Use a whole number from 1 to 65535, for example fartex up --port 7781."
 
@@ -125,8 +142,21 @@ func parseUpOptions(args []string) (upOptions, bool, string) {
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&portText, "port", "", "portal port")
 	flags.BoolVar(&options.noOpen, "no-open", false, "skip opening the browser")
+	flags.StringVar(&options.endpoint, "endpoint-address", "", "IP address of endpoints")
+	flags.BoolVar(&options.clearEndpoint, "clear-endpoint-address", false, "stop publishing the endpoint port")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return options, false, ""
+	}
+	endpointGiven := false
+	flags.Visit(func(f *flag.Flag) { endpointGiven = endpointGiven || f.Name == "endpoint-address" })
+	if endpointGiven {
+		if options.clearEndpoint {
+			return options, false, ""
+		}
+		if !validEndpointAddress(options.endpoint) {
+			return options, false, invalidEndpointMessage
+		}
+		options.endpoint = canonicalEndpoint(options.endpoint)
 	}
 	given := false
 	flags.Visit(func(f *flag.Flag) { given = given || f.Name == "port" })
@@ -193,6 +223,9 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 	}
 	port := options.portFor(inst)
 	url := portalURL(port)
+	if inst.droppedAddress != "" {
+		fmt.Fprintf(l.out, "The saved endpoint address %s is a host name. Fartex accepts only an IP address now, so the endpoint port is not published. To publish it, run fartex up --endpoint-address with the IP address of this machine.\n", inst.droppedAddress)
+	}
 	var services map[string]serviceStatus
 	if inst.state != nil {
 		var ok bool
@@ -210,18 +243,18 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 		fmt.Fprintln(l.out, check.Problem, check.Fix)
 		return 1
 	}
-	if services["ledger"].healthy() && services["api"].healthy() && apiPort == port && l.ready(ctx, url) {
+	if allHealthy(services) && apiPort == port && !options.changesEndpoint(inst) && secretsComplete(home) && l.ready(ctx, url) {
 		fmt.Fprintf(l.out, "Fartex is already running at %s.\n", url)
 		l.signIn(ctx, home, url, options.noOpen)
 		return 0
 	}
-	if !l.checkResources(ctx, inst) {
+	if !l.checkResources(ctx, home, inst) {
 		return 1
 	}
 	if !l.checkImage(ctx, inst) {
 		return 1
 	}
-	inst, err = saveInstallation(home, inst, port, version.Version)
+	inst, err = saveInstallation(home, inst, port, version.Version, endpointRequest{address: options.endpoint, clear: options.clearEndpoint})
 	if err != nil {
 		fmt.Fprintln(l.out, "The Fartex installation files could not be saved. Check that you have write access to the state directory and can protect its files.")
 		return 1
@@ -231,37 +264,113 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 	defer cancel()
 	result := l.compose(startup, home, "up", "-d")
 	if !result.ok() {
-		l.showComposeError(result.stderr, inst.password)
-		return l.rollback(ctx, home, inst.password, "", result)
+		l.showComposeError(result.stderr, inst.secrets())
+		return l.rollback(ctx, home, inst.secrets(), "", result)
 	}
 	ready, failed := l.waitReady(startup, home, url, port)
 	if !ready {
-		return l.rollback(ctx, home, inst.password, failed, result)
+		return l.rollback(ctx, home, inst.secrets(), failed, result)
 	}
 	fmt.Fprintf(l.out, "Fartex started in %s. Open %s.\n", time.Since(started).Round(time.Second), url)
+	if inst.state != nil && inst.state.EndpointAddress != "" {
+		fmt.Fprintf(l.out, "Warning: port 8000 at %s is now reachable from the network. Any machine that holds the client configuration can enrol as an endpoint.\n",
+			net.JoinHostPort(inst.state.EndpointAddress, "8000"))
+	}
 	l.signIn(ctx, home, url, options.noOpen)
 	return 0
 }
 
-func (l *Launcher) checkImage(ctx context.Context, inst installation) bool {
-	tag := apiImage + version.Version
+// changesEndpoint reports whether the options change the saved endpoint
+// address. Such a start must not be skipped as "already running".
+func (options upOptions) changesEndpoint(inst installation) bool {
+	saved := ""
 	if inst.state != nil {
-		tag = inst.state.Images.API
+		saved = inst.state.EndpointAddress
 	}
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
-	if l.containerCommand(ctx, "image", "inspect", tag).ok() {
-		return true
+	switch {
+	case options.clearEndpoint:
+		return saved != ""
+	case options.endpoint != "":
+		return options.endpoint != saved
 	}
-	fmt.Fprintf(l.out, "The Fartex image %s is not present on this machine. Build it with: docker build -f build/api.Dockerfile --target runtime -t %s .\n", tag, tag)
 	return false
 }
 
-func (l *Launcher) checkResources(ctx context.Context, inst installation) bool {
+func allHealthy(services map[string]serviceStatus) bool {
+	for _, name := range initServices {
+		if init, present := services[name]; present && !init.finished() {
+			return false
+		}
+	}
+	for _, service := range serviceNames {
+		if !services[service].healthy() {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *Launcher) checkImage(ctx context.Context, inst installation) bool {
+	api := apiImage + version.Version
+	collector := collectorImage + version.Version
+	detect := detectImage + version.Version
+	gateway := gatewayImage + version.Version
+	agents := agentsImage + version.Version
+	if inst.state != nil {
+		api = inst.state.Images.API
+		collector = inst.state.Images.Collector
+		if collector == "" {
+			collector = collectorImage + strings.TrimPrefix(api, apiImage)
+		}
+		detect = inst.state.Images.Detect
+		if detect == "" {
+			detect = detectImage + strings.TrimPrefix(api, apiImage)
+		}
+		gateway = inst.state.Images.Gateway
+		if gateway == "" {
+			gateway = gatewayImage + strings.TrimPrefix(api, apiImage)
+		}
+		agents = inst.state.Images.Agents
+		if agents == "" {
+			agents = agentsImage + strings.TrimPrefix(api, apiImage)
+		}
+	}
+	images := []struct{ tag, dockerfile string }{
+		{api, "api"},
+		{collector, "collector"},
+		{detect, "detect"},
+		{gateway, "gateway"},
+		{agents, "agents"},
+	}
+	ok := true
+	for _, image := range images {
+		inspect, cancel := context.WithTimeout(ctx, commandTimeout)
+		present := l.containerCommand(inspect, "image", "inspect", image.tag).ok()
+		cancel()
+		if !present {
+			fmt.Fprintf(l.out, "The Fartex image %s is not present on this machine. Build it with: docker build -f build/%s.Dockerfile --target runtime -t %s .\n", image.tag, image.dockerfile, image.tag)
+			ok = false
+		}
+	}
+	return ok
+}
+
+func (l *Launcher) checkResources(ctx context.Context, home string, inst installation) bool {
 	resources := []struct{ kind, name string }{
 		{"volume", "fartex-ledger"},
 		{"volume", "fartex-evidence"},
+		{"volume", "fartex-vr-config"},
+		{"volume", "fartex-vr-data"},
+		{"volume", "fartex-collector-keys"},
+		{"volume", "fartex-vr-client"},
 		{"network", "fartex_default"},
+		{"network", "fartex_detect"},
+		{"network", "fartex_agents"},
+		{"network", "fartex_gateway"},
+	}
+	// The network with a route out exists only with a model.
+	if modelConfigured(home) {
+		resources = append(resources, struct{ kind, name string }{"network", "fartex_egress"})
 	}
 	for _, resource := range resources {
 		exists, err := l.checkResource(ctx, resource.kind, resource.name)
@@ -282,8 +391,8 @@ func (l *Launcher) checkResources(ctx context.Context, inst installation) bool {
 
 // showComposeError prints the last lines of the Compose error output, with
 // the generated password removed.
-func (l *Launcher) showComposeError(stderr, password string) {
-	text := strings.TrimSpace(strings.ReplaceAll(redact(stderr, password), "\r\n", "\n"))
+func (l *Launcher) showComposeError(stderr string, secrets []string) {
+	text := strings.TrimSpace(strings.ReplaceAll(redact(stderr, secrets...), "\r\n", "\n"))
 	if text == "" {
 		return
 	}
@@ -303,6 +412,24 @@ func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (b
 	for ctx.Err() == nil {
 		if services, ok := l.services(ctx, home); ok {
 			latest = services
+			for _, name := range initServices {
+				init, present := services[name]
+				if !present {
+					continue
+				}
+				switch {
+				case init.initFailed():
+					return false, name
+				case init.finished():
+					if !announced[name] {
+						announced[name] = true
+						fmt.Fprintf(l.out, "The %s service finished.\n", name)
+					}
+				case !waiting[name]:
+					waiting[name] = true
+					fmt.Fprintf(l.out, "Waiting for the %s service to finish.\n", name)
+				}
+			}
 			for _, service := range serviceNames {
 				if services[service].failed() {
 					return false, service
@@ -316,8 +443,7 @@ func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (b
 					fmt.Fprintf(l.out, "Waiting for the %s service to become healthy.\n", service)
 				}
 			}
-			if services["ledger"].healthy() && services["api"].healthy() &&
-				services["api"].publishedPort() == port && l.ready(ctx, url) {
+			if allHealthy(services) && services["api"].publishedPort() == port && l.ready(ctx, url) {
 				return true, ""
 			}
 		}
@@ -326,27 +452,42 @@ func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (b
 		case <-ticker.C:
 		}
 	}
-	if latest != nil && !latest["ledger"].healthy() {
-		return false, "ledger"
+	// Name the first service in start order that is not healthy.
+	if latest != nil {
+		for _, name := range initServices {
+			if init, present := latest[name]; present && !init.finished() {
+				return false, name
+			}
+		}
+		for _, service := range serviceNames {
+			if !latest[service].healthy() {
+				return false, service
+			}
+		}
 	}
 	return false, "api"
 }
 
-func (l *Launcher) rollback(ctx context.Context, home, password, failed string, result commandResult) int {
+func (l *Launcher) rollback(ctx context.Context, home string, secrets []string, failed string, result commandResult) int {
 	cleanup := context.WithoutCancel(ctx)
 	diagnostics, cancel := context.WithTimeout(cleanup, commandTimeout)
 	if failed == "" {
 		services, _ := l.services(diagnostics, home)
 		failed = failedService(services, result.stdout+"\n"+result.stderr)
 	}
-	if failed == "" {
+	switch failed {
+	case "":
 		fmt.Fprintln(l.out, "Fartex could not start. Review the service logs below.")
-	} else {
+	case "ledger-init":
+		fmt.Fprintln(l.out, "The database setup step (ledger-init) failed, so Fartex did not start. Review its logs below.")
+	case "collector-init":
+		fmt.Fprintln(l.out, "The Velociraptor setup step (collector-init) failed, so Fartex did not start. Review its logs below.")
+	default:
 		fmt.Fprintf(l.out, "The %s service did not start or become ready. Review its logs below.\n", failed)
 	}
-	for _, service := range serviceNames {
+	for _, service := range append(slices.Clone(initServices[:]), serviceNames[:]...) {
 		if failed == "" || service == failed {
-			l.showLogs(diagnostics, home, service, password)
+			l.showLogs(diagnostics, home, service, secrets)
 		}
 	}
 	cancel()
@@ -362,6 +503,11 @@ func (l *Launcher) rollback(ctx context.Context, home, password, failed string, 
 }
 
 func failedService(services map[string]serviceStatus, output string) string {
+	for _, name := range initServices {
+		if services[name].initFailed() {
+			return name
+		}
+	}
 	for _, service := range serviceNames {
 		if services[service].failed() {
 			return service
@@ -371,12 +517,14 @@ func failedService(services map[string]serviceStatus, output string) string {
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		if !strings.Contains(line, "error") && !strings.Contains(line, "failed") &&
-			!strings.Contains(line, "unhealthy") && !strings.Contains(line, "denied") {
+			!strings.Contains(line, "unhealthy") && !strings.Contains(line, "denied") && !strings.Contains(line, "didn't complete") {
 			continue
 		}
-		for _, service := range serviceNames {
-			if strings.Contains(line, "fartex-"+service) || strings.HasPrefix(line, service+" ") ||
-				strings.Contains(line, "service \""+service+"\"") {
+		// The init step is checked first: "fartex-collector" is also the start of
+		// "fartex-collector-init".
+		for _, service := range append(slices.Clone(initServices[:]), serviceNames[:]...) {
+			if strings.Contains(line, "fartex-"+service+"-") || strings.HasPrefix(line, service+" ") ||
+				strings.Contains(line, "service \""+service+"\"") || strings.Contains(line, "fartex-"+service+" ") {
 				return service
 			}
 		}
@@ -384,9 +532,9 @@ func failedService(services map[string]serviceStatus, output string) string {
 	return ""
 }
 
-func (l *Launcher) showLogs(ctx context.Context, home, service, password string) {
+func (l *Launcher) showLogs(ctx context.Context, home, service string, secrets []string) {
 	logs := l.compose(ctx, home, "logs", "--no-color", "--tail", "20", service)
-	output := strings.TrimRight(redact(logs.stdout, password), "\r\n")
+	output := strings.TrimRight(redact(logs.stdout, secrets...), "\r\n")
 	if output == "" {
 		fmt.Fprintf(l.out, "No logs are available for the %s service.\n", service)
 		return
@@ -398,11 +546,13 @@ func (l *Launcher) showLogs(ctx context.Context, home, service, password string)
 	fmt.Fprintf(l.out, "Recent logs for the %s service\n%s\n", service, strings.Join(lines, "\n"))
 }
 
-func redact(text, password string) string {
-	if password == "" {
-		return text
+func redact(text string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "[redacted]")
+		}
 	}
-	return strings.ReplaceAll(text, password, "[redacted]")
+	return text
 }
 
 func (l *Launcher) down(ctx context.Context, home string, inst installation) int {
@@ -417,7 +567,9 @@ func (l *Launcher) down(ctx context.Context, home string, inst installation) int
 	defer lock.Close()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if !l.compose(ctx, home, "down").ok() {
+	// --remove-orphans also removes a development endpoint container that was
+	// added from outside the kit file, so the project network can be removed.
+	if !l.compose(ctx, home, "down", "--remove-orphans").ok() {
 		fmt.Fprintln(l.out, "Fartex could not stop its containers. Check that Docker is running, then run fartex down again.")
 		return 1
 	}
@@ -461,10 +613,10 @@ func (l *Launcher) doctor(ctx context.Context, home string, inst installation, s
 	}
 	fmt.Fprintf(l.out, "Fartex version %s\n", version.Version)
 	if result.dockerVersion != "" {
-		fmt.Fprintln(l.out, redact(result.dockerVersion, inst.password))
+		fmt.Fprintln(l.out, redact(result.dockerVersion, inst.secrets()...))
 	}
 	if result.composeVersion != "" {
-		fmt.Fprintf(l.out, "Docker Compose version %s\n", redact(result.composeVersion, inst.password))
+		fmt.Fprintf(l.out, "Docker Compose version %s\n", redact(result.composeVersion, inst.secrets()...))
 	}
 	if !passed || status != 0 {
 		return 1

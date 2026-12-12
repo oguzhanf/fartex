@@ -116,29 +116,3 @@ func (s *Server) getCase(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, found)
 }
-
-func (s *Server) listFindings(w http.ResponseWriter, r *http.Request) {
-	id, ok := idParam(w, r, "case")
-	if !ok || !s.ledgerReady(w) {
-		return
-	}
-	findings, err := s.backend.Ledger.ListFindings(r.Context(), id)
-	if err != nil {
-		writeLedgerError(w, err, "case")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": findings})
-}
-
-func (s *Server) getFinding(w http.ResponseWriter, r *http.Request) {
-	id, ok := idParam(w, r, "finding")
-	if !ok || !s.ledgerReady(w) {
-		return
-	}
-	finding, err := s.backend.Ledger.GetFinding(r.Context(), id)
-	if err != nil {
-		writeLedgerError(w, err, "finding")
-		return
-	}
-	writeJSON(w, http.StatusOK, finding)
-}

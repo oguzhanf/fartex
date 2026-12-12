@@ -1,0 +1,41 @@
+# DEVELOPMENT AND TESTS ONLY. This file is not part of Fartex. The launcher does
+# not embed it, copy it or start it.
+#
+# It adds one Linux Velociraptor client container to the running Fartex
+# project, enrolled to the Fartex Velociraptor server, so that collections can
+# be tried without a real endpoint. Start it from the repository root, after
+# `fartex up` has finished:
+#
+#   docker compose --project-name fartex --project-directory .fartex \
+#     --file .fartex/kit.yaml --file .fartex/endpoint.yaml \
+#     --env-file .fartex/compose.env --env-file .fartex/secrets.env \
+#     --file deploy/compose/dev-endpoint.yaml up -d dev-endpoint
+#
+# (Leave out `--file .fartex/endpoint.yaml` when `fartex up` was run without
+# --endpoint-address; that file then does not exist.)
+#
+# The test client gets the client configuration and nothing else: it mounts the
+# volume fartex-vr-client, which holds client.config.yaml only. It never mounts
+# the server configuration volume, the server data volume or the API keys.
+#
+# The client appears as host name dev-linux-01 in the endpoint list within about
+# 15 seconds. Stop it with the same command and `stop dev-endpoint`. `fartex down`
+# removes it too, because the launcher stops the project with --remove-orphans.
+services:
+  dev-endpoint:
+    image: ghcr.io/velocidex/velociraptor-server:0.77.4@sha256:cc6b012eadea16d21b9e3ab9cc13dad81396f66be4e344aad3fe8efd53b20756
+    entrypoint: ["/bin/velociraptor"]
+    command: ["--config", "/vr-client/client.config.yaml", "client", "-v"]
+    hostname: dev-linux-01
+    # The client writes its identity to /etc, so this container keeps a writable
+    # root file system. It still drops every capability.
+    # root needs DAC_OVERRIDE only to read the owner-only client config.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      velociraptor:
+        condition: service_healthy
+    volumes:
+      - fartex-vr-client:/vr-client:ro

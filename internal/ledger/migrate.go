@@ -27,6 +27,10 @@ type migration struct {
 
 // Migrate applies pending embedded migrations and returns the number committed.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied int, err error) {
+	return migrate(ctx, pool, 0)
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool, maxVersion int) (applied int, err error) {
 	migrations, err := embeddedMigrations()
 	if err != nil {
 		return 0, err
@@ -46,6 +50,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied int, err error) {
 	}
 
 	for _, migration := range migrations {
+		if maxVersion > 0 && migration.version > maxVersion {
+			break
+		}
 		var recorded bool
 		err := migrationTransaction(ctx, pool, func(tx pgx.Tx) error {
 			const recordedQuery = "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)"

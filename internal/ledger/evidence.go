@@ -27,6 +27,9 @@ type EvidenceItem struct {
 	// CustodyFormat says which rules hash the custody entries: 1 is legacy, 2 is
 	// current. It is internal and is not returned.
 	CustodyFormat int `json:"-"`
+	// EventLog is true when the stored file starts with the Windows event-log
+	// magic. Kind never changes, so this column carries the fact.
+	EventLog bool `json:"event_log"`
 }
 
 // currentCustodyFormat is the format of evidence added now.
@@ -51,13 +54,13 @@ type EvidenceMeta struct {
 	Actor        string
 }
 
-const evidenceColumns = `id::text, case_id::text, sha256, size_bytes, kind, original_name, source, collected_at, added_at, added_by, custody_format`
+const evidenceColumns = `id::text, case_id::text, sha256, size_bytes, kind, original_name, source, collected_at, added_at, added_by, custody_format, event_log`
 
 func scanEvidence(row pgx.Row) (EvidenceItem, error) {
 	var item EvidenceItem
 	var source []byte
 	err := row.Scan(&item.ID, &item.CaseID, &item.SHA256, &item.SizeBytes, &item.Kind, &item.OriginalName,
-		&source, &item.CollectedAt, &item.AddedAt, &item.AddedBy, &item.CustodyFormat)
+		&source, &item.CollectedAt, &item.AddedAt, &item.AddedBy, &item.CustodyFormat, &item.EventLog)
 	item.Source = json.RawMessage(source)
 	item.AddedAt = item.AddedAt.UTC()
 	if item.CollectedAt != nil {
@@ -78,60 +81,101 @@ func (db *DB) AddEvidence(ctx context.Context, caseID string, meta EvidenceMeta,
 	if !evidence.ValidHash(sha256) {
 		return EvidenceItem{}, false, evidence.ErrBadHash
 	}
-	if len(meta.Source) == 0 {
-		meta.Source = json.RawMessage(`{}`)
-	}
 	var item EvidenceItem
 	var created bool
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
-		if err := lockCase(ctx, tx, caseID); err != nil {
-			return err
-		}
-		at := now()
-		id := NewID()
-		tag, err := tx.Exec(ctx,
-			`INSERT INTO evidence (id, case_id, sha256, size_bytes, kind, original_name, source, stored_at, collected_at, added_at, added_by, custody_format)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-			 ON CONFLICT (case_id, sha256) DO NOTHING`,
-			id, caseID, sha256, size, meta.Kind, meta.OriginalName, []byte(meta.Source), evidence.StoredPath(sha256),
-			meta.CollectedAt, at, meta.Actor, currentCustodyFormat)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			// The case already holds this content.
-			item, err = scanEvidence(tx.QueryRow(ctx,
-				`SELECT `+evidenceColumns+` FROM evidence WHERE case_id = $1 AND sha256 = $2`, caseID, sha256))
-			if err != nil {
-				return err
-			}
-			created = false
-			_, err = appendCustody(ctx, tx, item, at, meta.Actor, "duplicate_add",
-				map[string]any{"offered_name": meta.OriginalName, "size_bytes": size}, "custody.added")
-			return err
-		}
-		created = true
-		if item, err = scanEvidence(tx.QueryRow(ctx, `SELECT `+evidenceColumns+` FROM evidence WHERE id = $1`, id)); err != nil {
-			return err
-		}
-		// The received entry holds the facts of the evidence row. Verification
-		// compares them with the row, so an edit of the row shows.
-		if _, err := appendCustody(ctx, tx, item, at, meta.Actor, "received",
-			map[string]any{"sha256": item.SHA256, "size_bytes": item.SizeBytes, "kind": item.Kind, "original_name": item.OriginalName}, ""); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE cases SET updated_at = $2 WHERE id = $1`, caseID, at); err != nil {
-			return err
-		}
-		return writeCaseEvent(ctx, tx, caseID, at, "evidence.added", map[string]any{
-			"evidence_id": item.ID, "sha256": item.SHA256, "size_bytes": item.SizeBytes,
-			"kind": item.Kind, "original_name": item.OriginalName, "added_by": item.AddedBy,
-		})
+		var err error
+		item, created, err = addEvidenceTx(ctx, tx, db, caseID, meta, sha256, size)
+		return err
 	})
 	if err != nil {
 		return EvidenceItem{}, false, err
 	}
 	return item, created, nil
+}
+
+// addEvidenceTx is AddEvidence inside a transaction that the caller owns, so a
+// caller can write more rows in the same transaction.
+func addEvidenceTx(ctx context.Context, tx pgx.Tx, db *DB, caseID string, meta EvidenceMeta, sha256 string, size int64) (EvidenceItem, bool, error) {
+	if !evidence.ValidHash(sha256) {
+		return EvidenceItem{}, false, evidence.ErrBadHash
+	}
+	if len(meta.Source) == 0 {
+		meta.Source = json.RawMessage(`{}`)
+	}
+	if err := lockCase(ctx, tx, caseID); err != nil {
+		return EvidenceItem{}, false, err
+	}
+	// Under the lock for the hash, a program that discards a file cannot remove it
+	// between this check and the commit of the row.
+	if err := lockHash(ctx, tx, sha256); err != nil {
+		return EvidenceItem{}, false, err
+	}
+	if db.blobCheck != nil {
+		present, err := db.blobCheck(ctx, sha256)
+		if err != nil {
+			return EvidenceItem{}, false, err
+		}
+		if !present {
+			return EvidenceItem{}, false, ErrBlobMissing
+		}
+	}
+	at := now()
+	id := NewID()
+	tag, err := tx.Exec(ctx,
+		`INSERT INTO evidence (id, case_id, sha256, size_bytes, kind, original_name, source, stored_at, collected_at, added_at, added_by, custody_format)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		 ON CONFLICT (case_id, sha256) DO NOTHING`,
+		id, caseID, sha256, size, meta.Kind, meta.OriginalName, []byte(meta.Source), evidence.StoredPath(sha256),
+		meta.CollectedAt, at, meta.Actor, currentCustodyFormat)
+	if err != nil {
+		return EvidenceItem{}, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		// The case already holds this content.
+		item, err := scanEvidence(tx.QueryRow(ctx,
+			`SELECT `+evidenceColumns+` FROM evidence WHERE case_id = $1 AND sha256 = $2`, caseID, sha256))
+		if err != nil {
+			return EvidenceItem{}, false, err
+		}
+		_, err = appendCustody(ctx, tx, item, at, meta.Actor, "duplicate_add",
+			map[string]any{"offered_name": meta.OriginalName, "size_bytes": size}, "custody.added")
+		return item, false, err
+	}
+	item, err := scanEvidence(tx.QueryRow(ctx, `SELECT `+evidenceColumns+` FROM evidence WHERE id = $1`, id))
+	if err != nil {
+		return EvidenceItem{}, false, err
+	}
+	// The received entry holds the facts of the evidence row. Verification
+	// compares them with the row, so an edit of the row shows.
+	if _, err := appendCustody(ctx, tx, item, at, meta.Actor, "received",
+		map[string]any{"sha256": item.SHA256, "size_bytes": item.SizeBytes, "kind": item.Kind, "original_name": item.OriginalName}, ""); err != nil {
+		return EvidenceItem{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE cases SET updated_at = $2 WHERE id = $1`, caseID, at); err != nil {
+		return EvidenceItem{}, false, err
+	}
+	// A Windows event log is queued for analysis in this same transaction.
+	if db.evtxCheck != nil {
+		isLog, err := db.evtxCheck(ctx, sha256)
+		if err != nil {
+			return EvidenceItem{}, false, err
+		}
+		if isLog {
+			if _, err := tx.Exec(ctx, `UPDATE evidence SET event_log = true WHERE id = $1`, item.ID); err != nil {
+				return EvidenceItem{}, false, err
+			}
+			item.EventLog = true
+			if _, err := enqueueJobTx(ctx, tx, &caseID, JobDetect, map[string]any{"evidence_id": item.ID}, time.Time{}); err != nil {
+				return EvidenceItem{}, false, err
+			}
+		}
+	}
+	err = writeCaseEvent(ctx, tx, caseID, at, "evidence.added", map[string]any{
+		"evidence_id": item.ID, "sha256": item.SHA256, "size_bytes": item.SizeBytes,
+		"kind": item.Kind, "original_name": item.OriginalName, "added_by": item.AddedBy, "event_log": item.EventLog,
+	})
+	return item, true, err
 }
 
 // appendCustody adds one entry to the custody chain of item, with its audit

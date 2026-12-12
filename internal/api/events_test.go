@@ -101,7 +101,7 @@ func TestEventStreamResume(t *testing.T) {
 	f := newDBFixture(t)
 	f.start(10*time.Second, 10*time.Second)
 	caseID := f.createCase("Stream")["id"].(string) // event 1: case.created
-	for i := 0; i < 3; i++ {                         // events 2, 3, 4
+	for i := 0; i < 3; i++ {                        // events 2, 3, 4
 		if r := f.upload(caseID, "", `filename="x<script> .bin"`, []byte(fmt.Sprint("file ", i))); r.Code != 201 {
 			t.Fatal(r.Code, r.Body)
 		}

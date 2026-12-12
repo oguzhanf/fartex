@@ -1,0 +1,10 @@
+[
+  {
+    "repeat": true,
+    "result": {
+      "blocks": [{"kind": "tool_use", "id": "call-loop", "name": "list_findings", "arguments": {}}],
+      "stop_reason": "tool_use",
+      "usage": {"input_tokens": 120, "output_tokens": 22}
+    }
+  }
+]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatUtc, showText } from "./text";
+import { concatParts, formatBytes, formatUtc, partsToText, showParts, showText } from "./text";
 
 describe("showText", () => {
   it("leaves plain text alone", () => {
@@ -8,8 +8,8 @@ describe("showText", () => {
   });
 
   it("shows a newline as a visible escape", () => {
-    expect(showText("a\nb")).toBe("a\\nb");
-    expect(showText("a\r\nb\tc")).toBe("a\\r\\nb\\tc");
+    expect(showText("a\nb")).toBe("a[U+000A]b");
+    expect(showText("a\r\nb\tc")).toBe("a[U+000D][U+000A]b[U+0009]c");
   });
 
   it("keeps <script> as literal text and does not HTML-encode it", () => {
@@ -19,30 +19,59 @@ describe("showText", () => {
   });
 
   it("escapes a right-to-left override", () => {
-    expect(showText("evil‮txt.exe")).toBe("evil\\u202Etxt.exe");
+    expect(showText("evil‮txt.exe")).toBe("evil[U+202E]txt.exe");
   });
 
   it("escapes zero-width and other invisible characters", () => {
-    expect(showText("a​b")).toBe("a\\u200Bb");
-    expect(showText("a﻿b")).toBe("a\\uFEFFb");
-    expect(showText("a⁦b⁩")).toBe("a\\u2066b\\u2069");
-    expect(showText("a b")).toBe("a\\u2028b");
+    expect(showText("a​b")).toBe("a[U+200B]b");
+    expect(showText("a﻿b")).toBe("a[U+FEFF]b");
+    expect(showText("a⁦b⁩")).toBe("a[U+2066]b[U+2069]");
+    expect(showText("a b")).toBe("a[U+2028]b");
   });
 
   it("escapes C0, DEL and C1 control characters", () => {
-    expect(showText("a\u0000b")).toBe("a\\u0000b");
-    expect(showText("a\u001Bb")).toBe("a\\u001Bb");
-    expect(showText("a\u007Fb")).toBe("a\\u007Fb");
-    expect(showText("a\u0085b")).toBe("a\\u0085b");
+    expect(showText("a\u0000b")).toBe("a[U+0000]b");
+    expect(showText("a\u001Bb")).toBe("a[U+001B]b");
+    expect(showText("a\u007Fb")).toBe("a[U+007F]b");
+    expect(showText("a\u0085b")).toBe("a[U+0085]b");
   });
 
   it("escapes a lone surrogate but keeps a valid pair", () => {
-    expect(showText("a\uD800b")).toBe("a\\uD800b");
+    expect(showText("a\uD800b")).toBe("a[U+D800]b");
     expect(showText("a\u{1F600}b")).toBe("a\u{1F600}b");
   });
 
-  it("escapes a backslash so a typed escape cannot pass for a real one", () => {
-    expect(showText("\\u202E")).toBe("\\\\u202E");
+  it("shows a backslash as an ordinary character", () => {
+    expect(showText("FINANCE\\carol")).toBe("FINANCE\\carol");
+    expect(showText("c:\\windows\\system32")).toBe("c:\\windows\\system32");
+  });
+
+  it("keeps typed text that looks like an escape apart from a real escape", () => {
+    // The text \u202E is six ordinary characters: one plain part, no token.
+    expect(showParts("\\u202E")).toEqual([{ text: "\\u202E" }]);
+    // A real right-to-left override is a token of its own.
+    expect(showParts("a\u202Eb")).toEqual([{ text: "a" }, { esc: "U+202E" }, { text: "b" }]);
+    // Typed brackets are plain text too: only the parts form tells them from a token.
+    expect(showParts("[U+202E]")).toEqual([{ text: "[U+202E]" }]);
+  });
+
+  it("gives parts for text, escapes and the cut", () => {
+    expect(showParts("")).toEqual([]);
+    expect(showParts("plain")).toEqual([{ text: "plain" }]);
+    expect(showParts("x\u200B\u200By")).toEqual([{ text: "x" }, { esc: "U+200B" }, { esc: "U+200B" }, { text: "y" }]);
+    expect(showParts("a".repeat(10), 4)).toEqual([{ text: "aaaa… (6 more)" }]);
+    expect(showParts("ab\u202Ecd", 3)).toEqual([{ text: "ab" }, { esc: "U+202E" }, { text: "… (2 more)" }]);
+    expect(showParts("a\u{E0041}")).toEqual([{ text: "a" }, { esc: "U+E0041" }]);
+  });
+
+  it("gives the plain form from the parts, with the escape in brackets", () => {
+    const parts = showParts("evil\u202Etxt");
+    expect(partsToText(parts)).toBe("evil[U+202E]txt");
+    expect(showText("evil\u202Etxt")).toBe(partsToText(parts));
+  });
+
+  it("joins parts and strings", () => {
+    expect(concatParts("Added: ", showParts("a\u202Eb"), " now")).toEqual([{ text: "Added: a" }, { esc: "U+202E" }, { text: "b now" }]);
   });
 
   it("keeps the hostile path name as data", () => {
@@ -74,7 +103,7 @@ describe("formatUtc", () => {
     );
   });
   it("shows an unreadable value as escaped text", () => {
-    expect(formatUtc("not a time\n")).toBe("not a time\\n");
+    expect(formatUtc("not a time\n")).toBe("not a time[U+000A]");
   });
 });
 

@@ -1,0 +1,9 @@
+[
+  {
+    "result": {
+      "blocks": [{"kind": "tool_use", "id": "call-1", "name": "read_evidence", "arguments": {"id": 42}}],
+      "stop_reason": "tool_use",
+      "usage": {"input_tokens": 120, "output_tokens": 25}
+    }
+  }
+]

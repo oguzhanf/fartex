@@ -58,6 +58,10 @@ These are the project owner's stated requirements, recorded on 2026-12-12. They 
 
 26. The system is open to any AI model provider. It is not Claude-only: an organization can bring whichever provider or AI subscription it has.
 
+## Installation and deployment (added 2026-12-13)
+
+27. Deployment is done by a proper installer, not by a list of commands that can each fail. One step installs fartex. The installer checks the machine first, handles failures (it says what went wrong, fixes what it can, and undoes a failed install), and offers alternatives when the preferred way of deploying is not possible on that machine.
+
 ## Corrections to the first research report
 
 - The report recommends testing only with replayed telemetry, "without live offensive orchestration". Requirement 19 stands: live ARTEX in the lab is the test. Replay is an addition.

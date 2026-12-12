@@ -1,2 +1,77 @@
 fartex
 Copyright 2026 The fartex authors
+
+Third-party programs and data that ship in the fartex images
+------------------------------------------------------------
+
+fartex-detect (the detection service image)
+
+  Chainsaw 2.18.1, by WithSecure, GNU General Public License v3.0 (GPL-3.0).
+  Run unmodified, as a separate program, with an argument list. It is not linked
+  to fartex. Licence text: /licenses/chainsaw/LICENCE in the image. Source offer:
+  /app/SOURCE-OFFER.txt in the image and deploy/detect/SOURCE-OFFER.txt.
+  https://github.com/WithSecureOpenSource/chainsaw
+
+  Sigma detection rules, release r2026-07-01 (commit 552f3fee), by the SigmaHQ
+  community and the authors named in each rule, Detection Rule License (DRL)
+  1.1. Only the rules under rules/windows are included, unchanged. The authors
+  of a rule are stored with each finding that the rule produced and are shown
+  with it. Licence text: /licenses/sigma/ in the image.
+  https://github.com/SigmaHQ/sigma
+
+fartex-collector (the collection service image)
+
+  Velociraptor, AGPL-3.0. See /licenses in that image and the source offer there.
+
+Go modules linked into the fartex programs
+------------------------------------------
+
+These Go modules are compiled into the fartex programs (the launcher uses none).
+Every one is under the MIT, BSD-3-Clause or Apache-2.0 licence. The full licence
+text of each module, as published by the module, is in third_party/go-licenses/,
+and the exact versions are in go.mod and go.sum. The programs that link a module
+are named in brackets: api, collector, detect (the database client and its helpers),
+gateway and agents. The agents program also links the database client. The Anthropic
+SDK and the modules below it are linked into the gateway only.
+
+MIT licence
+
+  github.com/anthropics/anthropic-sdk-go v1.84.0, Copyright 2023 Anthropic, PBC [gateway]
+  github.com/jackc/pgx/v5 v5.9.2, Copyright (c) 2013-2021 Jack Christensen [api, collector, detect, agents]
+  github.com/jackc/pgpassfile v1.0.0, Copyright (c) 2019 Jack Christensen [api, collector, detect, agents]
+  github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761, Copyright (c) 2020 Jack Christensen [api, collector, detect, agents]
+  github.com/jackc/puddle/v2 v2.2.2, Copyright (c) 2018 Jack Christensen [api, collector, detect, agents]
+  github.com/buger/jsonparser v1.1.2, Copyright (c) 2016 Leonid Bugaev [gateway]
+  github.com/cespare/xxhash/v2 v2.3.0, Copyright (c) 2016 Caleb Spare [gateway]
+  github.com/invopop/jsonschema v0.14.0, Copyright (C) 2014 Alec Thomas [gateway]
+  github.com/standard-webhooks/standard-webhooks/libraries v0.0.1, Copyright (c) 2023 Svix [gateway]
+  github.com/tidwall/gjson v1.18.0, Copyright (c) 2016 Josh Baker [gateway]
+  github.com/tidwall/match v1.1.1, Copyright (c) 2016 Josh Baker [gateway]
+  github.com/tidwall/pretty v1.2.1, Copyright (c) 2017 Josh Baker [gateway]
+  github.com/tidwall/sjson v1.2.5, Copyright (c) 2016 Josh Baker [gateway]
+
+BSD-3-Clause licence
+
+  github.com/bahlo/generic-list-go v0.2.0, Copyright (c) 2009 The Go Authors [gateway]
+  golang.org/x/sync v0.22.0, Copyright 2009 The Go Authors [api, collector, detect, agents, gateway]
+  golang.org/x/text v0.41.0, Copyright 2009 The Go Authors [api, collector, detect, agents]
+
+Apache License 2.0
+
+  github.com/go-logr/logr v1.4.4, Copyright The logr Authors [gateway]
+  github.com/go-logr/stdr v1.2.2, Copyright The logr Authors [gateway]
+  github.com/pb33f/ordered-map/v2 v2.3.1 [gateway]
+  go.opentelemetry.io/auto/sdk v1.2.1, Copyright The OpenTelemetry Authors [gateway]
+  go.opentelemetry.io/otel v1.47.0, Copyright The OpenTelemetry Authors [gateway]
+  go.opentelemetry.io/otel/log v1.47.0, Copyright The OpenTelemetry Authors [gateway]
+  go.opentelemetry.io/otel/metric v1.47.0, Copyright The OpenTelemetry Authors [gateway]
+  go.opentelemetry.io/otel/trace v1.47.0, Copyright The OpenTelemetry Authors [gateway]
+
+MIT licence and Apache License 2.0 (two licences in one module)
+
+  go.yaml.in/yaml/v4 v4.0.0-rc.2 [gateway]
+    Copyright 2011-2016 Canonical Ltd. (Apache-2.0; its NOTICE file is in
+    third_party/go-licenses/go.yaml.in_yaml_v4.NOTICE.txt) and Copyright (c)
+    2006-2011 Kirill Simonov (the MIT-licensed files ported from libyaml).
+
+The Go standard library is BSD-3-Clause, Copyright 2009 The Go Authors.

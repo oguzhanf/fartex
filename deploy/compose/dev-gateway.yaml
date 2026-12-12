@@ -1,0 +1,19 @@
+# DEVELOPMENT AND TESTS ONLY. This file is not part of Fartex. The launcher does
+# not embed it, copy it or start it.
+#
+# It gives the gateway a fake model provider that plays a script, so that a test
+# can run the investigator end to end with no model account and no spend. The fake
+# exists only in an image that was built with the tag fartex_fake:
+#
+#   docker build -f build/gateway.Dockerfile --build-arg GOTAGS=fartex_fake --target runtime -t fartex-gateway:<tag> .
+#
+# The normal image has no such code and refuses a fake script even when one is set.
+# The kit file never sets FARTEX_GATEWAY_FAKE_SCRIPT. Add this file to the compose
+# command of a throwaway stack (never the real one). The script file or folder is
+# mounted from ./fake in the state directory.
+services:
+  gateway:
+    environment:
+      FARTEX_GATEWAY_FAKE_SCRIPT: /fake/manifest.json
+    volumes:
+      - ./fake:/fake:ro

@@ -95,9 +95,17 @@ export interface StreamOptions {
   offlineAfter?: number;
   /** Silence longer than this means the connection is dead. */
   idleMs?: number;
+  /** The id of the last event an earlier stream of this case delivered: the server then sends only what came after. */
+  lastEventId?: string;
 }
 
-export function openEventStream(o: StreamOptions): { close(): void } {
+export interface EventStreamHandle {
+  close(): void;
+  /** The id of the last event delivered, to start the next stream after it. */
+  lastId(): string | undefined;
+}
+
+export function openEventStream(o: StreamOptions): EventStreamHandle {
   const fetchFn = o.fetchFn ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = o.now ?? (() => new Date());
@@ -105,8 +113,9 @@ export function openEventStream(o: StreamOptions): { close(): void } {
   const idleMs = o.idleMs ?? 45000;
   let closed = false;
   let ctl: AbortController | null = null;
-  let lastId: string | undefined;
+  let lastId: string | undefined = o.lastEventId;
   let lastNum = -Infinity;
+  if (lastId !== undefined && Number.isFinite(Number(lastId))) lastNum = Number(lastId);
   const state = (s: LiveState) => {
     if (!closed) o.onState(s);
   };
@@ -187,5 +196,6 @@ export function openEventStream(o: StreamOptions): { close(): void } {
       closed = true;
       ctl?.abort();
     },
+    lastId: () => lastId,
   };
 }

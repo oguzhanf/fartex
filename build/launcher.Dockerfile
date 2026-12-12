@@ -1,10 +1,13 @@
-FROM --platform=$BUILDPLATFORM golang:1.25.5-bookworm AS source
+# golang:1.26.12-bookworm, held by the digest of its multi-platform index.
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/fartex ./cmd/fartex
 COPY internal/launcher ./internal/launcher
 COPY internal/version ./internal/version
 COPY deploy ./deploy
+# The tests read the Dockerfiles to check that the base images are pinned.
+COPY build ./build
 
 FROM source AS test
 RUN go vet ./cmd/fartex/... ./internal/launcher/... ./deploy/...

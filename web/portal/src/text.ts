@@ -1,8 +1,8 @@
 /**
  * Display helpers. Text that comes from evidence (file names, sources, finding
  * text) is data from an untrusted place. Every such string passes through
- * `showText` before it is shown. React escapes HTML; `showText` makes
- * invisible and reordering characters visible.
+ * `showText` (a plain string) or `showParts` (parts for React) before it is shown. React escapes
+ * HTML; these make invisible and reordering characters visible.
  */
 
 function isInvisible(cp: number): boolean {
@@ -22,25 +22,18 @@ function isInvisible(cp: number): boolean {
   );
 }
 
-function escapeCodePoint(ch: string): string {
-  const cp = ch.codePointAt(0)!;
-  if (ch === "\\") return "\\\\";
-  if (ch === "\n") return "\\n";
-  if (ch === "\r") return "\\r";
-  if (ch === "\t") return "\\t";
-  if (!isInvisible(cp)) return ch;
-  const hex = cp.toString(16).toUpperCase();
-  return cp > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
-}
+/** A piece of shown text: ordinary text, or an escape token such as `U+202E` for a character that is made visible. */
+export type TextPart = { text: string } | { esc: string };
+
+const tokenOf = (cp: number): string => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 
 /**
- * Return a string that is safe to show: control characters, bidirectional
- * overrides, zero-width characters and lone surrogates become visible escapes
- * such as `‮`. A backslash is doubled, so typed text cannot look like an
- * escape. With `max`, the text is cut at that many characters and the cut is
- * stated.
+ * Split a string into the parts that React renders: ordinary text, and one escape token for each control,
+ * bidirectional, zero-width or lone-surrogate character. A backslash is an ordinary character. Because an
+ * escape is a part of its own (a `<span class="esc">`), text that only looks like one, such as `\u202E` or `[U+202E]`,
+ * stays plain text. With `max`, the text is cut at that many characters and the cut is stated, as plain text.
  */
-export function showText(s: string, max?: number): string {
+export function showParts(s: string, max?: number): TextPart[] {
   const chars = Array.from(s);
   let cut = 0;
   let list = chars;
@@ -48,9 +41,51 @@ export function showText(s: string, max?: number): string {
     cut = chars.length - max;
     list = chars.slice(0, max);
   }
+  const out: TextPart[] = [];
+  let run = "";
+  for (const ch of list) {
+    const cp = ch.codePointAt(0)!;
+    if (isInvisible(cp)) {
+      if (run !== "") out.push({ text: run });
+      run = "";
+      out.push({ esc: tokenOf(cp) });
+    } else run += ch;
+  }
+  if (cut > 0) run += `… (${cut} more)`;
+  if (run !== "") out.push({ text: run });
+  return out;
+}
+
+/** The plain string of parts, for a title, an accessible name or a filter: an escape is written in brackets, `[U+202E]`. */
+export function partsToText(parts: readonly TextPart[]): string {
   let out = "";
-  for (const ch of list) out += escapeCodePoint(ch);
-  return cut > 0 ? `${out}… (${cut} more)` : out;
+  for (const p of parts) out += "esc" in p ? `[${p.esc}]` : p.text;
+  return out;
+}
+
+/** Join strings and parts into parts; neighbouring plain text merges. */
+export function concatParts(...pieces: readonly (string | readonly TextPart[])[]): TextPart[] {
+  const out: TextPart[] = [];
+  const push = (p: TextPart) => {
+    const last = out[out.length - 1];
+    if (!("esc" in p) && last && !("esc" in last)) last.text += p.text;
+    else out.push({ ...p });
+  };
+  for (const piece of pieces) {
+    if (typeof piece === "string") {
+      if (piece !== "") push({ text: piece });
+    } else for (const p of piece) push(p);
+  }
+  return out;
+}
+
+/**
+ * The plain string that is safe to show as text, to put in a title or an accessible name, or to measure:
+ * the escapes are written in brackets, `evil[U+202E]txt`. Never put this in a card or a list as the text of a
+ * name: there the parts (`showParts`, or the `Safe` component) show each escape as a token that typed text cannot imitate.
+ */
+export function showText(s: string, max?: number): string {
+  return partsToText(showParts(s, max));
 }
 
 /** UTC time with its zone name, for example `2026-12-12 14:03:05 UTC`. */

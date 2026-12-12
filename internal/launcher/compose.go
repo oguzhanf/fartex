@@ -15,7 +15,16 @@ import (
 
 const projectName = "fartex"
 
-var serviceNames = [...]string{"ledger", "api"}
+var serviceNames = [...]string{"ledger", "api", "velociraptor", "collector", "detect", "gateway", "agents"}
+
+// initServices are the one-shot steps. They exit when they are done, so they are
+// not services that must be healthy. ledger-init migrates the ledger and sets the
+// passwords of its database accounts; the api, collector and detect services start
+// after it has ended with success. collector-init prepares Velociraptor; the
+// Velociraptor server and the collector start after it.
+var initServices = [...]string{"ledger-init", "collector-init"}
+
+func isInitService(name string) bool { return slices.Contains(initServices[:], name) }
 
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr string, exitCode int, err error)
@@ -32,6 +41,7 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 			key, _, _ := strings.Cut(entry, "=")
 			key = strings.ToUpper(key)
 			if key == "FARTEX_PORT" || key == "FARTEX_VERSION" || key == "FARTEX_DB_PASSWORD" ||
+				key == "FARTEX_ENDPOINT_ADDRESS" || key == "FARTEX_ENDPOINT_BIND" ||
 				strings.HasPrefix(key, "COMPOSE_") {
 				continue
 			}
@@ -81,9 +91,22 @@ func (l *Launcher) compose(ctx context.Context, home string, args ...string) com
 	project := []string{
 		"compose", "--project-name", projectName, "--project-directory", home,
 		"--file", filepath.Join(home, "kit.yaml"),
+	}
+	// The endpoint overlay exists only while an endpoint address is saved. It
+	// is the one thing that publishes the Velociraptor frontend port.
+	if _, err := os.Stat(filepath.Join(home, endpointFile)); err == nil {
+		project = append(project, "--file", filepath.Join(home, endpointFile))
+	}
+	// The model overlay exists only while a model provider is configured. It gives
+	// the gateway the provider file, the credential file and the one network with a
+	// route out.
+	if _, err := os.Stat(filepath.Join(home, modelFile)); err == nil {
+		project = append(project, "--file", filepath.Join(home, modelFile))
+	}
+	project = append(project,
 		"--env-file", filepath.Join(home, "compose.env"),
 		"--env-file", filepath.Join(home, "secrets.env"),
-	}
+	)
 	return l.containerCommand(ctx, append(project, args...)...)
 }
 
@@ -92,6 +115,7 @@ type serviceStatus struct {
 	Service    string
 	State      string
 	Health     string
+	ExitCode   int
 	Publishers []struct {
 		URL           string
 		TargetPort    int
@@ -109,6 +133,16 @@ func (s serviceStatus) publishedPort() int {
 		}
 	}
 	return 0
+}
+
+// finished is true for a one-shot step that ended with success.
+func (s serviceStatus) finished() bool {
+	return s.State == "exited" && s.ExitCode == 0
+}
+
+// initFailed is true for a one-shot step that ended with an error.
+func (s serviceStatus) initFailed() bool {
+	return (s.State == "exited" && s.ExitCode != 0) || s.State == "dead"
 }
 
 func (s serviceStatus) healthy() bool {
@@ -174,7 +208,7 @@ func parseServices(output string) (map[string]serviceStatus, error) {
 	}
 	services := make(map[string]serviceStatus, len(rows))
 	for _, row := range rows {
-		if !slices.Contains(serviceNames[:], row.Service) ||
+		if !(slices.Contains(serviceNames[:], row.Service) || isInitService(row.Service)) ||
 			strings.HasPrefix(row.Name, "fartex-"+row.Service+"-run-") ||
 			strings.HasPrefix(row.Name, "fartex_"+row.Service+"_run_") {
 			continue

@@ -1,0 +1,104 @@
+/*
+ * Design tokens for the fartex portal. The values come from
+ * docs/design/portal-workspace.md section 3. Dark is the default. Light
+ * follows prefers-color-scheme: light. The test src/tokens.test.ts reads this
+ * file and checks the contrast of every text token on every surface.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces and lines */
+  --bg: #0b0e14;
+  --surface: #11151d;
+  --surface-2: #171c26;
+  --canvas: #0d1118;
+  --border: #232a37;
+
+  /* Text and selection */
+  --text: #e6e9ef;
+  --text-2: #9aa4b5;
+  --accent: #5b9dff;
+
+  /* Status tones. One map, used for every state and severity. */
+  --tone-neutral: #8a94a6;
+  --tone-active: #5b9dff;
+  --tone-ok: #3ecf8e;
+  --tone-wait: #e5a93d;
+  --tone-bad: #f0616d;
+  /* The spec gives #e5484d. White on that is 3.9:1, which fails AA for 12px text.
+     This is the nearest red that gives white text at least 4.5:1. */
+  --tone-critical: #d63a40;
+  --on-critical: #ffffff;
+
+  /* Graph: the fill of a node that carries no severity, the edges, the dot grid and the colour of each kind */
+  --node: #8a94a6;
+  --edge: #55627a;
+  --grid-dot: #222b3a;
+  --kind-case: #b49cff;
+  --kind-endpoint: #4cc3d9;
+  --kind-collection: #7d8cff;
+  --kind-host: #d98ad6;
+  --kind-account: #d9a066;
+  --kind-process: #8cc8f0;
+  --kind-file: #b7c0d0;
+  --kind-address: #6fd6b8;
+
+  /* Type */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", monospace;
+  --fs-body: 13px;
+  --fs-small: 12px;
+  --fs-title: 15px;
+
+  /* Space, on a 4px scale */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+
+  /* Shape */
+  --r-control: 6px;
+  --r-panel: 8px;
+  --r-chip: 4px;
+  --row-h: 30px;
+  --head-h: 28px;
+  --bar-h: 44px;
+  --strip-h: 26px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #f0f1f4;
+    --canvas: #eceef2;
+    --border: #d9dce3;
+
+    --text: #14171c;
+    --text-2: #4d5666;
+    --accent: #1f5fd1;
+
+    /* Darker hues, so that the text of a pill passes AA on a white or grey surface. */
+    --tone-neutral: #505a6e;
+    --tone-active: #1a53bd;
+    --tone-ok: #086a40;
+    --tone-wait: #7d5200;
+    --tone-bad: #ae2335;
+
+    --node: #6b7689;
+    --edge: #78849a;
+    --grid-dot: #d3d8e1;
+    --kind-case: #6b45d6;
+    --kind-endpoint: #0a7690;
+    --kind-collection: #4a4fd0;
+    --kind-host: #a8379f;
+    --kind-account: #9a5a14;
+    --kind-process: #1f6fa8;
+    --kind-file: #5b6679;
+    --kind-address: #0f7a60;
+  }
+}

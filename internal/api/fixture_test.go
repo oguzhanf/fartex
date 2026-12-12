@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	assets "github.com/oguzhanf/fartex/deploy/collector"
 	"github.com/oguzhanf/fartex/internal/auth"
+	"github.com/oguzhanf/fartex/internal/collector"
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
@@ -32,21 +34,30 @@ type dbFixture struct {
 	service  *auth.Service
 	cookie   *http.Cookie
 	listener *httptest.Server
+	// apiDB is the pool of the server: it signs in as the fartex_api role. db is the
+	// owner pool; the tests seed and inspect through it, as the other services and
+	// an operator would.
+	apiDB *ledger.DB
 }
 
 func newDBFixture(t *testing.T) *dbFixture {
 	t.Helper()
-	db := ledgertest.Open(t)
+	roles := ledgertest.OpenRoles(t)
+	db, apiDB := roles.Owner, roles.API
 	dir := filepath.Join(t.TempDir(), "evidence")
 	store, err := evidence.NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &auth.Service{Store: db}
-	server := NewServer(db, portalDir(t), time.Now())
+	service := &auth.Service{Store: apiDB}
+	server := NewServer(apiDB, portalDir(t), time.Now())
 	server.MarkMigrationsApplied(2)
-	server.SetBackend(Backend{Auth: service, Ledger: db, Evidence: store})
-	f := &dbFixture{t: t, server: server, db: db, store: store, dir: dir, service: service}
+	profiles, err := collector.LoadProfiles(assets.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.SetBackend(Backend{Auth: service, Ledger: apiDB, Evidence: store, Profiles: profiles})
+	f := &dbFixture{t: t, server: server, db: db, apiDB: apiDB, store: store, dir: dir, service: service}
 	f.cookie = f.signIn()
 	return f
 }
@@ -203,4 +214,12 @@ func serve(f *dbFixture, request *http.Request) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
 	f.server.ServeHTTP(response, request)
 	return response
+}
+
+// setEvtxCheck installs the event-log check on both pools: the server's pool
+// (adding evidence through the API) and the owner pool (tests that add evidence
+// directly).
+func (f *dbFixture) setEvtxCheck(check func(ctx context.Context, hash string) (bool, error)) {
+	f.apiDB.SetEvtxCheck(check)
+	f.db.SetEvtxCheck(check)
 }

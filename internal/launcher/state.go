@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,7 +24,17 @@ const (
 	// state that names it still loads, and is saved again with ledgerImage.
 	legacyLedgerImage = "postgres:17"
 	apiImage          = "fartex-api:"
-	passwordKey       = "FARTEX_DB_PASSWORD="
+	collectorImage    = "fartex-collector:"
+	detectImage       = "fartex-detect:"
+	gatewayImage      = "fartex-gateway:"
+	agentsImage       = "fartex-agents:"
+	// endpointFile is the compose overlay that publishes the endpoint port. It
+	// exists in the state directory only while an endpoint address is saved.
+	endpointFile = "endpoint.yaml"
+	// modelFile is the compose overlay of a configured model provider. It exists in
+	// the state directory only while a provider is configured.
+	modelFile   = "model.yaml"
+	passwordKey = "FARTEX_DB_PASSWORD="
 )
 
 var validImageTag = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
@@ -31,17 +42,36 @@ var validImageTag = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
 type imageTags struct {
 	Ledger string `json:"ledger"`
 	API    string `json:"api"`
+	// Collector is empty in a state saved before the collection service existed.
+	Collector string `json:"collector,omitempty"`
+	// Detect is empty in a state saved before the detection service existed.
+	Detect string `json:"detect,omitempty"`
+	// Gateway and Agents are empty in a state saved before M1d.
+	Gateway string `json:"gateway,omitempty"`
+	Agents  string `json:"agents,omitempty"`
 }
 
 type savedState struct {
 	Port      int       `json:"port"`
 	CreatedAt time.Time `json:"createdAt"`
 	Images    imageTags `json:"images"`
+	// EndpointAddress is the IP address that endpoints use to reach Velociraptor.
+	// The endpoint port is published on exactly that address. Empty means no
+	// endpoint port is published.
+	EndpointAddress string `json:"endpointAddress,omitempty"`
 }
 
 type installation struct {
 	state    *savedState
 	password string
+	// droppedAddress is a saved endpoint address that is a host name. Earlier
+	// versions accepted names and published the port on every address. It is not
+	// used any more; the user is told, and the next save removes it.
+	droppedAddress string
+	// roleSecrets holds the passwords of the four service accounts of the ledger (and the key of the gateway),
+	// by file name (db_api, db_collector, db_detect, db_agents, gateway_key). Empty before the first start
+	// that has database roles.
+	roleSecrets map[string]string
 }
 
 func stateHome() (string, error) {
@@ -62,8 +92,13 @@ func loadInstallation(home string) (installation, error) {
 			return inst, err
 		}
 		release, hasImage := strings.CutPrefix(state.Images.API, apiImage)
+		if state.EndpointAddress != "" && !validEndpointAddress(state.EndpointAddress) && legacyHostName(state.EndpointAddress) {
+			inst.droppedAddress = state.EndpointAddress
+			state.EndpointAddress = ""
+		}
 		if !validPort(state.Port) || state.CreatedAt.IsZero() || (state.Images.Ledger != ledgerImage && state.Images.Ledger != legacyLedgerImage) ||
-			!hasImage || !validImageTag.MatchString(release) {
+			!hasImage || !validImageTag.MatchString(release) || !validCollectorTag(state.Images.Collector) || !validDetectTag(state.Images.Detect) || !validOptionalTag(state.Images.Gateway, gatewayImage) || !validOptionalTag(state.Images.Agents, agentsImage) ||
+			(state.EndpointAddress != "" && !validEndpointAddress(state.EndpointAddress)) {
 			return inst, errors.New("invalid installation state")
 		}
 		inst.state = &state
@@ -84,20 +119,78 @@ func loadInstallation(home string) (installation, error) {
 		return inst, errors.New("invalid installation password")
 	}
 	inst.password = value
+	if inst.roleSecrets, err = loadRoleSecrets(home); err != nil {
+		return inst, err
+	}
 	return inst, nil
 }
 
-func saveInstallation(home string, inst installation, port int, release string) (installation, error) {
+// endpointRequest is what the user asked for on the command line. An empty
+// address with clear false keeps the saved address.
+type endpointRequest struct {
+	address string
+	clear   bool
+}
+
+func validCollectorTag(tag string) bool {
+	if tag == "" {
+		return true
+	}
+	release, ok := strings.CutPrefix(tag, collectorImage)
+	return ok && validImageTag.MatchString(release)
+}
+
+func validDetectTag(tag string) bool {
+	if tag == "" {
+		return true
+	}
+	release, ok := strings.CutPrefix(tag, detectImage)
+	return ok && validImageTag.MatchString(release)
+}
+
+// validOptionalTag accepts an empty tag (a state saved before the service existed)
+// or a tag of the image with the given prefix.
+func validOptionalTag(tag, prefix string) bool {
+	if tag == "" {
+		return true
+	}
+	release, ok := strings.CutPrefix(tag, prefix)
+	return ok && validImageTag.MatchString(release)
+}
+
+func saveInstallation(home string, inst installation, port int, release string, endpoint endpointRequest) (installation, error) {
 	state := savedState{
 		Port:      port,
 		CreatedAt: time.Now().UTC(),
-		Images:    imageTags{Ledger: ledgerImage, API: apiImage + release},
+		Images: imageTags{Ledger: ledgerImage, API: apiImage + release, Collector: collectorImage + release, Detect: detectImage + release,
+			Gateway: gatewayImage + release, Agents: agentsImage + release},
 	}
 	if inst.state != nil {
 		state = *inst.state
 		state.Images.Ledger = ledgerImage
 		state.Port = port
 		release = strings.TrimPrefix(state.Images.API, apiImage)
+		if state.Images.Collector == "" {
+			state.Images.Collector = collectorImage + release
+		}
+		if state.Images.Detect == "" {
+			state.Images.Detect = detectImage + release
+		}
+		if state.Images.Gateway == "" {
+			state.Images.Gateway = gatewayImage + release
+		}
+		if state.Images.Agents == "" {
+			state.Images.Agents = agentsImage + release
+		}
+	}
+	switch {
+	case endpoint.clear:
+		state.EndpointAddress = ""
+	case endpoint.address != "":
+		state.EndpointAddress = canonicalEndpoint(endpoint.address)
+	}
+	if state.EndpointAddress != "" && !validEndpointAddress(state.EndpointAddress) {
+		return inst, errors.New("invalid endpoint address")
 	}
 	if !validPort(port) || !validImageTag.MatchString(release) {
 		return inst, errors.New("invalid portal port or image tag")
@@ -112,14 +205,41 @@ func saveInstallation(home string, inst installation, port int, release string) 
 			return inst, err
 		}
 	}
+	if err := ensureSecretFiles(home, &inst); err != nil {
+		return inst, err
+	}
 	if err := writeStateFile(home, "kit.yaml", []byte(kit.Kit), false); err != nil {
 		return inst, err
 	}
-	env := fmt.Appendf(nil, "FARTEX_VERSION=%s\nFARTEX_PORT=%d\n", release, port)
+	// The folders of the model files exist before Compose starts, so that Docker does
+	// not make them as root. They hold no secret.
+	for _, dir := range []string{modelDirName, modelStatusDirName} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			return inst, err
+		}
+	}
+	// The model overlay exists only while a model is configured.
+	if modelConfigured(home) {
+		if err := writeStateFile(home, modelFile, []byte(kit.Model), false); err != nil {
+			return inst, err
+		}
+	} else if err := os.Remove(filepath.Join(home, modelFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return inst, err
+	}
+	env := fmt.Appendf(nil, "FARTEX_VERSION=%s\nFARTEX_PORT=%d\nFARTEX_DETECT_CPUS=%d\n", release, port, defaultDetectCPUs)
+	if state.EndpointAddress != "" {
+		env = fmt.Appendf(env, "FARTEX_ENDPOINT_ADDRESS=%s\nFARTEX_ENDPOINT_BIND=%s\n",
+			endpointURLHost(state.EndpointAddress), endpointBind(state.EndpointAddress))
+		if err := writeStateFile(home, endpointFile, []byte(kit.Endpoint), false); err != nil {
+			return inst, err
+		}
+	} else if err := os.Remove(filepath.Join(home, endpointFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return inst, err
+	}
 	if err := writeStateFile(home, "compose.env", env, false); err != nil {
 		return inst, err
 	}
-	if inst.state == nil || *inst.state != state {
+	if inst.state == nil || *inst.state != state || inst.droppedAddress != "" {
 		data, err := json.MarshalIndent(state, "", "  ")
 		if err != nil {
 			return inst, err
@@ -129,6 +249,7 @@ func saveInstallation(home string, inst installation, port int, release string) 
 		}
 	}
 	inst.state = &state
+	inst.droppedAddress = ""
 	return inst, nil
 }
 
@@ -166,4 +287,84 @@ func lockInstallation(home string) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// validEndpointAddress accepts a host name or an IP address, and nothing else:
+// no scheme, port, path, space or zone. The value goes into a compose file and
+// into the address that endpoints connect to.
+func validEndpointAddress(address string) bool {
+	_, ok := endpointIP(address)
+	return ok
+}
+
+// endpointIP reads the address and says whether it may be used. Only a literal
+// IP address is accepted, because the address is also the address that the
+// endpoint port is bound to: a host name would have to be bound to every
+// interface. An unspecified address (also in the IPv4-mapped form), a loopback
+// address and a multicast address are no use for endpoints, and an address with
+// a zone names an interface, not a place on the network.
+func endpointIP(address string) (netip.Addr, bool) {
+	if address == "" || len(address) > 45 || strings.TrimSpace(address) != address {
+		return netip.Addr{}, false
+	}
+	ip, err := netip.ParseAddr(address)
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	ip = ip.Unmap()
+	if ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() {
+		return netip.Addr{}, false
+	}
+	return ip, true
+}
+
+// legacyHostName is true for a saved value that an earlier version accepted: a
+// host name made of letters, digits, dots and hyphens.
+func legacyHostName(address string) bool {
+	if address == "" || len(address) > 253 {
+		return false
+	}
+	for _, r := range address {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-':
+		default:
+			return false
+		}
+	}
+	for _, label := range strings.Split(address, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+	}
+	return true
+}
+
+// endpointURLHost is the address as it is written in a URL.
+func endpointURLHost(address string) string {
+	if ip, ok := endpointIP(address); ok {
+		if ip.Is6() {
+			return "[" + ip.String() + "]"
+		}
+		return ip.String()
+	}
+	return address
+}
+
+// canonicalEndpoint is the plain form of a valid address: an IPv4-mapped address
+// becomes the IPv4 address. A value that is not valid is returned as it is.
+func canonicalEndpoint(address string) string {
+	if ip, ok := endpointIP(address); ok {
+		return ip.String()
+	}
+	return address
+}
+
+// endpointBind is the host address the endpoint port is published on: exactly
+// the given IP address.
+func endpointBind(address string) string {
+	if ip, ok := endpointIP(address); ok {
+		return endpointURLHost(ip.String())
+	}
+	// Not reachable for a validated address. Bind to nothing that others can reach.
+	return "127.0.0.1"
 }
