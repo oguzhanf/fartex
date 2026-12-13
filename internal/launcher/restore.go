@@ -405,17 +405,42 @@ func allowedDumpObject(object string) bool {
 			return true
 		}
 	}
-	if len(fields) != 4 || fields[0] != "FUNCTION" || fields[1] != "public" {
+	if fields[1] != "public" {
 		return false
 	}
-	switch fields[2] {
-	case "fartex_refuse_change()", "fartex_protect_evidence()", "fartex_protect_findings()", "fartex_agents_event_types()",
-		"fartex_collector_job_deletes()", "fartex_agents_job_updates()", "fartex_agent_runs_guard()", "fartex_agent_notes_citations()",
-		"fartex_agent_notes_model()", "fartex_service_health_writes()":
-		return true
-	default:
-		return false
+	name := strings.Join(fields[2:len(fields)-1], " ")
+	switch fields[0] {
+	case "FUNCTION":
+		// PostgreSQL lists the input types in each function's TOC identity.
+		// Match those types as well as the name to exclude other overloads.
+		switch name {
+		case "fartex_refuse_change()", "fartex_protect_evidence()", "fartex_protect_findings()", "fartex_agents_event_types()",
+			"fartex_collector_job_deletes()", "fartex_agents_job_updates()", "fartex_agent_runs_guard()", "fartex_agent_notes_citations()",
+			"fartex_agent_notes_model()", "fartex_service_health_writes()":
+			return true
+		case "reach_immutable()", "reach_bind_run_requester()", "reach_current(jsonb, uuid, uuid, uuid, text, integer)",
+			"reach_require_scope(jsonb, jsonb)", "reach_propose(uuid, jsonb, uuid, uuid, text, integer, text)",
+			"reach_record_decision(uuid, uuid, bigint, uuid, text, uuid, uuid, bytea)",
+			"reach_protect_job()", "reach_protect_receipt()", "reach_legacy_fence()":
+			return true
+		case "brokered_live(uuid, uuid, uuid, text, integer)", "brokered_claim(text)",
+			"brokered_operate(uuid, uuid, uuid, text, integer, text, timestamp with time zone, bigint, bigint, bigint, bigint)",
+			"brokered_end(uuid, uuid, uuid, text, integer)", "brokered_record(uuid, uuid, uuid, text, integer, jsonb, jsonb, jsonb)":
+			return true
+		case "reach_read_memberships(uuid, uuid)", "reach_case_access(uuid, uuid)", "reach_read_targets(uuid, uuid)",
+			"reach_agent_lease(uuid, uuid, text, integer)", "reach_read_agent_targets(uuid, uuid, text, integer, text, text)",
+			"reach_read_requests(uuid, uuid, uuid, uuid)", "reach_emit_pending()", "reach_evidence_visible(uuid, uuid[])",
+			"agent_model_check_citations()":
+			return true
+		}
+	case "VIEW":
+		switch name {
+		case "agent_model_evidence", "agent_model_findings", "agent_model_occurrences", "agent_model_entities",
+			"agent_model_edges", "agent_model_analyses", "agent_model_collections", "agent_model_cases":
+			return true
+		}
 	}
+	return false
 }
 
 // waitForService waits until one service is healthy.

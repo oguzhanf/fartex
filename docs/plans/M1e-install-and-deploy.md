@@ -317,3 +317,63 @@ Host cleanup verified zero `fxiy` containers, images, networks, and volumes and 
 The unsigned-release bootstrap finding remains open. The kit security settings are unchanged.
 
 The pinned Go 1.26.12 container passed formatting, vet for Linux, Windows and macOS, and the package tests with and without the race detector. Each run passed 327 tests and subtests. The native Windows ACL test and ShellCheck also passed. All 13 High and Medium mutations caused the intended regression test to fail, and the fixes were restored before the final checks.
+
+### Exit test rerun on the M2 tree, 2026-12-14
+
+The first attempt on the original Git modes failed to start any of the eight lanes. The lane Dockerfile used `lane-entry.sh` as an executable entrypoint, and the Linux source archive preserved its nonexecutable Git mode `100644`. The Dockerfile now invokes the script through `/bin/sh`. Twenty audited runnable scripts were staged with mode `100755`. The sourced `lane-lib.sh` was outside that set. `TestRunnableScriptsHaveExecutableIndexMode` flagged all 20 paths before the change and passed with the corrected index. It skipped as designed when run from the archive without a Git index.
+
+The full exit test used base commit `0b45a71b354ff815d34143edd65f3b9799dc6b64` with staged mode fixes. The resulting source tree was `8a496cd073af24e4433000b6e533181e81637f14`. A temporary Git index combined the base with the audited script modes and the lane and release file mode fixes. The archive kept the base commit's timestamp and excluded `site/`, `.private/` and `.fartex/`. The content of `scripts/test/m1e-exit.sh` stayed unchanged. The script completed in the isolated `fxix` engine and exited with status 1.
+
+```text
+M1e exit test: 6 passed, 8 failed, 8 open findings, 5 not run
+VERDICT: FAIL
+```
+
+Go formatting, vet and whole-module tests without a test database passed, along with the launcher, release and command race tests, Windows and Darwin cross-vet, and ShellCheck. The script built fresh 0.1.0 and 0.2.0 releases and the deliberately unhealthy 0.3.0 rollback fixture. The 0.1.0 checksums verified and all 54 lines of `SHA256SUMS` reproduced. The earlier reproducibility check repeated builds from a single source snapshot, and inspection of its OCI output showed that license files inherited mode `0664`, leaving equality across checkouts unverified. A 0.1.0 build with source data presented as mode `0777` by a Windows bind mount matched all 54 checksums from the Linux source with data mode `0664`. Artifact checks verified OCI service executables at `0755`, OCI licenses and bundle file entries at `0644`, and Linux and Darwin launchers and both architectures of the Debian and RPM package payloads at `0755`.
+
+The full exit script produced these lane results.
+
+| Lane | Passed | Failed | Skipped | Findings |
+|---|---:|---:|---:|---:|
+| Debian Docker | 25 | 17 | 2 | 1 |
+| Ubuntu Docker | 23 | 16 | 2 | 1 |
+| Fedora Docker | 25 | 14 | 2 | 1 |
+| Alpine Docker | 25 | 14 | 2 | 1 |
+| Fedora Podman | 26 | 17 | 1 | 1 |
+| Debian Podman | 40 | 20 | 2 | 1 |
+| Alpine Podman | 25 | 16 | 2 | 1 |
+| Ubuntu Podman | 38 | 19 | 2 | 1 |
+
+The first private daemon bypassed Docker-in-Docker's cgroup delegation. Diagnostics showed threaded cgroups and missing `memory.max`, which prevented nested services from starting with their configured limits. The lane retry corrected the private runner's cgroup domain and memory delegation and reused the fresh release fixtures. All eight lanes started successfully. Both Debian lanes passed all 21 journal interruption points, with healthy resume and clean rollback. Alpine Podman passed all four pull-cut checks, including the second launcher attempt and healthy recovery.
+
+| Lane after cgroup correction | Passed | Failed | Skipped | Findings |
+|---|---:|---:|---:|---:|
+| Debian Docker | 105 | 10 | 2 | 1 |
+| Ubuntu Docker | 93 | 12 | 2 | 1 |
+| Fedora Docker | 105 | 7 | 2 | 1 |
+| Alpine Docker | 105 | 7 | 2 | 1 |
+| Fedora Podman | 126 | 7 | 1 | 1 |
+| Debian Podman | 125 | 9 | 2 | 1 |
+| Alpine Podman | 124 | 7 | 2 | 1 |
+| Ubuntu Podman | 113 | 11 | 2 | 1 |
+
+The cgroup-corrected lanes exposed an M2 backup compatibility regression. The restore validator rejected 23 functions and eight views introduced by migrations 0015–0017, blocking restore and automatic rollback. `TestM2BackupDumpObjects` reproduced rejection of five valid entries before the fix, then passed with the exact function signatures and views allowed for the expected schema and owner. The launcher suite passed, including the existing security rejection tests. In a separate check, the updated validator rejected zero of the 444 entries in the `pg_restore --list` output for a schema-only dump from a live database.
+
+The focused rerun used source tree `b58e7ea8bbdfd36875aaea28c0177b93e64642e0`. It copied the same release fixtures, rebuilt only their launchers, and reran `backup_restore` and `update` in each affected lane. The full exit script and full lane suites were not rerun after this product fix.
+
+| Lane for backup, restore and update | Passed | Failed | Skipped | Findings |
+|---|---:|---:|---:|---:|
+| Debian Docker | 26 | 0 | 0 | 0 |
+| Ubuntu Docker | 26 | 0 | 0 | 0 |
+| Fedora Docker | 26 | 0 | 0 | 0 |
+| Alpine Docker | 26 | 0 | 0 | 0 |
+| Fedora Podman | 26 | 0 | 0 | 0 |
+| Debian Podman | 26 | 0 | 0 | 0 |
+| Alpine Podman | 26 | 0 | 0 | 0 |
+| Ubuntu Podman | 26 | 0 | 0 | 0 |
+
+Fourteen checks in the cgroup-corrected lane run failed for causes outside the M2 restore change. Debian and Ubuntu Docker each failed three pull-cut checks. The proxy dropped additional `Accept` values, and the registry rejected the API OCI manifest before the collector pull could be cut. Debian and Ubuntu Podman each failed two pull-cut checks. Timing probes showed that `mawk` buffered the first launcher retry notification until EOF. The Ubuntu Podman markers recorded a cut without a reopen, and the retries exhausted. Ubuntu Docker and Ubuntu Podman each failed two SSH checks because the fixture rejected `/run/sshd`. The Ubuntu Podman directory had system ownership and mode `0777`. The Ubuntu Docker directory mode was unavailable. These cases were left open.
+
+Each full lane reported the unsigned-bootstrap finding for the missing `SHA256SUMS.minisig`. The script also reported five items as not run. They were macOS, a clean Windows 11 installation, arm64 images and offline bundle, release signing, and native Docker Desktop, Rancher Desktop or Colima.
+
+Targeted cleanup removed the `fxix` engine container, backing volume and private network, including the nested Docker objects. The final host inventory showed zero `fxix` containers, images, volumes and networks and seven healthy `fartex-*` containers.

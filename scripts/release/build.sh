@@ -17,6 +17,7 @@ set -euo pipefail
 
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 export LC_ALL=C
+umask 022
 
 fail() {
     printf 'build.sh: %s\n' "$*" >&2
@@ -160,6 +161,8 @@ cp NOTICE "$out/licenses/NOTICE"
 cp -R third_party/go-licenses "$out/licenses/go-licenses"
 [ -f deploy/detect/SOURCE-OFFER.txt ] && cp deploy/detect/SOURCE-OFFER.txt "$out/licenses/SOURCE-OFFER-detect.txt"
 [ -f LICENSE ] && cp LICENSE "$out/licenses/LICENSE"
+find "$out/licenses" -type d -exec chmod 0755 {} +
+find "$out/licenses" -type f -exec chmod 0644 {} +
 
 step "Archives, checksums, manifest"
 mv "$work/images"/*.tar "$out/images/"

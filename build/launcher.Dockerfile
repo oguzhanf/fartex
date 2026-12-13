@@ -37,6 +37,7 @@ RUN set -eu; \
           -X github.com/oguzhanf/fartex/internal/version.ImageDigests=${FARTEX_IMAGE_DIGESTS} \
           -X github.com/oguzhanf/fartex/internal/version.BundleSums=${FARTEX_BUNDLE_SUMS}" \
         -o "$output" ./cmd/fartex; \
+      chmod 0755 "$output"; \
     done
 
 # A launcher that has the test hooks of the install journal. It is for failure
@@ -53,7 +54,8 @@ RUN mkdir -p /out && GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false 
       -X github.com/oguzhanf/fartex/internal/version.Registry=${FARTEX_REGISTRY} \
       -X github.com/oguzhanf/fartex/internal/version.ImageDigests=${FARTEX_IMAGE_DIGESTS} \
       -X github.com/oguzhanf/fartex/internal/version.BundleSums=${FARTEX_BUNDLE_SUMS}" \
-    -o /out/fartex-linux-amd64-fartextest ./cmd/fartex
+    -o /out/fartex-linux-amd64-fartextest ./cmd/fartex \
+ && chmod 0755 /out/fartex-linux-amd64-fartextest
 
 FROM scratch AS export
 COPY --from=build /out/ /

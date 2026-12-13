@@ -54,14 +54,16 @@ ARG GOTAGS=
 RUN mkdir -p /out /out/data/evidence && CGO_ENABLED=0 go build -trimpath -tags "${GOTAGS}" \
     -ldflags "-s -w -X github.com/oguzhanf/fartex/internal/version.Version=${VERSION}" \
     -o /out/fartex-api ./cmd/fartex-api
+RUN find third_party/go-licenses -type d -exec chmod 0755 {} + \
+ && find third_party/go-licenses -type f -exec chmod 0644 {} +
 
 FROM scratch AS runtime
 WORKDIR /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/fartex-api /app/fartex-api
 COPY --from=portal /src/web/portal/dist/ /app/portal/
-COPY LICENSE NOTICE /licenses/
-COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --chmod=0644 LICENSE NOTICE /licenses/
+COPY --from=build /src/third_party/go-licenses/ /licenses/go-licenses/
 COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
 COPY --from=portal /out/portal-licenses/ /licenses/portal/
 # The evidence directory is created here and owned by the runtime user. Docker

@@ -12,4 +12,4 @@ RUN sh /usr/local/sbin/lane-deps.sh "$FAMILY" "$RUNTIME" && touch /usr/local/sha
 COPY nft-shim.sh /usr/local/share/nft-shim.sh
 COPY pull-cut-proxy.py /usr/local/share/pull-cut-proxy.py
 COPY lane-entry.sh /usr/local/sbin/lane-entry.sh
-ENTRYPOINT ["/usr/local/sbin/lane-entry.sh"]
+ENTRYPOINT ["/bin/sh", "/usr/local/sbin/lane-entry.sh"]

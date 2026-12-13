@@ -125,6 +125,8 @@ RUN mkdir -p /out/dirs/scratch /out/dirs/data/evidence /out/dirs/tmp \
  && CGO_ENABLED=0 go build -trimpath -tags "${GOTAGS}" \
     -ldflags "-s -w -X github.com/oguzhanf/fartex/internal/version.Version=${VERSION}" \
     -o /out/fartex-detect ./cmd/fartex-detect
+RUN find third_party/go-licenses -type d -exec chmod 0755 {} + \
+ && find third_party/go-licenses -type f -exec chmod 0644 {} +
 
 # gcr.io/distroless/cc-debian12:nonroot, held by the digest of its multi-platform index.
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS runtime
@@ -134,10 +136,10 @@ COPY --from=fetch /out/app/chainsaw /app/chainsaw/chainsaw
 COPY --from=fetch /out/app/mappings /app/chainsaw/mappings
 COPY --from=fetch /out/app/rules /app/rules
 COPY --from=fetch /out/licenses /licenses
-COPY LICENSE NOTICE /licenses/
-COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --chmod=0644 LICENSE NOTICE /licenses/
+COPY --from=build /src/third_party/go-licenses/ /licenses/go-licenses/
 COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
-COPY deploy/detect/SOURCE-OFFER.txt deploy/detect/ruleset.json /app/
+COPY --chmod=0644 deploy/detect/SOURCE-OFFER.txt deploy/detect/ruleset.json /app/
 # The scratch folder is created here and owned by the runtime user. In use it is
 # a size-limited tmpfs that the compose file mounts over it.
 COPY --from=build --chown=65532:65532 /out/dirs/ /
