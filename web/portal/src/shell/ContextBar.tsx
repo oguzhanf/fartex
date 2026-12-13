@@ -41,6 +41,7 @@ export function ContextBar({ heading, caseInfo, strip, onPalette }: Props) {
         <kbd>Ctrl</kbd>
         <kbd>K</kbd>
       </button>
+      <span id="case-guided-collection" style={{ display: "contents" }} />
       {caseInfo && (
         <>
           {inv && (

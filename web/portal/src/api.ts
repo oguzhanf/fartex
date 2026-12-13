@@ -344,6 +344,92 @@ export interface Collection {
   finished_at?: string | null;
 }
 
+export interface ReachLimits {
+  requests: number;
+  pages: number;
+  objects: number;
+  bytes: number;
+  deadline_ns: number;
+  concurrent: number;
+}
+
+export interface ReachScope {
+  target_id: string;
+  target_revision: number;
+  profile_id: string;
+  profile_revision: number;
+  policy_revision: number;
+  operation: string;
+  purpose: string;
+  source: string;
+  boundary: string;
+  window_start: string;
+  window_end: string;
+  expires_at: string;
+  limits: ReachLimits;
+}
+
+export interface ReachTarget extends ReachScope {
+  source_owner: string;
+  expected_coverage: string;
+  retention_ns: number;
+  can_request: boolean;
+  can_approve: boolean;
+}
+
+export interface ReachProposal {
+  target_id: string;
+  profile_id: string;
+  window_start: string;
+  window_end: string;
+  reason?: string;
+}
+
+export type ReachDecision = "approve" | "deny" | "revoke";
+export type ReachOutcome = "complete" | "empty" | "partial" | "denied" | "unsupported" | "failed" | "stopped" | "unknown_coverage";
+export type ReachGapReason = "access-denied" | "query-failed" | "truncated" | "unavailable" | "retention" | "verification-failed";
+
+export interface ReachGap {
+  window_start: string;
+  window_end: string;
+  reason: ReachGapReason;
+}
+
+export interface ReachCoverage {
+  state: "unknown" | "partial" | "verified";
+  window_start: string | null;
+  window_end: string | null;
+  gaps: ReachGap[];
+}
+
+export interface ReachEvidence {
+  id: string;
+  size_bytes: number;
+}
+
+export interface ReachRequest {
+  id: string;
+  revision: number;
+  case_id: string;
+  requester_id: string;
+  run_id: string | null;
+  collection_id: string | null;
+  state: "pending" | "approved" | "denied" | "revoked";
+  at: string;
+  scope: ReachScope;
+  source_owner: string;
+  reason: string;
+  can_approve: boolean;
+  can_deny: boolean;
+  can_revoke: boolean;
+  impact: string;
+  stop_behavior: string;
+  job_status: "queued" | "running" | "done" | "failed" | null;
+  outcome: ReachOutcome | null;
+  coverage: ReachCoverage | null;
+  evidence: ReachEvidence[];
+}
+
 /** `GET /model`: what the deployment says about its AI model. No secret is in it. */
 export type QualificationState = "not_checked" | "qualified" | "qualified_with_limits" | "not_qualified" | "inconclusive";
 export interface ModelStatus {
@@ -467,7 +553,7 @@ const BASE = "/api/v1";
 const MAX_FINDING_PAGES = 100;
 const cursorQuery = (c: string | null) => (c ? `?cursor=${encodeURIComponent(c)}` : "");
 
-export function createApi(opts: ApiOptions = {}) {
+export function transport(opts: ApiOptions) {
   const fetchFn = opts.fetchFn ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 
   /** Send a request. Returns the response when it is a success, or a 304 that the caller asked for. Throws an ApiError otherwise. */
@@ -523,6 +609,11 @@ export function createApi(opts: ApiOptions = {}) {
 
   const items = async <T>(path: string) =>
     (await request<{ items: T[] }>("GET", path)).items;
+  return { send, request, items };
+}
+
+export function createApi(opts: ApiOptions = {}) {
+  const { send, request, items } = transport(opts);
   const id = encodeURIComponent;
 
   return {
@@ -598,11 +689,12 @@ export function createApi(opts: ApiOptions = {}) {
 
 export type Api = ReturnType<typeof createApi>;
 
-/** The portal's own client. A 401 tells the app to show sign-in. */
-export const api = createApi({
+/** A 401 tells the app to show sign-in. */
+export const portalOptions: ApiOptions = {
   onUnauthorized: () => {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("fartex:unauthorized"));
     }
   },
-});
+};
+export const api = createApi(portalOptions);

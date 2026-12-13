@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { buildActivity, type ActivityRow, type Selection } from "../activity";
-import { api, type Collection, type Endpoint, type EvidenceItem, type Finding } from "../api";
+import { api, type Collection, type Endpoint, type EvidenceItem, type Finding, type ReachEvidence } from "../api";
 import { canCancel, unreachableLine } from "../collections";
 import { isModalOpen, runCommand, useCommand } from "../commands";
 import { buildDocModel, nodeId, type GraphView as ViewName, type WorkView } from "../graph/model";
@@ -41,6 +41,7 @@ import { useUploads } from "./useUploads";
 // The graph and its renderer load on demand: they are a chunk of their own.
 // The investigator panel is not needed to draw the case: it loads when its tab is opened (its code stays out of the case chunk).
 const InvestigatorPanel = lazy(() => import("./InvestigatorPanel").then((m) => ({ default: m.InvestigatorPanel })));
+const ReachWorkspace = lazy(() => import("./ReachWorkspace"));
 const GraphView = lazy(() => import("../graph/GraphView"));
 // The Hosts overview is a chunk of its own too: a case that opens on the graph never loads it, and the other way round.
 const HostsOverviewView = lazy(() => import("../graph/HostsOverview").then((m) => ({ default: m.HostsOverviewView })));
@@ -74,17 +75,20 @@ const fileDrag = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer
 
 interface Props {
   caseId: string;
+  operatorId: string;
   section?: Exclude<CaseSection, "workspace">;
 }
 
 /** The case workspace: graph, lower panel, inspector. Everything is one set of objects with three views. */
-export default function CaseWorkspace({ caseId, section }: Props) {
+export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
   const data = useCaseData(caseId);
   const { prefs, update } = useLayout();
   const up = useUploads(caseId, data.refreshSoon);
   const [sel, setSel] = useState<Selection | null>(null);
   const [inspOpen, setInspOpen] = useState(false);
   const [relationship, setRelationship] = useState<RelationshipDetail | null>(null);
+  const [reachReceipt, setReachReceipt] = useState<ReachEvidence | null>(null);
+  const receiptId = useRef<string | null>(null);
   const relationshipLabels = useRelationshipLabels();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // The Activity view: what to focus on, which folded groups are open (and how far), and what a selection brought in.
@@ -206,6 +210,17 @@ export default function CaseWorkspace({ caseId, section }: Props) {
     },
     [markSeen],
   );
+  const openReachEvidence = useCallback((next: ReachEvidence | null) => {
+    const previous = receiptId.current;
+    receiptId.current = next?.id ?? null;
+    setReachReceipt(next);
+    if (next) selectItem({ kind: "evidence", id: next.id }, true);
+    else if (previous) setSel((selection) => selection?.kind === "evidence" && selection.id === previous ? null : selection);
+  }, [selectItem]);
+  useEffect(() => {
+    if (!data.reachAccessStamp) return;
+    setSel((selection) => selection?.kind === "evidence" ? null : selection);
+  }, [data.reachAccessStamp]);
   // "Show in graph" from an inspector: select the node, in the view that has it, and leave a full-page table for the workspace.
   const [revealKey, setRevealKey] = useState(0);
   const showInGraph = useCallback(
@@ -448,7 +463,10 @@ export default function CaseWorkspace({ caseId, section }: Props) {
   }).length;
   const running = (collections ?? []).filter((c) => c.status === "running" || c.status === "transferring").length;
   useEffect(() => {
-    if (!kase) return;
+    if (!kase || data.loadError) {
+      shell.setCaseInfo(null);
+      return;
+    }
     shell.setCaseInfo({
       id: kase.id,
       ref: kase.ref,
@@ -461,7 +479,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
       attention,
     });
     document.title = `${showText(kase.ref, 40)} ${showText(kase.title, 80)} - fartex`;
-  }, [kase, evidence, findings, collections, attention]);
+  }, [kase, evidence, findings, collections, attention, data.loadError]);
   useEffect(
     () => () => {
       shell.setCaseInfo(null);
@@ -488,7 +506,10 @@ export default function CaseWorkspace({ caseId, section }: Props) {
   }, [data.live, data.dataAt, endpoints, running]);
 
   useEffect(() => {
-    if (!kase) return;
+    if (!kase || data.loadError) {
+      shell.setPaletteItems("workspace", null);
+      return;
+    }
     const go = (to: CaseSection) => () => {
       window.location.hash = sectionHref(kase.id, to);
     };
@@ -524,7 +545,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
       });
     }
     shell.setPaletteItems("workspace", items);
-  }, [kase, evidence, endpoints, openPicker, selectItem]);
+  }, [kase, evidence, endpoints, openPicker, selectItem, data.loadError]);
 
   // --- tables ---------------------------------------------------------------------------
   const tableCtx = useMemo<TableContext>(
@@ -871,6 +892,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
             {relationship ? <RelationshipInspector detail={relationship} onClose={() => setRelationship(null)} /> : sel && <Inspector
               selection={sel}
               data={data}
+              reachReceipt={reachReceipt}
               onSelect={(s) => selectItem(s, true)}
               onClose={() => setInspOpen(false)}
               onCollect={(id) => openPicker(id)}
@@ -910,6 +932,12 @@ export default function CaseWorkspace({ caseId, section }: Props) {
           onStart={startCollection}
           onClose={() => setPicking(null)}
         />
+      )}
+      {kase && (
+        <Suspense fallback={null}>
+          <ReachWorkspace caseId={caseId} operatorId={operatorId} caseOpen={kase.status !== "closed"} live={data.live}
+            subscribeReach={data.subscribeReach} onEvidence={openReachEvidence} />
+        </Suspense>
       )}
       {!loaded && !data.listError && <span className="sr" role="status">Loading the case</span>}
     </div>

@@ -8,11 +8,11 @@ describe("planFor: what a stream event makes the workspace load again", () => {
     }
   });
   it("loads only the graph for graph.updated", () => {
-    expect(planFor("graph.updated")).toEqual({ evidence: false, collections: false, findings: false, endpoints: false, graph: true, timeline: false, investigations: false });
+    expect(planFor("graph.updated")).toEqual({ evidence: false, collections: false, findings: false, endpoints: false, graph: true, timeline: false, investigations: false, reach: false });
   });
   it("loads the investigations, and nothing else, for the three agent events", () => {
     for (const t of ["agent.run", "agent.step", "agent.note"]) {
-      expect(planFor(t), t).toEqual({ evidence: false, collections: false, findings: false, endpoints: false, graph: false, timeline: false, investigations: true });
+      expect(planFor(t), t).toEqual({ evidence: false, collections: false, findings: false, endpoints: false, graph: false, timeline: false, investigations: true, reach: false });
     }
   });
   it("does not load the investigations for another event", () => {
@@ -64,5 +64,9 @@ describe("planFor: what a stream event makes the workspace load again", () => {
   });
   it("loads everything after a reconnect", () => {
     expect(Object.values(ALL_REFRESH).every((v) => v === true)).toBe(true);
+  });
+  it("reloads guided requests on an update and all scoped case records on an access change", () => {
+    expect(planFor("reach.updated")).toEqual({ evidence: false, collections: false, findings: false, endpoints: false, graph: false, timeline: false, investigations: false, reach: true });
+    expect(planFor("reach.access_changed")).toEqual(ALL_REFRESH);
   });
 });

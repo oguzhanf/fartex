@@ -4,6 +4,9 @@ import { openEventStream, type EventStreamHandle, type LiveState } from "../even
 import { browserVisibilityEnv, watchPageVisibility } from "../streamGate";
 import { createRefetcher, type Refetcher } from "../throttle";
 import { ALL_REFRESH, planFor, type RefreshPlan } from "./refreshPlan";
+import { reachAccessDenied, reachNotice, type ReachNotice } from "./reachAccess";
+
+export type { ReachNotice } from "./reachAccess";
 
 const ENDPOINTS_POLL_MS = 30000;
 /** The least time between two loads of the same list, whatever the stream says. */
@@ -34,6 +37,8 @@ export interface CaseData {
   timelineStamp: number;
   /** Rises when an agent event arrives or the stream came back: the investigations load again. */
   investigationsStamp: number;
+  reachAccessStamp: number;
+  subscribeReach: (listener: (notice: ReachNotice) => void) => () => void;
   live: LiveState;
   /** When a list of this case last arrived. */
   dataAt: Date | null;
@@ -55,6 +60,7 @@ interface Refetchers {
 export function useCaseData(caseId: string): CaseData {
   const [kase, setKase] = useState<CaseItem | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [caseAccessDenied, setCaseAccessDenied] = useState(false);
   const [evidence, setEvidence] = useState<EvidenceItem[] | null>(null);
   const [findings, setFindings] = useState<Finding[] | null>(null);
   const [findingsLoading, setFindingsLoading] = useState(false);
@@ -68,9 +74,15 @@ export function useCaseData(caseId: string): CaseData {
   const [graphError, setGraphError] = useState<string | null>(null);
   const [timelineStamp, setTimelineStamp] = useState(0);
   const [investigationsStamp, setInvestigationsStamp] = useState(0);
+  const [reachAccessStamp, setReachAccessStamp] = useState(0);
   const [live, setLive] = useState<LiveState>({ kind: "connecting" });
   const [dataAt, setDataAt] = useState<Date | null>(null);
   const rf = useRef<Refetchers | null>(null);
+  const reachListeners = useRef(new Set<(notice: ReachNotice) => void>());
+  const subscribeReach = useCallback((listener: (notice: ReachNotice) => void) => {
+    reachListeners.current.add(listener);
+    return () => { reachListeners.current.delete(listener); };
+  }, []);
 
   const refresh = useCallback(() => {
     rf.current?.evidence.request();
@@ -101,19 +113,23 @@ export function useCaseData(caseId: string): CaseData {
     let dead = false;
     let etag: string | null = null;
     let haveFindings = false;
+    let evidenceScope = 0;
     setGraph(null);
     setGraphError(null);
     setFindingsLoading(false);
 
     const runEvidence = async () => {
+      const scope = evidenceScope;
       try {
         const e = await api.listEvidence(caseId);
-        if (dead) return;
+        if (dead || scope !== evidenceScope) return;
         setEvidence(e);
         setListError(null);
         setDataAt(new Date());
       } catch (e) {
-        if (!dead) setListError(message(e, "Could not load the case."));
+        if (dead || scope !== evidenceScope) return;
+        if (reachAccessDenied(e)) setEvidence([]);
+        setListError(message(e, "Could not load the case."));
       }
     };
     const runCollections = async () => {
@@ -184,7 +200,17 @@ export function useCaseData(caseId: string): CaseData {
     r.findings.request();
     r.graph.request();
 
-    const apply = (p: RefreshPlan) => {
+    const clearScopedEvidence = () => {
+      evidenceScope += 1;
+      setEvidence(null);
+      setReachAccessStamp((n) => n + 1);
+    };
+    const publishReach = (notice: ReachNotice) => reachListeners.current.forEach((listener) => listener(notice));
+    const apply = (p: RefreshPlan, notice: ReachNotice = { type: "reconnect" }) => {
+      if (p.reach) {
+        if (notice.type === "access") clearScopedEvidence();
+        publishReach(notice);
+      }
       if (p.evidence) r.evidence.request();
       if (p.collections) r.collections.request();
       if (p.findings) r.findings.request();
@@ -194,6 +220,13 @@ export function useCaseData(caseId: string): CaseData {
       if (p.endpoints) loadEndpoints();
     };
     let firstLive = true;
+    let streamDenied = false;
+    let connected = false;
+    const disconnect = () => {
+      if (!connected) return;
+      connected = false;
+      publishReach({ type: "disconnect" });
+    };
     let stream: EventStreamHandle | null = null;
     let lastEventId: string | undefined;
     const open = () => {
@@ -201,10 +234,19 @@ export function useCaseData(caseId: string): CaseData {
       stream = openEventStream({
         url: api.eventsUrl(caseId),
         lastEventId,
-        onEvent: (ev) => apply(planFor(ev.type)),
+        onEvent: (ev) => {
+          const plan = planFor(ev.type);
+          apply(plan, plan.reach ? (reachNotice(ev.type, ev.data) ?? undefined) : undefined);
+        },
         onState: (s) => {
+          if (s.kind === "live") connected = true;
+          else disconnect();
           setLive(s);
           if (s.kind !== "live") return;
+          if (streamDenied) {
+            streamDenied = false;
+            setCaseAccessDenied(false);
+          }
           if (firstLive) {
             // The first load is under way. The cheap lists and the graph (a 304 when nothing changed) are asked again, so an event that came before the stream opened is not missed.
             firstLive = false;
@@ -215,6 +257,12 @@ export function useCaseData(caseId: string): CaseData {
           }
           // After a reconnect, load everything once so nothing is missed.
           apply(ALL_REFRESH);
+        },
+        onAccessDenied: () => {
+          if (streamDenied) return;
+          streamDenied = true;
+          apply(ALL_REFRESH, { type: "access" });
+          setCaseAccessDenied(true);
         },
         onUnauthorized: () => window.dispatchEvent(new Event("fartex:unauthorized")),
       });
@@ -229,7 +277,10 @@ export function useCaseData(caseId: string): CaseData {
     // A tab nobody looks at gives up its stream (see streamGate.ts): six open case tabs would otherwise use all six
     // connections Chrome allows to this host, and the next page load would wait in a queue.
     const unwatch = watchPageVisibility(browserVisibilityEnv(), {
-      pause: shut,
+      pause: () => {
+        disconnect();
+        shut();
+      },
       resume: () => {
         setLive({ kind: "connecting" });
         open();
@@ -256,7 +307,7 @@ export function useCaseData(caseId: string): CaseData {
 
   return {
     kase,
-    loadError,
+    loadError: caseAccessDenied ? "Access to this case could not be verified." : loadError,
     evidence,
     findings,
     findingsLoading,
@@ -270,6 +321,8 @@ export function useCaseData(caseId: string): CaseData {
     graphError,
     timelineStamp,
     investigationsStamp,
+    reachAccessStamp,
+    subscribeReach,
     live,
     dataAt,
     refresh,

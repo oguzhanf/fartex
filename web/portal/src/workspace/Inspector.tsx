@@ -8,6 +8,7 @@ import {
   type CustodyEntry,
   type Endpoint,
   type EvidenceItem,
+  type ReachEvidence,
 } from "../api";
 import { canCancel, collectionForEvidence, formatProgress, statusWords } from "../collections";
 import { describeCustody } from "../custody";
@@ -50,6 +51,7 @@ const ACTION: Record<CustodyEntry["action"], string> = {
 export interface InspectorProps {
   selection: Selection;
   data: CaseData;
+  reachReceipt?: ReachEvidence | null;
   onSelect: (s: Selection) => void;
   onClose: () => void;
   onCollect: (endpointId?: string) => void;
@@ -458,10 +460,25 @@ function CaseView({ k, data, p }: { k: CaseItem; data: CaseData; p: InspectorPro
 
 export function Inspector(p: InspectorProps) {
   const { selection: s, data } = p;
+  const receipt = s.kind === "evidence" && p.reachReceipt?.id === s.id ? p.reachReceipt : null;
   let body: ReactNode = null;
   if (s.kind === "evidence") {
     const item = data.evidence?.find((e) => e.id === s.id);
     if (item) body = <EvidenceView key={item.id} item={item} data={data} onSelect={p.onSelect} onClose={p.onClose} />;
+    else if (receipt) body = (
+      <>
+        <Head icon="evidence" kind="Evidence" name="Verified collection item" meta={null} onClose={p.onClose} />
+        <div className="insp-body">
+          <Section title="Receipt">
+            <Props>
+              <Prop name="Evidence ID"><Safe text={receipt.id} className="mono wrap" /></Prop>
+              <Prop name="Size">{formatBytes(receipt.size_bytes)} <span className="muted mono">({receipt.size_bytes} bytes)</span></Prop>
+            </Props>
+            <p className="muted small">This view shows the verified receipt. The original remains in custody.</p>
+          </Section>
+        </div>
+      </>
+    );
   } else if (s.kind === "collection") {
     const c = data.collections?.find((x) => x.id === s.id);
     if (c) body = <CollectionView c={c} data={data} p={p} />;
@@ -481,7 +498,7 @@ export function Inspector(p: InspectorProps) {
     body = <CaseView k={data.kase} data={data} p={p} />;
   }
   return (
-    <aside className="inspector" aria-label="Inspector">
+    <aside className="inspector" aria-label="Inspector" id={receipt ? "guided-evidence-receipt" : undefined} tabIndex={receipt ? -1 : undefined}>
       {body ?? (
         <div className="insp-body">
           <p className="muted">This item is not in the case any more.</p>

@@ -186,6 +186,7 @@ export function App() {
         case "collect":
         case "upload":
         case "investigate":
+        case "guidedCollection":
           if (!runCommand(cmd.type)) notify("Open a case first.");
           break;
         default:
@@ -265,7 +266,7 @@ export function App() {
     else if (route.name === "case") {
       inner = (
         <Suspense fallback={<p className="ws-message" role="status">Loading the case...</p>}>
-          <CaseWorkspace key={route.id} caseId={route.id} section={route.section} />
+          <CaseWorkspace key={route.id} caseId={route.id} section={route.section} operatorId={operator.id} />
         </Suspense>
       );
     } else {

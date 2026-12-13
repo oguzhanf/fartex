@@ -8,6 +8,7 @@ import type { Connect, Plugin } from "vite";
 import type { GraphDoc, GraphDocNode } from "./src/api.ts";
 import { mockDoc, SPEC_BIG, type MockSpec } from "./src/graph/mockDoc.ts";
 import { createAiMock, type AiReq } from "./devmockAi.ts";
+import { createReachMock, type ReachMockRequest } from "./devmockReach.ts";
 
 const now = "2026-12-12T17:00:00.000Z";
 
@@ -94,9 +95,12 @@ function makeCase(id: string, ref: string, title: string, spec: MockSpec, timeli
   return { id, ref, title, doc, findings, byId, timeline: items, evidence, ai: aiMock };
 }
 
+const REACH_CASE = "mock-reach";
+const reach = createReachMock(REACH_CASE);
 const CASES: MockCase[] = [
   makeCase("mock-huge", "C-9999", "Mock: 60 hosts, 740 findings, 6,000 timeline items (made-up data)", SPEC_BIG, 6000, false),
   makeCase("mock-ai", "C-9998", "Mock: lateral movement, with an AI investigation (made-up data)", { hosts: 2, accounts: 5, processes: 10, files: 6, addresses: 4, findings: 4, evidence: 3, seed: 5 }, 40, true),
+  makeCase(REACH_CASE, "C-9997", "Mock: guided collection (made-up data)", { hosts: 2, accounts: 5, processes: 10, files: 6, addresses: 4, findings: 4, evidence: 3, seed: 13 }, 40, false),
 ];
 export const caseOf = (id: string) => CASES.find((c) => c.id === id);
 const findingOwner = (fid: string) => CASES.find((c) => c.byId.has(`finding:${fid}`));
@@ -158,11 +162,14 @@ const handle: Connect.NextHandleFunction = (req, res, next) => {
   const ai = CASES.find((c) => c.ai)?.ai ?? null;
   const areq = req as unknown as AiReq;
   if (p === "/__mock/scenario") return ai?.handle(method, "__mock/scenario", url, areq, res) ? undefined : next();
+  const reachReq = req as unknown as ReachMockRequest;
+  if (p === "/__mock/reach") return reach.handle(method, "__mock/reach", url, reachReq, res) ? undefined : next();
   if (!p.startsWith("/api/v1/")) return next();
   const rest = p.slice("/api/v1/".length);
   // With FARTEX_DEV_MOCK=session the mock also signs the person in and says the server is ready, so that the portal can be
   // looked at with no stack behind it (for a screenshot or a layout check). Never in a build.
-  if (SESSION && method === "GET" && rest === "session") return send(res, { operator: { id: "op-mock", name: "mock operator" }, expires_at: "2099-01-01T00:00:00Z" });
+  if (SESSION && method === "GET" && rest === "session") return send(res, { operator: reach.operator(), expires_at: "2099-01-01T00:00:00Z" });
+  if (SESSION && method === "GET" && rest === "cases") return send(res, { items: CASES.map(kaseOf) });
   if (SESSION && method === "GET" && rest === "status")
     return send(res, { version: "dev-mock", profile: "dev", database: "ok", schema_version: 13, model: "not configured", started_at: "2026-01-01T00:00:00Z", ready: true });
   // The investigator: the model status, and the routes of the case that has one.
@@ -173,10 +180,12 @@ const handle: Connect.NextHandleFunction = (req, res, next) => {
   const c = cm ? caseOf(cm[1]) : undefined;
   if (c && cm) {
     const sub = cm[2] ?? "";
+    if (c.id === REACH_CASE && reach.handle(method, rest, url, reachReq, res)) return;
     if (c.ai && c.ai.handle(method, rest, url, areq, res)) return;
     if (sub === "") return send(res, kaseOf(c));
     if (sub === "evidence") return send(res, { items: c.evidence });
     if (sub === "collections") return send(res, { items: [] });
+    if (method === "GET" && (sub === "collection-targets" || sub === "reach-requests")) return send(res, { items: [] });
     if (sub === "findings") return send(res, { items: c.findings.map((f) => asFinding(c, f)), next_cursor: null, search_capped: false });
     if (sub === "graph") {
       res.setHeader("etag", '"g1-0-1"');

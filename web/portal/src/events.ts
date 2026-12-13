@@ -67,6 +67,7 @@ export class SseParser {
           type: this.type || "message",
           data: this.data.join("\n"),
         });
+        this.id = null;
       }
       this.type = "";
       this.data = [];
@@ -88,6 +89,7 @@ export interface StreamOptions {
   onEvent: (e: StreamEvent) => void;
   onState: (s: LiveState) => void;
   onUnauthorized?: () => void;
+  onAccessDenied?: () => void;
   fetchFn?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
@@ -159,6 +161,7 @@ export function openEventStream(o: StreamOptions): EventStreamHandle {
           o.onUnauthorized?.();
           return;
         }
+        if (!closed && (res.status === 403 || res.status === 404)) o.onAccessDenied?.();
         if (!res.ok || !res.body) throw new Error(`status ${res.status}`);
         failures = 0;
         state({ kind: "live" });

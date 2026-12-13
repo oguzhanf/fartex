@@ -46,6 +46,14 @@ describe("SseParser", () => {
       { id: "2", type: "message", data: "z" },
     ]);
   });
+
+  it("does not give an unnumbered access change the previous event's id", () => {
+    const p = new SseParser();
+    expect(p.feed("id: 7\nevent: reach.updated\ndata: {}\n\nevent: reach.access_changed\ndata: {}\n\n")).toEqual([
+      { id: "7", type: "reach.updated", data: "{}" },
+      { id: null, type: "reach.access_changed", data: "{}" },
+    ]);
+  });
 });
 
 describe("describeLive", () => {
@@ -67,6 +75,25 @@ describe("backoffMs", () => {
 });
 
 describe("openEventStream", () => {
+  it.each([403, 404])("reports a %i access denial on reconnect", async (status) => {
+    let calls = 0;
+    let handle: { close(): void } | undefined;
+    await new Promise<void>((resolve) => {
+      handle = openEventStream({
+        url: "/x",
+        fetchFn: (async () => ++calls === 1 ? streamResponse([": live\n\n"]) : new Response(null, { status })) as typeof fetch,
+        sleep: async () => {},
+        onState: () => {},
+        onEvent: () => {},
+        onAccessDenied: () => {
+          handle?.close();
+          resolve();
+        },
+      });
+    });
+    expect(calls).toBe(2);
+  });
+
   it("sends Last-Event-ID on reconnect and drops repeated events", async () => {
     const seen: StreamEvent[] = [];
     const sentIds: (string | undefined)[] = [];

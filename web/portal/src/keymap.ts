@@ -15,6 +15,7 @@ export type KeyCommand =
   | { type: "collect" }
   | { type: "upload" }
   | { type: "investigate" }
+  | { type: "guidedCollection" }
   | { type: "help" }
   | { type: "newCase" }
   | { type: "focusSearch" }
@@ -53,6 +54,7 @@ const SINGLE: Record<string, KeyCommand> = {
   c: { type: "collect" },
   u: { type: "upload" },
   i: { type: "investigate" },
+  r: { type: "guidedCollection" },
   "?": { type: "help" },
   n: { type: "newCase" },
   "/": { type: "focusSearch" },

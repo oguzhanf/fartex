@@ -801,3 +801,33 @@ Each mutation changed one rule in a temporary Go overlay. Every targeted asserti
 | Approved receipt digest binding | `TestM2ExportImportBindsProtectedReceipt/version` accepted a substituted receipt version. |
 
 Docker cleanup verified zero `fxm2e` containers, networks, volumes and images.
+
+## As built (Task 7, portal)
+
+The case header shows the pending count and oldest unexpired request in the API's visible list. Press `r`, choose **Open guided collection** from the command palette, or use the header button to open the panel. `Esc` dismisses a confirmation first, then closes the panel and returns focus. The panel uses the workspace's existing dialog, investigator list, inspector and status styles.
+
+An operator can request collection without a model. The form uses the delegated targets and profiles returned by the API. It shows the registered limits and checks the UTC window, expiry, retention and reason length before submission. The preview displays the server's scope, impact, stop behavior and requester, including the run ID for an investigator proposal. Approve, Deny and Revoke each require confirmation. Approve sends the displayed request revision. The panel explains the separate-operator rule and the kit owner's approval-key configuration when applicable.
+
+`reach.updated` refreshes the request list and invalidates an affected preview. Disconnects block open previews and reconnects trigger a fresh read. `reach.access_changed`, authorization failures on refetch and revocations clear the affected data. The SSE parser delivers unnumbered access notices while retaining the numbered replay cursor. Checkpoint progress is polled. Coverage and each outcome gap have separate wording and a safe next step. The evidence inspector opens verified receipts by ID and shows the evidence still visible after a stop.
+
+### API contract notes
+
+The route examples match the Go response shapes. The nullable-window wording applies to aggregate coverage. Go emits a gap entry only with valid, non-null bounds and uses the aggregate coverage window for that entry. The API provides job, outcome and coverage fields for source health. Expiry is derived from the scope timestamp. Brokered receipt IDs refer to the custody store, so the inspector shows receipt metadata with no legacy content URL.
+
+### Development fixtures
+
+With `FARTEX_DEV_MOCK=session`, open `#/cases/mock-reach` on the development or preview server. `/__mock/reach?name=` selects `none`, `pending-human`, `pending-investigator`, `stale-preview`, `self-approval`, `approval-unavailable`, `running`, `done`, `revoked` or `access-withdrawn`. `/__mock/reach?revise=1` publishes a revision change. `/__mock/reach?operator=approver` switches the mock session to a separate approver on reload.
+
+### Verification
+
+The tests-first container run found all six initial tests failing on the missing production modules, including all three named Task 7 tests. Final checks used the existing Docker `portal` target. `tsc --noEmit` passed, Vitest passed all 988 tests across 71 files with zero failures, and `npm audit` found zero vulnerabilities. `npm run build` passed its size check. The production assets omitted the mock scenarios even with the development mock flag set.
+
+| JavaScript | Bytes | Limit |
+| --- | ---: | ---: |
+| Entry and static imports | 189,318 | 190,000 |
+| Graph view | 224,261 | 260,000 |
+| GuidedCollection lazy chunk | 12,635 | |
+| ReachApproval lazy chunk | 8,714 | |
+| ReachWorkspace lazy chunk | 6,888 | |
+
+The checks used fixtures and component rendering in Vitest. Browser appearance and keyboard focus in a browser remain unverified. Docker cleanup verified zero `fxm2p` containers, images, volumes and networks.
