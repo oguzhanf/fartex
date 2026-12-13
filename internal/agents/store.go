@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/reach"
 )
 
 // Store is what the investigator needs of the ledger. *ledger.DB implements it,
@@ -20,6 +21,7 @@ type Store interface {
 	SetAgentRunModel(ctx context.Context, runID, family, model string) (ledger.AgentRun, error)
 
 	AgentCaseSummary(ctx context.Context, caseID string) (ledger.AgentCaseSummary, error)
+	AgentProjectionEpoch(ctx context.Context, caseID string) (string, error)
 	AgentCaseChanged(ctx context.Context, caseID string, since int64) (bool, int64, error)
 	AgentFindings(ctx context.Context, caseID string, q ledger.AgentFindingsQuery) ([]ledger.AgentFinding, bool, error)
 	AgentFinding(ctx context.Context, caseID, id string) (ledger.AgentFindingDetail, error)
@@ -29,6 +31,9 @@ type Store interface {
 	AgentNeighbours(ctx context.Context, caseID, entityID, after string, limit int) ([]ledger.AgentNeighbour, bool, error)
 	AgentEvidenceList(ctx context.Context, caseID, after string, limit int) ([]ledger.AgentEvidence, bool, error)
 	AgentCollectionList(ctx context.Context, caseID, after string, limit int) ([]ledger.AgentCollection, bool, error)
+	AgentReachLease(ctx context.Context, runID string) (reach.Actor, error)
+	AgentReachChoices(ctx context.Context, actor reach.Actor) ([]ledger.ReachTargetChoice, error)
+	AgentReachScope(ctx context.Context, actor reach.Actor, targetID, profileID string, start, end time.Time) (reach.Scope, error)
 }
 
 // JobStore is the job queue, as the service uses it.

@@ -44,15 +44,44 @@ func (s *Server) listEvidence(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.ledgerReady(w) {
 		return
 	}
+	registered, ok := s.checkReachCase(w, r, id, "case")
+	if !ok {
+		return
+	}
 	items, err := s.backend.Ledger.ListEvidence(r.Context(), id)
 	if err != nil {
 		writeLedgerError(w, err, "case")
 		return
 	}
+	if registered {
+		ids := make([]string, len(items))
+		for i, item := range items {
+			ids[i] = item.ID
+		}
+		visible, err := s.backend.Ledger.ReachEvidenceVisible(r.Context(), id, ids)
+		if err != nil {
+			writeReachError(w, err)
+			return
+		}
+		allowed := items[:0]
+		for _, item := range items {
+			if visible[item.ID] {
+				allowed = append(allowed, item)
+			}
+		}
+		items = allowed
+	}
 	views, err := s.evidenceViews(r.Context(), items)
 	if err != nil {
 		writeLedgerError(w, err, "case")
 		return
+	}
+	if registered {
+		for i := range views {
+			views[i].EvidenceItem = showReachCaseEvidence(views[i].EvidenceItem)
+			views[i].DisplayKind = showText(views[i].DisplayKind)
+			views[i].Analysis.Message = showText(views[i].Analysis.Message)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": views})
 }
@@ -70,8 +99,43 @@ func (s *Server) getEvidence(w http.ResponseWriter, r *http.Request) {
 	if !s.caseExists(w, r, item.CaseID, "evidence item") {
 		return
 	}
+	registered, ok := s.checkReachCase(w, r, item.CaseID, "evidence item")
+	if !ok || registered && !s.reachEvidenceVisible(w, r.Context(), item) {
+		return
+	}
 	kind, analysis := s.analysisOf(r.Context(), item)
+	if registered {
+		item, kind, analysis.Message = showReachCaseEvidence(item), showText(kind), showText(analysis.Message)
+	}
 	writeJSON(w, http.StatusOK, evidenceView{EvidenceItem: item, DisplayKind: kind, Analysis: analysis})
+}
+
+// Brokered originals are in a separate custody store and cannot be resolved
+// through these legacy evidence routes. Escape legacy metadata displayed with
+// the reach records of a registered case without changing the stored original.
+func showReachCaseEvidence(item ledger.EvidenceItem) ledger.EvidenceItem {
+	item.OriginalName = showText(item.OriginalName)
+	item.Kind = showText(item.Kind)
+	item.AddedBy = showText(item.AddedBy)
+	if encoded, err := showInvestigationJSON(item.Source); err == nil {
+		item.Source = encoded
+	} else {
+		item.Source = json.RawMessage(`{}`)
+	}
+	return item
+}
+
+func (s *Server) reachEvidenceVisible(w http.ResponseWriter, ctx context.Context, item ledger.EvidenceItem) bool {
+	visible, err := s.backend.Ledger.ReachEvidenceVisible(ctx, item.CaseID, []string{item.ID})
+	if err != nil {
+		writeReachError(w, err)
+		return false
+	}
+	if !visible[item.ID] {
+		writeNotFound(w, "evidence item")
+		return false
+	}
+	return true
 }
 
 func (s *Server) getCustody(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +149,9 @@ func (s *Server) getCustody(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.caseExists(w, r, item.CaseID, "evidence item") {
+		return
+	}
+	if registered, ok := s.checkReachCase(w, r, item.CaseID, "evidence item"); !ok || registered && !s.reachEvidenceVisible(w, r.Context(), item) {
 		return
 	}
 	report, err := s.backend.Ledger.CustodyReport(r.Context(), id)
@@ -128,6 +195,10 @@ func (s *Server) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.evidenceReady(w) {
 		return
 	}
+	registered, ok := s.checkReachCase(w, r, caseID, "case")
+	if !ok {
+		return
+	}
 	if _, err := s.backend.Ledger.GetCase(r.Context(), caseID); err != nil {
 		writeLedgerError(w, err, "case")
 		return
@@ -165,7 +236,7 @@ func (s *Server) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 			}
 			kind = string(value)
 		case "file":
-			s.storeUploadedFile(w, r, caseID, kind, part)
+			s.storeUploadedFile(w, r, caseID, kind, part, registered)
 			return
 		}
 	}
@@ -190,7 +261,7 @@ func writeTooLarge(w http.ResponseWriter, limit int64) {
 		"The file is larger than the limit of "+strconv.FormatInt(limit, 10)+" bytes.")
 }
 
-func (s *Server) storeUploadedFile(w http.ResponseWriter, r *http.Request, caseID, kind string, part *multipart.Part) {
+func (s *Server) storeUploadedFile(w http.ResponseWriter, r *http.Request, caseID, kind string, part *multipart.Part, registered bool) {
 	name := cleanName(rawFileName(part))
 	stored, err := s.backend.Evidence.PutFile(r.Context(), part, s.backend.MaxUploadBytes)
 	if err != nil {
@@ -251,6 +322,12 @@ func (s *Server) storeUploadedFile(w http.ResponseWriter, r *http.Request, caseI
 		status = http.StatusOK
 	}
 	kind, analysis := s.analysisOf(ctx, item)
+	if registered {
+		if !s.reachEvidenceVisible(w, ctx, item) {
+			return
+		}
+		item, kind, analysis.Message = showReachCaseEvidence(item), showText(kind), showText(analysis.Message)
+	}
 	writeJSON(w, status, evidenceResponse{EvidenceItem: item, DisplayKind: kind, Analysis: analysis, Duplicate: !created})
 }
 
@@ -305,6 +382,9 @@ func (s *Server) getEvidenceContent(w http.ResponseWriter, r *http.Request) {
 	item, err := s.backend.Ledger.GetEvidence(ctx, id)
 	if err != nil {
 		writeLedgerError(w, err, "evidence item")
+		return
+	}
+	if registered, ok := s.checkReachCase(w, r, item.CaseID, "evidence item"); !ok || registered && !s.reachEvidenceVisible(w, r.Context(), item) {
 		return
 	}
 	caseRow, err := s.backend.Ledger.GetCase(ctx, item.CaseID)

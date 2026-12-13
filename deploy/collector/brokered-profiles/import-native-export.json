@@ -1,0 +1,33 @@
+{
+  "id": "brokered:import-native-export",
+  "revision": 1,
+  "operation": "import-approved-staged-native-export",
+  "target": {
+    "identity": ["opaque staged object ID", "immutable object version", "protected source registration", "registered source owner"],
+    "peer": "Private local staging root pinned when the broker opens. Requires an authenticated, authorized stager.",
+    "boundary": "The target binds the canonical protected receipt digest. The worker reads one approved object from local staging."
+  },
+  "protected_receipt": {
+    "identity": ["stage_id", "version", "tenant_id", "case_id", "source", "source_owner", "stager", "source_receipt"],
+    "extent": ["format", "classes", "window_start", "window_end", "exported_at", "stage_size", "stage_sha256"],
+    "handling": ["suspected_filename", "source_sha256 when supplied", "source_signature when supplied"],
+    "canonical_encoding": "Fixed version-1 JSON field order, sorted unique classes and UTC times. SHA-256 over the versioned domain separator and encoded receipt."
+  },
+  "formats": ["UTF-8 JSON", "single-disk non-ZIP64 ZIP using store or deflate", "USTAR", "single-member gzip wrapping UTF-8 JSON"],
+  "limits": {
+    "staged_bytes": 8388608,
+    "staged_objects_per_grant": 1,
+    "archive_members": 64,
+    "expanded_bytes": 16777216,
+    "expansion_ratio": 64,
+    "archive_name_bytes": 192,
+    "archive_path_components": 8,
+    "nested_archives": 0
+  },
+  "evidence": {
+    "custody": "Keep native bytes unchanged. Seal archives and suspected or uncertain originals through restricted custody. Only the explicit, fixed JSON event schema qualifies for ordinary custody.",
+    "verification": "Record the independent opaque source receipt and separate staging SHA-256, source SHA-256 and normalized Ed25519 verification when available. Provider origin is unverified by the importer.",
+    "coverage": "Local import has unknown source coverage. The declared source window and export time are provenance. A recognized single Kubernetes audit v1 Event in approved JSON can add observed timestamps within that window."
+  },
+  "effects": "Reads private staged bytes and creates Task 3 custody records. The profile requires no provider session or network access."
+}

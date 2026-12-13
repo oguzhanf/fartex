@@ -148,6 +148,11 @@ func (f brokeredFixture) signCheckpoint(t *testing.T, a *reach.Attempt, checkpoi
 }
 
 func TestM2ExecutorLedgerDurableGap(t *testing.T) {
+	const previous = 15
+	latest, err := ledger.LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"fresh", "upgraded from 15"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
@@ -156,11 +161,17 @@ func TestM2ExecutorLedgerDurableGap(t *testing.T) {
 				f = newBrokeredFixture(t)
 			} else {
 				old := ledgertest.OpenUnmigrated(t)
-				if _, err := ledger.MigrateTo(ctx, old.Pool, 15); err != nil {
-					t.Fatal(err)
+				if applied, err := ledger.MigrateTo(ctx, old.Pool, previous); err != nil || applied != previous {
+					t.Fatalf("migrate to %d: applied %d migrations, %v", previous, applied, err)
 				}
-				if applied, err := ledger.Migrate(ctx, old.Pool); err != nil || applied != 1 {
-					t.Fatalf("apply 0016: %d migrations, %v", applied, err)
+				if version, err := old.SchemaVersion(ctx); err != nil || version != previous {
+					t.Fatalf("schema before upgrade = %d, %v; want %d", version, err, previous)
+				}
+				if applied, err := ledger.Migrate(ctx, old.Pool); err != nil || applied != latest-previous {
+					t.Fatalf("upgrade %d to %d: applied %d migrations, %v; want %d", previous, latest, applied, err, latest-previous)
+				}
+				if version, err := old.SchemaVersion(ctx); err != nil || version != latest {
+					t.Fatalf("schema after upgrade = %d, %v; want %d", version, err, latest)
 				}
 				f = brokeredFixtureWithRoles(t, ledgertest.RolesFor(t, old))
 			}

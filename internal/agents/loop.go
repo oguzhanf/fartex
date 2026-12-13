@@ -2,14 +2,17 @@ package agents
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/gateway"
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/reach"
 )
 
 // Outcome is how a run ended.
@@ -114,6 +117,9 @@ func (r *Runner) Run(ctx context.Context, runID string) (Outcome, error) {
 		// whole, because a note is written in one transaction.
 		return r.finish(ctx, run.ID, ledger.AgentFailed, ReasonInterrupted, msgInterrupted)
 	}
+	// Pin the first claim before starting the run. A delayed runner cannot borrow
+	// a replacement worker's lease when it later sees an eligible target.
+	actor, _ := r.Store.AgentReachLease(ctx, run.ID)
 	begun, started, err := r.Store.BeginAgentRun(ctx, runID)
 	if err != nil {
 		return Outcome{}, err
@@ -127,7 +133,7 @@ func (r *Runner) Run(ctx context.Context, runID string) (Outcome, error) {
 		return r.finish(ctx, begun.ID, ledger.AgentFailed, ReasonInterrupted, msgInterrupted)
 	}
 	run, model := r.recordModel(ctx, begun)
-	return r.investigate(ctx, run, model)
+	return r.investigate(ctx, run, model, actor)
 }
 
 // recordModel asks the gateway which model answers and writes it to the run, once,
@@ -182,28 +188,64 @@ func (r *Runner) finish(ctx context.Context, runID, status, reason, message stri
 	return Outcome{Status: status, Reason: reason, Message: message}, nil
 }
 
-func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held modelRef) (Outcome, error) {
+func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held modelRef, actor reach.Actor) (Outcome, error) {
 	limits := r.limits()
 	tools := r.tools()
 	summary, err := r.Store.AgentCaseSummary(ctx, run.CaseID)
 	if err != nil {
-		r.logf("run %s: the case could not be read: %v", run.ID, err)
+		r.logf("run %s: the case could not be read", run.ID)
 		return r.finish(ctx, run.ID, ledger.AgentFailed, ReasonInternal, msgInternal)
+	}
+	if r.Tools == nil && !summary.ModelRestricted {
+		tools = legacyTools()
 	}
 	graphRead := int64(0)
 	if run.GraphVersionRead != nil {
 		graphRead = *run.GraphVersionRead
 	}
-	env := &Env{Store: r.Store, CaseID: run.CaseID, RunID: run.ID, Limits: limits, GraphRead: graphRead}
+	env := &Env{Store: r.Store, CaseID: run.CaseID, RunID: run.ID, Limits: limits, GraphRead: graphRead, modelRestricted: summary.ModelRestricted}
 	changed := func(ctx context.Context) (bool, error) {
 		c, _, err := r.Store.AgentCaseChanged(ctx, run.CaseID, graphRead)
 		return c, err
 	}
 	system := SystemPrompt(limits)
+	opening := FirstMessage(summary.Ref, run.ID, graphRead)
+	if summary.ModelRestricted {
+		if actor.RunID == run.ID && actor.LeaseGeneration == 1 {
+			env.reachActor = actor
+			env.reachKey = make([]byte, 32)
+			if _, err := rand.Read(env.reachKey); err != nil {
+				return r.finish(ctx, run.ID, ledger.AgentFailed, ReasonInternal, msgInternal)
+			}
+			if db, ok := r.Store.(*ledger.DB); ok {
+				env.reachRequests = ledger.NewReach(db, reach.GoPolicy{Revision: 1}, nil)
+			}
+		}
+		system = reachSystemPrompt(system)
+		opening = fmt.Sprintf("Investigate case %s. This is investigation run %s. Start with case_summary and write your notes with record_note.", summary.Ref, run.ID)
+	}
 	definitions := ToolDefinitions(tools)
 	messages := []gateway.Message{{Role: gateway.RoleUser, Blocks: []gateway.Block{
-		{Kind: gateway.BlockText, Text: FirstMessage(summary.Ref, run.ID, graphRead)}}}}
+		{Kind: gateway.BlockText, Text: opening},
+	}}}
 	usedIDs := map[string]bool{}
+	var replayChoices json.RawMessage
+	checkProjection := func(ctx context.Context) *Outcome {
+		epoch, err := r.Store.AgentProjectionEpoch(ctx, run.CaseID)
+		if err != nil {
+			return &Outcome{ledger.AgentFailed, ReasonInternal, msgInternal}
+		}
+		if epoch != summary.ProjectionEpoch {
+			return &Outcome{ledger.AgentStopped, "projection_changed", "The case's model access changed. Start a new investigation to read the current view."}
+		}
+		if replayChoices != nil {
+			current := RunTool(ctx, tools, env, listReachTargets, nil, nil)
+			if !current.OK || string(replayChoices) != string(current.JSON) {
+				return &Outcome{ledger.AgentStopped, "projection_changed", "Collection access changed. Start a new investigation to read the current view."}
+			}
+		}
+		return nil
+	}
 	if run.ModelFamily != nil && run.ModelID != nil {
 		if held.family != *run.ModelFamily || held.id != *run.ModelID {
 			// A recorded model takes precedence over a different status model.
@@ -293,11 +335,11 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held mode
 			reason, message := r.limitReached(run, limits, deadline)
 			return reason, message, nil
 		}
-		result, outcome, err := r.takeTurn(runCtx, request, deadline, held, bill)
+		result, outcome, err := r.takeTurn(runCtx, request, deadline, held, bill, checkProjection)
+		if runCtx.Err() != nil {
+			return interrupted()
+		}
 		if err != nil {
-			if runCtx.Err() != nil {
-				return interrupted()
-			}
 			if o, ok := ended(err); ok {
 				return o, nil
 			}
@@ -336,7 +378,20 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held mode
 		}
 
 		blocks, _ := uniqueCallIDs(result.Blocks, usedIDs, turn)
+		if env.modelRestricted {
+			// A provider ID can carry arbitrary text. Use one internal ID for
+			// dispatch, notes, the trace and both sides of the replay link.
+			callNumber := 0
+			for i := range blocks {
+				if blocks[i].Kind == gateway.BlockToolUse {
+					callNumber++
+					blocks[i].ID = fmt.Sprintf("call_%d_%d", turn+1, callNumber)
+				}
+			}
+		}
 		calls := toolCalls(blocks)
+		replay := replayBlocks(blocks, tools, env.modelRestricted)
+		traceCalls := toolCalls(replay)
 		// The provider's own count is used when it gave one. A provider that reports
 		// no usage (a server that leaves it out) is counted by estimate, so the caps
 		// of the run still work.
@@ -348,10 +403,25 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held mode
 		if tokensOut == 0 {
 			tokensOut, estimated = int(estimateBlocksTokens(result.Blocks)), " (estimated)"
 		}
+		if changed := checkProjection(runCtx); changed != nil {
+			if runCtx.Err() != nil {
+				return interrupted()
+			}
+			if _, _, err := r.Store.AddAgentStep(ctx, run.ID, ledger.AgentStepInput{
+				Kind: ledger.StepModelTurn, Summary: "The case projection changed while the model was answering.",
+				Payload: map[string]any{"code": changed.Reason}, TokensIn: tokensIn, TokensOut: tokensOut, Turn: true,
+			}); err != nil {
+				if o, ok := ended(err); ok {
+					return o, nil
+				}
+				return Outcome{}, err
+			}
+			return end(changed.Status, changed.Reason, changed.Message)
+		}
 		var stepErr error
 		run, _, stepErr = r.Store.AddAgentStep(ctx, run.ID, ledger.AgentStepInput{
 			Kind: ledger.StepModelTurn, Summary: fmt.Sprintf("Model turn %d: %d tool calls, %d input and %d output tokens%s.", turn+1, len(calls), tokensIn, tokensOut, estimated),
-			Payload: turnPayload(blocks, result.StopReason), TokensIn: tokensIn, TokensOut: tokensOut, Turn: true,
+			Payload: turnPayload(replay, result.StopReason), TokensIn: tokensIn, TokensOut: tokensOut, Turn: true,
 		})
 		if stepErr != nil {
 			if o, ok := ended(stepErr); ok {
@@ -365,7 +435,7 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held mode
 		case gateway.StopFiltered:
 			return end(ledger.AgentStopped, ReasonFiltered, msgFiltered)
 		}
-		messages = append(messages, gateway.Message{Role: gateway.RoleAssistant, Blocks: blocks})
+		messages = append(messages, gateway.Message{Role: gateway.RoleAssistant, Blocks: replay})
 
 		if len(calls) == 0 {
 			switch result.StopReason {
@@ -392,7 +462,7 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held mode
 				out = errorResult(fmt.Sprintf("Too many tool calls in one turn. Only the first %d run. Make fewer calls per turn.", limits.ToolCalls), "refused: too many calls")
 			} else {
 				if _, _, err := r.Store.AddAgentStep(ctx, run.ID, ledger.AgentStepInput{
-					Kind: ledger.StepToolCall, Summary: "Call: " + CleanText(call.Name, 64), Payload: callPayload(call)}); err != nil {
+					Kind: ledger.StepToolCall, Summary: "Call: " + CleanText(traceCalls[i].Name, 64), Payload: callPayload(traceCalls[i])}); err != nil {
 					if o, ok := ended(err); ok {
 						return o, nil
 					}
@@ -405,12 +475,19 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held mode
 				out = RunTool(toolCtx, tools, &callEnv, call.Name, call.Arguments, changed)
 				cancelTool()
 				env.Notes = callEnv.Notes
+				if call.Name == listReachTargets && out.OK {
+					replayChoices = out.JSON
+				}
 			}
 			if runCtx.Err() != nil {
 				return interrupted()
 			}
+			payload := map[string]any{"call_id": CleanText(call.ID, 200), "ok": out.OK}
+			if !env.modelRestricted {
+				payload["result"] = cleanJSON(out.JSON)
+			}
 			if _, _, err := r.Store.AddAgentStep(ctx, run.ID, ledger.AgentStepInput{
-				Kind: ledger.StepToolResult, Summary: out.Summary, Payload: map[string]any{"call_id": CleanText(call.ID, 200), "ok": out.OK, "result": cleanJSON(out.JSON)}}); err != nil {
+				Kind: ledger.StepToolResult, Summary: out.Summary, Payload: payload}); err != nil {
 				if o, ok := ended(err); ok {
 					return o, nil
 				}
@@ -420,6 +497,57 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held mode
 		}
 		messages = append(messages, gateway.Message{Role: gateway.RoleTool, Blocks: results})
 	}
+}
+
+func reachSystemPrompt(system string) string {
+	return strings.NewReplacer(
+		"You can only read.", "You can read the case and propose a bounded collection.",
+		"The only tool that writes is record_note. It stores one note of your account. You have no other way to change anything.",
+		"Use list_collection_targets to see the eligible opaque choices and request_collection_scope to create a pending proposal. Only an operator can make a collection decision. Use record_note to store one cited note.",
+		"The case can change while you read it. Each tool result says graph_version_read (the version of the case when you started) and case_changed_since_start. If the case changed, say so in your summary.",
+		"Tools show a bounded view of case items that may be read by the investigator. Use only the IDs and summaries they return.",
+	).Replace(system)
+}
+
+// replayBlocks keeps tool call IDs paired with their results. A restricted case
+// replays only the tool names and projected results: assistant prose, opaque
+// provider state and argument content have no approved projection. Outside that
+// boundary, an invalid call still cannot echo unchecked arguments back.
+func replayBlocks(blocks []gateway.Block, tools []Tool, restricted bool) []gateway.Block {
+	out := make([]gateway.Block, 0, len(blocks))
+	removeState := restricted
+	for _, block := range blocks {
+		if block.Kind == gateway.BlockToolUse {
+			valid := false
+			for _, tool := range tools {
+				if block.Name == tool.Name {
+					_, err := tool.Validate(block.Arguments)
+					valid = err == nil
+					break
+				}
+			}
+			if restricted || !valid {
+				block.Arguments = json.RawMessage(`{}`)
+				removeState = true
+			}
+		} else if restricted && block.Kind == gateway.BlockText {
+			continue
+		}
+		out = append(out, block)
+	}
+	if removeState {
+		kept := out[:0]
+		for _, block := range out {
+			if block.Kind != gateway.BlockProviderState {
+				kept = append(kept, block)
+			}
+		}
+		out = kept
+	}
+	if restricted && len(out) == 0 {
+		out = append(out, gateway.Block{Kind: gateway.BlockText, Text: "Investigator turn ended without a tool call."})
+	}
+	return out
 }
 
 // watchStop polls the run for an operator's stop request and cancels the context of
@@ -465,11 +593,14 @@ func (r *Runner) limitReached(run ledger.AgentRun, l Limits, deadline time.Time)
 // takeTurn asks the gateway for one turn. It tries again, a bounded number of times,
 // when the gateway or the provider is not available, and it turns every other
 // failure into the outcome of the run.
-func (r *Runner) takeTurn(ctx context.Context, request gateway.TurnRequest, deadline time.Time, held modelRef, bill func(gateway.Usage, string) (string, string, error)) (gateway.TurnResult, *Outcome, error) {
+func (r *Runner) takeTurn(ctx context.Context, request gateway.TurnRequest, deadline time.Time, held modelRef, bill func(gateway.Usage, string) (string, string, error), checkProjection func(context.Context) *Outcome) (gateway.TurnResult, *Outcome, error) {
 	for attempt := 1; ; attempt++ {
 		remaining := deadline.Sub(r.now())
 		if remaining <= 0 {
 			return gateway.TurnResult{}, &Outcome{ledger.AgentStopped, ReasonTimeLimit, msgTimeLimit}, nil
+		}
+		if changed := checkProjection(ctx); changed != nil {
+			return gateway.TurnResult{}, changed, nil
 		}
 		timeout := min(remaining, MaxTurnTimeout)
 		callCtx, cancel := context.WithTimeout(ctx, remaining)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/oguzhanf/fartex/internal/gateway"
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/reach"
 )
 
 // ToolError is an error the model is told about in plain words. It holds no text
@@ -35,6 +36,11 @@ type Env struct {
 	GraphRead int64
 	// Notes counts the notes this run stored.
 	Notes int
+	// Reach tools only use the authority and handle key captured by the runner.
+	reachActor      reach.Actor
+	reachKey        []byte
+	reachRequests   *ledger.ReachLedger
+	modelRestricted bool
 }
 
 type paramKind int
@@ -47,6 +53,8 @@ const (
 	pEnum
 	pTime
 	pCitations
+	pReachID
+	pUTCTime
 )
 
 type param struct {
@@ -60,7 +68,7 @@ type param struct {
 	MaxLen   int
 }
 
-// Tool is a read-only tool, or record_note, the one tool that writes (its own notes).
+// Tool reads the case, records a note, or proposes a pending collection.
 type Tool struct {
 	Name        string
 	Description string
@@ -84,6 +92,10 @@ func pageParams(afterKind paramKind, afterDesc string) []param {
 
 // Tools returns the tools of the investigator, in a fixed order.
 func Tools() []Tool {
+	return append(legacyTools(), reachTools()...)
+}
+
+func legacyTools() []Tool {
 	return []Tool{
 		{Name: "case_summary", Description: "Start here. Counts of what the case holds (findings by severity, entities by kind, evidence, collections, analyses) and the graph version that this investigation reads.",
 			run: toolCaseSummary},
@@ -115,7 +127,7 @@ func Tools() []Tool {
 			Params: pageParams(pUUID, "The id of the last evidence item of the page before."), run: toolListEvidence},
 		{Name: "list_collections", Description: "List the collections of the case: which endpoint, which profile, what state.",
 			Params: pageParams(pUUID, "The id of the last collection of the page before."), run: toolListCollections},
-		{Name: "record_note", Description: "Write one note of your account of the case. This is the only tool that writes. A note makes one claim and cites the items it rests on (findings, occurrences, evidence or entities of this case, by the ids that tools gave you). A note without a valid citation is refused. Say how sure you are.",
+		{Name: "record_note", Description: "Write one note of your account of the case. A note makes one claim and cites the items it rests on (findings, occurrences, evidence or entities of this case, by the ids that tools gave you). A note without a valid citation is refused. Say how sure you are.",
 			Params: []param{
 				{Name: "text", Kind: pText, Required: true, MaxLen: 2000, Desc: "One claim in plain words. Say what the evidence shows and what is not known."},
 				{Name: "certainty", Kind: pEnum, Required: true, Enum: []string{"observed", "inferred", "possible"}, Desc: "observed: the evidence shows it directly. inferred: it follows from the evidence. possible: it fits the evidence but is not shown."},
@@ -149,6 +161,13 @@ func (t Tool) Schema() json.RawMessage {
 		case pUUID:
 			prop["type"] = "string"
 			prop["pattern"] = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+		case pReachID:
+			prop["type"] = "string"
+			prop["pattern"] = reachIDPattern
+		case pUTCTime:
+			prop["type"] = "string"
+			prop["format"] = "date-time"
+			prop["pattern"] = utcTimePattern
 		case pInt:
 			prop["type"] = "integer"
 			prop["minimum"] = p.Min
@@ -188,11 +207,30 @@ func (t Tool) Validate(raw json.RawMessage) (Args, error) {
 	object := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(raw))
-		if err := decoder.Decode(&object); err != nil || object == nil {
-			return nil, ToolError{"The arguments must be one JSON object."}
+		badObject := ToolError{"The arguments must be one JSON object with unique fields."}
+		if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+			return nil, badObject
+		}
+		for decoder.More() {
+			token, err := decoder.Token()
+			name, ok := token.(string)
+			if err != nil || !ok {
+				return nil, badObject
+			}
+			if _, exists := object[name]; exists {
+				return nil, badObject
+			}
+			var value json.RawMessage
+			if err := decoder.Decode(&value); err != nil {
+				return nil, badObject
+			}
+			object[name] = value
+		}
+		if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+			return nil, badObject
 		}
 		if _, err := decoder.Token(); err != io.EOF {
-			return nil, ToolError{"The arguments must be one JSON object."}
+			return nil, badObject
 		}
 	}
 	known := map[string]param{}
@@ -206,7 +244,7 @@ func (t Tool) Validate(raw json.RawMessage) (Args, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		if _, ok := known[name]; !ok {
-			return nil, ToolError{fmt.Sprintf("The tool %s has no argument named %q. Its arguments are: %s.", t.Name, CleanText(name, 40), t.paramNames())}
+			return nil, ToolError{fmt.Sprintf("The tool %s has no argument named by the extra field. Its arguments are: %s.", t.Name, t.paramNames())}
 		}
 	}
 	args := Args{}
@@ -274,6 +312,10 @@ func (p param) parse(raw json.RawMessage) (any, error) {
 		if !ledger.ValidID(s) {
 			return bad("must be an id as a tool gave it (lower case, with hyphens).")
 		}
+	case pReachID:
+		if !reachIDRE.MatchString(s) {
+			return bad("must be an opaque ID returned by list_collection_targets.")
+		}
 	case pEnum:
 		for _, e := range p.Enum {
 			if s == e {
@@ -281,7 +323,10 @@ func (p param) parse(raw json.RawMessage) (any, error) {
 			}
 		}
 		return bad("must be one of: %s.", strings.Join(p.Enum, ", "))
-	case pTime:
+	case pTime, pUTCTime:
+		if p.Kind == pUTCTime && !utcTimeRE.MatchString(s) {
+			return bad("must be UTC in RFC 3339 form, ending with Z and with at most six fractional digits.")
+		}
 		at, err := time.Parse(time.RFC3339, s)
 		if err != nil {
 			return bad("must be a time in RFC 3339 form, for example 2021-06-10T21:00:00Z.")
@@ -340,12 +385,19 @@ func RunTool(ctx context.Context, tools []Tool, env *Env, name string, raw json.
 	}
 	args, err := tool.Validate(raw)
 	if err != nil {
+		if isReachTool(tool.Name) {
+			return reachErrorResult("invalid_arguments", "Use only the listed tool arguments in their required format.")
+		}
 		return errorResult(err.Error(), "bad arguments")
 	}
 	data, err := tool.run(ctx, env, args)
 	if err != nil {
 		var te ToolError
 		switch {
+		case errors.Is(err, reach.ErrDenied):
+			return reachErrorResult("reach_denied", "This investigation cannot propose the requested collection.")
+		case isReachTool(tool.Name):
+			return reachErrorResult("reach_unavailable", "Collection proposals are temporarily unavailable.")
 		case errors.As(err, &te):
 			return errorResult(te.Message, "refused: "+te.Message)
 		case errors.Is(err, ledger.ErrNotFound):
@@ -359,10 +411,16 @@ func RunTool(ctx context.Context, tools []Tool, env *Env, name string, raw json.
 		}
 		return errorResult("The tool could not read the ledger. Try again, or go on without it.", "ledger error")
 	}
-	envelope := map[string]any{"ok": true, "data": data, "graph_version_read": env.GraphRead, "data_notice": dataNotice}
-	if changed != nil {
-		if c, err := changed(ctx); err == nil {
-			envelope["case_changed_since_start"] = c
+	envelope := map[string]any{"ok": true, "data": data}
+	if !isReachTool(tool.Name) {
+		envelope["data_notice"] = dataNotice
+		if !env.modelRestricted {
+			envelope["graph_version_read"] = env.GraphRead
+			if changed != nil {
+				if c, err := changed(ctx); err == nil {
+					envelope["case_changed_since_start"] = c
+				}
+			}
 		}
 	}
 	body, err := encodeJSON(envelope)
@@ -372,12 +430,21 @@ func RunTool(ctx context.Context, tools []Tool, env *Env, name string, raw json.
 	if len(body) > env.Limits.ToolResultBytes {
 		return errorResult("The result is too large to send. Ask for a smaller page (a lower limit).", "result too large")
 	}
-	return rendered{JSON: body, OK: true, Summary: summaryOf(name, args, len(body))}
+	summary := fmt.Sprintf("%s returned %d bytes", name, len(body))
+	if !env.modelRestricted && !isReachTool(tool.Name) {
+		summary = summaryOf(name, args, len(body))
+	}
+	return rendered{JSON: body, OK: true, Summary: summary}
 }
 
 func errorResult(message, summary string) rendered {
 	body, _ := encodeJSON(map[string]any{"ok": false, "error": message})
 	return rendered{JSON: body, OK: false, Summary: summary}
+}
+
+func reachErrorResult(code, message string) rendered {
+	body, _ := encodeJSON(map[string]any{"ok": false, "code": code, "error": message})
+	return rendered{JSON: body, Summary: code}
 }
 
 // summaryOf describes a call for the trace from trusted parts only: the name of
@@ -458,9 +525,8 @@ func toolCaseSummary(ctx context.Context, env *Env, _ Args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	view := map[string]any{
 		"case":                  map[string]any{"ref": s.Ref, "title": Data(s.Title, 200), "status": s.Status, "created_at": s.CreatedAt.Format(time.RFC3339)},
-		"graph_version_now":     s.GraphVersion,
 		"findings":              s.Findings,
 		"findings_by_severity":  s.FindingsBySeverity,
 		"entities_by_kind":      s.Entities,
@@ -471,7 +537,11 @@ func toolCaseSummary(ctx context.Context, env *Env, _ Args) (any, error) {
 		"analyses_by_status":    s.AnalysisByState,
 		"your_limits":           map[string]any{"turns": env.Limits.Turns, "input_tokens": env.Limits.InputTokens, "output_tokens": env.Limits.OutputTokens, "minutes": int(env.Limits.Duration / time.Minute)},
 		"how_to_cite":           "Cite by the ids that tools return: finding id, occurrence id, evidence id or entity id.",
-	}, nil
+	}
+	if !s.ModelRestricted {
+		view["graph_version_now"] = s.GraphVersion
+	}
+	return view, nil
 }
 
 func findingView(f ledger.AgentFinding) map[string]any {

@@ -26,13 +26,14 @@ type Database interface {
 }
 
 type Server struct {
-	database       Database
-	portalDir      string
-	startedAt      time.Time
-	requiredSchema atomic.Int64
-	allowedHosts   map[string]bool
-	backend        Backend
-	routes         router
+	database         Database
+	portalDir        string
+	startedAt        time.Time
+	requiredSchema   atomic.Int64
+	allowedHosts     map[string]bool
+	backend          Backend
+	routes           router
+	reachApprovalKey []byte
 }
 
 // Backend holds what the case, evidence and sign-in routes need. A server
@@ -56,6 +57,7 @@ func (s *Server) SetBackend(backend Backend) {
 		backend.MaxUploadBytes = defaultMaxUploadBytes
 	}
 	s.backend = backend
+	s.reachApprovalKey = loadReachApprovalKey()
 }
 
 // DefaultAllowedHosts are the host names the server answers to unless

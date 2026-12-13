@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/auth"
@@ -56,6 +57,16 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "case")
 		return
 	}
+	actor := sessionFrom(ctx).Operator.ID
+	registered, access, err := s.backend.Ledger.ReachCaseAccess(ctx, caseID, actor)
+	if err != nil {
+		writeReachError(w, err)
+		return
+	}
+	if registered && access == "" {
+		writeNotFound(w, "case")
+		return
+	}
 	var sessionToken string
 	if cookie, err := r.Cookie(auth.CookieName); err == nil {
 		sessionToken = cookie.Value
@@ -78,25 +89,59 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	if err := write("retry: 3000\n\n"); err != nil {
 		return
 	}
+	// A reconnect may have missed a withdrawal. An authorized client should
+	// reload the case's currently visible sources before applying replay.
+	if registered && last > 0 {
+		if err := write("event: reach.access_changed\ndata: {}\n\n"); err != nil {
+			return
+		}
+	}
+	checkAccess := func() error {
+		session, err := s.backend.Auth.Authenticate(ctx, sessionToken)
+		if errors.Is(err, auth.ErrNoSession) || err == nil && session.Operator.ID != actor {
+			_ = write("event: session.ended\ndata: {}\n\n")
+			return errClientGone
+		}
+		if err != nil {
+			return err
+		}
+		isRegistered, current, err := s.backend.Ledger.ReachCaseAccess(ctx, caseID, actor)
+		if err != nil {
+			return err
+		}
+		if isRegistered != registered || current != access {
+			_ = write("event: reach.access_changed\ndata: {}\n\n")
+			return errClientGone
+		}
+		return nil
+	}
 
 	send := func() error {
 		for {
+			if err := checkAccess(); err != nil {
+				return err
+			}
 			events, err := s.backend.Ledger.CaseEventsAfter(ctx, caseID, last, eventBatchSize)
 			if err != nil {
 				return err
 			}
 			for _, event := range events {
-				// The type is chosen by the server. json.Marshal makes the payload one
-				// line and escapes < > & and the line separators, so text from evidence
-				// (a file name) is never raw markup in the stream.
-				data, err := caseEventData(event)
+				if registered {
+					if err := checkAccess(); err != nil {
+						return err
+					}
+				}
+				eventType, data, err := s.visibleCaseEvent(ctx, event, actor, registered)
 				if err != nil {
 					return err
 				}
-				if err := write("id: %d\nevent: %s\ndata: %s\n\n", event.ID, event.Type, data); err != nil {
+				last = event.ID
+				if eventType == "" {
+					continue
+				}
+				if err := write("id: %d\nevent: %s\ndata: %s\n\n", event.ID, eventType, data); err != nil {
 					return errClientGone
 				}
-				last = event.ID
 			}
 			if len(events) < eventBatchSize {
 				return nil
@@ -122,11 +167,8 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-keepAlive.C:
-			// A stream must not outlive its session.
-			if _, err := s.backend.Auth.Authenticate(ctx, sessionToken); err != nil {
-				if errors.Is(err, auth.ErrNoSession) {
-					_ = write("event: session.ended\ndata: {}\n\n")
-				}
+			if err := checkAccess(); err != nil {
+				logStreamError(err)
 				return
 			}
 			if err := write(": keepalive\n\n"); err != nil {
@@ -134,6 +176,74 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {
+	if !strings.HasPrefix(event.Type, "reach.") {
+		if registered {
+			var reference struct {
+				EvidenceID string `json:"evidence_id"`
+			}
+			if json.Unmarshal(event.Payload, &reference) == nil && ledger.ValidID(reference.EvidenceID) {
+				visible, err := s.backend.Ledger.ReachEvidenceVisible(ctx, event.CaseID, []string{reference.EvidenceID})
+				if err != nil || !visible[reference.EvidenceID] {
+					return "", nil, err
+				}
+			}
+			data, err := showInvestigationJSON(event.Payload)
+			return event.Type, data, err
+		}
+		data, err := caseEventData(event)
+		return event.Type, data, err
+	}
+	var receipt struct {
+		RequestID    string `json:"request_id"`
+		CollectionID string `json:"collection_id"`
+		Status       string `json:"status"`
+	}
+	if err := json.Unmarshal(event.Payload, &receipt); err != nil {
+		return "", nil, nil
+	}
+	var row ledger.ReachRequestView
+	var state string
+	var err error
+	switch event.Type {
+	case "reach.pending", "reach.approved", "reach.denied", "reach.revoked":
+		if !ledger.ValidID(receipt.RequestID) {
+			return "", nil, nil
+		}
+		row, err = s.backend.Ledger.ReachRequest(ctx, event.CaseID, receipt.RequestID, actor)
+		state = strings.TrimPrefix(event.Type, "reach.")
+	case "reach.finished":
+		if !ledger.ValidID(receipt.CollectionID) {
+			return "", nil, nil
+		}
+		row, err = s.backend.Ledger.ReachRequestByCollection(ctx, event.CaseID, receipt.CollectionID, actor)
+		state = row.OutcomeStatus
+	default:
+		return "", nil, nil
+	}
+	if errors.Is(err, ledger.ErrNotFound) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if state == "" {
+		return "", nil, nil
+	}
+	var collectionID *string
+	if state != "pending" && state != "denied" {
+		// Use current trusted IDs. Historic pending and denied receipts had
+		// no collection, even when a later approval is now present.
+		collectionID = reachString(row.CollectionID)
+	}
+	data, err := json.Marshal(struct {
+		RequestID    string  `json:"request_id"`
+		CollectionID *string `json:"collection_id"`
+		State        string  `json:"state"`
+	}{row.ID, collectionID, state})
+	return "reach.updated", data, err
 }
 
 func caseEventData(event ledger.CaseEvent) ([]byte, error) {

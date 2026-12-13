@@ -3,6 +3,7 @@ package ledger
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -230,4 +231,221 @@ func reachError(err error) error {
 		return reach.ErrDenied
 	}
 	return err
+}
+
+// ReachTargetChoice is a delegated registry entry. The API and investigator
+// project their own allowlists from it before crossing a client boundary.
+type ReachTargetChoice struct {
+	TenantID       string
+	PolicyRevision int64
+	Authority      reach.Authority
+	CanRequest     bool
+	CanApprove     bool
+}
+
+func (db *DB) ReachTargets(ctx context.Context, caseID string, actor reach.Actor) ([]ReachTargetChoice, error) {
+	if !ValidID(caseID) || !ValidID(actor.ID) {
+		return nil, reach.ErrDenied
+	}
+	return db.reachChoices(ctx, `SELECT * FROM reach_read_targets($1,$2)`, caseID, actor.ID)
+}
+
+func (db *DB) ReachCaseAccess(ctx context.Context, caseID, actorID string) (registered bool, fingerprint string, err error) {
+	if !ValidID(caseID) || !ValidID(actorID) {
+		return false, "", reach.ErrDenied
+	}
+	err = db.QueryRow(ctx, `SELECT * FROM reach_case_access($1,$2)`, caseID, actorID).Scan(&registered, &fingerprint)
+	return registered, fingerprint, reachError(err)
+}
+
+// AgentReachLease takes the current lease snapshot once, when the run begins.
+// The discovery and proposal paths both require that same lease to remain live.
+func (db *DB) AgentReachLease(ctx context.Context, runID string) (reach.Actor, error) {
+	if !ValidID(runID) {
+		return reach.Actor{}, reach.ErrDenied
+	}
+	actor := reach.Actor{RunID: runID}
+	err := db.QueryRow(ctx, `SELECT actor_id::text,worker,generation FROM reach_agent_lease($1,NULL,NULL,NULL)`, runID).
+		Scan(&actor.ID, &actor.Worker, &actor.LeaseGeneration)
+	if err != nil {
+		return reach.Actor{}, reachError(err)
+	}
+	return actor, nil
+}
+
+func (db *DB) AgentReachChoices(ctx context.Context, actor reach.Actor) ([]ReachTargetChoice, error) {
+	if !validAgentReachLease(actor) {
+		return nil, reach.ErrDenied
+	}
+	return db.reachChoices(ctx, `SELECT * FROM reach_read_agent_targets($1,$2,$3,$4,NULL,NULL)`,
+		actor.RunID, actor.ID, actor.Worker, actor.LeaseGeneration)
+}
+
+func (db *DB) AgentReachScope(ctx context.Context, actor reach.Actor, targetID, profileID string, start, end time.Time) (reach.Scope, error) {
+	if !validAgentReachLease(actor) || targetID == "" || profileID == "" || len(targetID) > 64 || len(profileID) > 73 {
+		return reach.Scope{}, reach.ErrDenied
+	}
+	choices, err := db.reachChoices(ctx, `SELECT * FROM reach_read_agent_targets($1,$2,$3,$4,$5,$6)`,
+		actor.RunID, actor.ID, actor.Worker, actor.LeaseGeneration, targetID, profileID)
+	if err != nil {
+		return reach.Scope{}, err
+	}
+	if len(choices) != 1 {
+		return reach.Scope{}, reach.ErrDenied
+	}
+	scope := choices[0].Authority.Scope
+	scope.WindowStart, scope.WindowEnd = start, end
+	return scope, nil
+}
+
+func validAgentReachLease(actor reach.Actor) bool {
+	return ValidID(actor.ID) && ValidID(actor.RunID) && actor.Worker != "" && actor.LeaseGeneration == 1
+}
+
+func (db *DB) reachChoices(ctx context.Context, query string, args ...any) ([]ReachTargetChoice, error) {
+	rows, err := db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, reachError(err)
+	}
+	defer rows.Close()
+	choices := []ReachTargetChoice{}
+	for rows.Next() {
+		var choice ReachTargetChoice
+		if err := rows.Scan(&choice.TenantID, &choice.PolicyRevision, &choice.Authority, &choice.CanRequest, &choice.CanApprove); err != nil {
+			return nil, reachError(err)
+		}
+		choices = append(choices, choice)
+	}
+	return choices, reachError(rows.Err())
+}
+
+type ReachRequestView struct {
+	reach.Request
+	State, CollectionID, JobStatus, OutcomeStatus string
+	At                                            time.Time
+	CanRequest, CanApprove                        bool
+	Coverage                                      *ReachCoverageView
+	Evidence                                      []ReachEvidenceReceipt
+}
+
+type ReachCoverageView struct {
+	State       string         `json:"state"`
+	WindowStart *time.Time     `json:"window_start"`
+	WindowEnd   *time.Time     `json:"window_end"`
+	Gaps        []ReachGapView `json:"gaps"`
+}
+
+type ReachGapView struct {
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+	Reason      string    `json:"reason"`
+}
+
+type ReachEvidenceReceipt struct {
+	ID        string `json:"id"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+func (db *DB) ReachRequests(ctx context.Context, caseID, actorID string) ([]ReachRequestView, error) {
+	return db.reachReadRequests(ctx, caseID, actorID, "", "")
+}
+
+func (db *DB) ReachRequest(ctx context.Context, caseID, requestID, actorID string) (ReachRequestView, error) {
+	if !ValidID(requestID) {
+		return ReachRequestView{}, ErrNotFound
+	}
+	return onlyReachRequest(db.reachReadRequests(ctx, caseID, actorID, requestID, ""))
+}
+
+func (db *DB) ReachRequestByCollection(ctx context.Context, caseID, collectionID, actorID string) (ReachRequestView, error) {
+	if !ValidID(collectionID) {
+		return ReachRequestView{}, ErrNotFound
+	}
+	return onlyReachRequest(db.reachReadRequests(ctx, caseID, actorID, "", collectionID))
+}
+
+func onlyReachRequest(views []ReachRequestView, err error) (ReachRequestView, error) {
+	if err != nil {
+		return ReachRequestView{}, err
+	}
+	if len(views) != 1 {
+		return ReachRequestView{}, ErrNotFound
+	}
+	return views[0], nil
+}
+
+func (db *DB) reachReadRequests(ctx context.Context, caseID, actorID, requestID, collectionID string) ([]ReachRequestView, error) {
+	if !ValidID(caseID) || !ValidID(actorID) {
+		return nil, reach.ErrDenied
+	}
+	rows, err := db.Query(ctx, `SELECT id::text,revision,scope,requester_id::text,COALESCE(run_id::text,''),reason,source_owner,at,state,
+		COALESCE(collection_id::text,''),job_status,outcome_status,coverage,evidence,can_request,can_approve
+		FROM reach_read_requests($1,$2,$3,$4)`, caseID, actorID, reachOptional(requestID), reachOptional(collectionID))
+	if err != nil {
+		return nil, reachError(err)
+	}
+	defer rows.Close()
+	views := []ReachRequestView{}
+	for rows.Next() {
+		var v ReachRequestView
+		var coverage []byte
+		if err := rows.Scan(&v.ID, &v.Revision, &v.Scope, &v.Requester.ID, &v.Requester.RunID, &v.Reason, &v.SourceOwner, &v.At, &v.State,
+			&v.CollectionID, &v.JobStatus, &v.OutcomeStatus, &coverage, &v.Evidence, &v.CanRequest, &v.CanApprove); err != nil {
+			return nil, reachError(err)
+		}
+		v.Coverage = reachCoverageView(coverage, v.Scope)
+		views = append(views, v)
+	}
+	return views, reachError(rows.Err())
+}
+
+func reachCoverageView(raw []byte, scope reach.Scope) *ReachCoverageView {
+	var coverage reach.Coverage
+	if len(raw) == 0 || json.Unmarshal(raw, &coverage) != nil {
+		return nil
+	}
+	switch coverage.State {
+	case reach.CoverageUnknown, reach.CoveragePartial, reach.CoverageVerified:
+	default:
+		return nil
+	}
+	view := &ReachCoverageView{State: string(coverage.State), Gaps: []ReachGapView{}}
+	if !coverage.WindowStart.Before(coverage.WindowEnd) || coverage.WindowStart.Before(scope.WindowStart) || coverage.WindowEnd.After(scope.WindowEnd) {
+		return view
+	}
+	start, end := coverage.WindowStart.UTC(), coverage.WindowEnd.UTC()
+	view.WindowStart, view.WindowEnd = &start, &end
+	for _, reason := range coverage.Gaps[:min(len(coverage.Gaps), 12)] {
+		switch reason {
+		case reach.GapAccessDenied, reach.GapQueryFailed, reach.GapTruncated, reach.GapUnavailable, reach.GapRetention, reach.GapVerificationFailed:
+			view.Gaps = append(view.Gaps, ReachGapView{WindowStart: start, WindowEnd: end, Reason: reason})
+		}
+	}
+	return view
+}
+
+// ReachEvidenceVisible filters a page of legacy IDs for a caller that has
+// already passed the case access check. Brokered custody never joins the
+// legacy evidence catalogue, even if an original also exists in that store.
+func (db *DB) ReachEvidenceVisible(ctx context.Context, caseID string, evidenceIDs []string) (map[string]bool, error) {
+	if !ValidID(caseID) {
+		return nil, reach.ErrDenied
+	}
+	visible := make(map[string]bool, len(evidenceIDs))
+	if len(evidenceIDs) == 0 {
+		return visible, nil
+	}
+	rows, err := db.Query(ctx, `SELECT id::text FROM reach_evidence_visible($1,$2::text[]::uuid[]) AS permitted(id)`, caseID, evidenceIDs)
+	if err != nil {
+		return nil, reachError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, reachError(err)
+		}
+		visible[id] = true
+	}
+	return visible, reachError(rows.Err())
 }

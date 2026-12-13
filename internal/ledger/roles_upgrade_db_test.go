@@ -125,14 +125,20 @@ func TestRolesMigrationCanRunAgain(t *testing.T) {
 }
 
 func TestM2RolesAndUpgrade(t *testing.T) {
-	const version = 16
+	version, err := ledger.LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := t.Context()
 	fresh := ledgertest.OpenUnmigrated(t)
-	if n, err := ledger.MigrateTo(ctx, fresh.Pool, version); err != nil || n != version {
+	if n, err := ledger.Migrate(ctx, fresh.Pool); err != nil || n != version {
 		t.Fatalf("fresh schema %d = %d migrations, %v", version, n, err)
 	}
+	if v, err := fresh.SchemaVersion(ctx); err != nil || v != version {
+		t.Fatalf("fresh schema = %d, %v; want %d", v, err, version)
+	}
 	dumps := map[string]func(*testing.T, *ledger.DB) string{
-		"privileges": privilegeDump, "triggers": triggerDump, "constraints": constraintDump,
+		"privileges": privilegeDump, "triggers and functions": triggerDump, "constraints": constraintDump, "projections and grants": projectionDump,
 	}
 	freshDumps := make(map[string]string, len(dumps))
 	for name, dump := range dumps {
@@ -150,14 +156,14 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 			if n, err := ledger.MigrateTo(ctx, old.Pool, start); err != nil || n != start {
 				t.Fatalf("migrate to %d = %d, %v", start, n, err)
 			}
-			mustExec(t, old, `INSERT INTO ledger_meta(key,value) VALUES ('fixture_before_16','preserved')`)
-			if n, err := ledger.MigrateTo(ctx, old.Pool, version); err != nil || n != version-start {
+			mustExec(t, old, `INSERT INTO ledger_meta(key,value) VALUES ('fixture_before_upgrade','preserved')`)
+			if n, err := ledger.Migrate(ctx, old.Pool); err != nil || n != version-start {
 				t.Fatalf("migrate %d -> %d = %d, %v", start, version, n, err)
 			}
 			if v, err := old.SchemaVersion(ctx); err != nil || v != version {
 				t.Fatalf("upgraded schema = %d, %v", v, err)
 			}
-			if count(t, old, `SELECT count(*) FROM ledger_meta WHERE key='fixture_before_16' AND value='preserved'`) != 1 {
+			if count(t, old, `SELECT count(*) FROM ledger_meta WHERE key='fixture_before_upgrade' AND value='preserved'`) != 1 {
 				t.Fatal("upgrade lost old data")
 			}
 			for name, dump := range dumps {
@@ -253,14 +259,22 @@ func checkBrokeredRuntimeRole(t *testing.T, db *ledger.DB, role string) {
 
 func checkReachSearchPaths(t *testing.T, db *ledger.DB) {
 	t.Helper()
+	required := map[string]bool{
+		"reach_immutable": true, "reach_bind_run_requester": true, "reach_current": true,
+		"reach_require_scope": true, "reach_propose": true, "reach_record_decision": true,
+		"reach_protect_job": true, "reach_protect_receipt": true, "reach_legacy_fence": true,
+		"reach_read_memberships": true, "reach_case_access": true, "reach_read_targets": true,
+		"reach_agent_lease": true, "reach_read_agent_targets": true, "reach_read_requests": true,
+		"reach_emit_pending": true, "reach_evidence_visible": true, "agent_model_check_citations": true,
+	}
 	rows, err := db.Query(t.Context(), `SELECT p.proname, p.proconfig,
 		format('search_path=pg_catalog, %I, pg_temp', current_schema())
-		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.proname LIKE 'reach\_%'`)
+		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace
+		AND (p.proname LIKE 'reach\_%' OR p.proname='agent_model_check_citations')`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	n := 0
 	for rows.Next() {
 		var name, want string
 		var config []string
@@ -270,13 +284,13 @@ func checkReachSearchPaths(t *testing.T, db *ledger.DB) {
 		if len(config) != 1 || config[0] != want {
 			t.Errorf("%s has settings %q, want [%q]", name, config, want)
 		}
-		n++
+		delete(required, name)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if n != 9 {
-		t.Errorf("checked %d reach functions, want nine from migration 0015", n)
+	for name := range required {
+		t.Errorf("required collection function %s is missing", name)
 	}
 }
 

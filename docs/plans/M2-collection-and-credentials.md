@@ -504,3 +504,300 @@ The module sweeps skipped these opt-in tests.
 - EVTX — `TestEveryChunkOfEveryRealSamplePasses`, `TestRecordsSeenCoversWhatTheEngineReports`, `TestBuildMakesAValidLog` and `TestBuildRefusesSizesThatAreNotValid`.
 
 Post-fix gap verification used the connector fixtures and PostgreSQL. Native host sources, managed Kubernetes clusters and production broker issuance remain unverified. The independent security review of Tasks 1, 3, 4 and 6 has not run.
+
+## As built (Task 7, API and agent tools)
+
+### Authority and configuration
+
+The existing Kit session supplies the operator UUID. The existing `X-Fartex-Request: 1` check applies to all four POST routes. The owner must register the case and tenant in `reach_cases`, the verified target/profile and its exact operation in `reach_targets`, and a current `reach_memberships` delegation for each operator and operation. Register policy revision `1` in the case and its authority. The authority record sets the logical source alias and boundary, source owner, identity proof, credential binding and revision, retention, coverage, expiry and collection limits. Changes to scope or delegation require a fresh decision. Use stable opaque registration IDs and display-safe source aliases.
+
+The requesting operator needs `can_request`. A different operator with `can_approve` must approve the same case, target, profile and operation. The ledger refuses self-approval. A delegated approver can deny a pending request. A delegated approver or the still-delegated requester can revoke an approved request. Kit login links all resolve to the same stable operator. Another login link supplies another session for that identity. The test creates a second operator and session in the fixture database. Provisioning and authenticating a second Kit operator remain open.
+
+Set `FARTEX_REACH_APPROVAL_KEY_FILE` in the API process to a protected, service-readable file containing at least 32 bytes after surrounding whitespace is trimmed. The API loads it during backend setup and keeps the key in process memory. Configure the same key on the grant verifier through its protected configuration. An unset, empty, unreadable or short key file leaves creation, listing, denial and revocation available and returns `503 reach_approval_unavailable` on eligible approvals. The key is absent from the ledger, API responses and logs.
+
+Migration `0017_reach_projections.sql` was required because the API and investigator roles lacked the scoped registry, active-run lease and custody reads that Task 7 needs. It added guarded reads, model-safe projections, citation checks and a transactional pending event while keeping protected tables private.
+
+Fresh-versus-upgraded parity now compares each starting version from 9 through 16 against a fresh version 17 ledger for rights, triggers, function definitions and settings, projection grants, and constraints.
+
+### HTTP contract
+
+All paths below are under `/api/v1/cases/{id}`. Requests and responses use snake_case. Timestamps in responses are UTC RFC 3339 with fractional seconds when needed. `window_start` is inclusive and `window_end` is exclusive. Send the creation window as RFC 3339 strings with a zero UTC offset and microsecond precision. The server sets the scope revisions, expiry and limits from current registration. `deadline_ns` and `retention_ns` are integer nanoseconds. Strings in the human view are display text escaped with `showText`. The API withholds destination, peer and credential binding fields.
+
+**GET `/collection-targets`** takes no request body. Its `200` response contains up to 100 currently delegated choices in target/profile order. A case without registered reach targets can return `{"items":[]}`.
+
+```json
+{
+  "items": [
+    {
+      "target_id": "fixture-target",
+      "target_revision": 1,
+      "profile_id": "brokered:fixture-logs",
+      "profile_revision": 1,
+      "policy_revision": 1,
+      "operation": "read",
+      "purpose": "investigate",
+      "source": "Fixture logs",
+      "boundary": "Fixture log stream",
+      "window_start": "2026-12-13T12:00:00Z",
+      "window_end": "2026-12-13T13:00:00Z",
+      "expires_at": "2026-12-13T14:00:00Z",
+      "limits": {
+        "requests": 3,
+        "pages": 3,
+        "objects": 3,
+        "bytes": 4096,
+        "deadline_ns": 1000000000,
+        "concurrent": 1
+      },
+      "source_owner": "Fixture owner",
+      "expected_coverage": "Fixture records",
+      "retention_ns": 86400000000000,
+      "can_request": true,
+      "can_approve": false
+    }
+  ]
+}
+```
+
+**POST `/reach-requests`** accepts the four required fields below and an optional `reason`. Omission gives an empty reason. The ledger stores at most 1,000 UTF-8 bytes of reason text. Reach request bodies are capped at 16 KiB. Case, tenant, requester and investigator run are server-derived. The response is `201` with a single request view in state `pending`.
+
+```json
+{
+  "target_id": "fixture-target",
+  "profile_id": "brokered:fixture-logs",
+  "window_start": "2026-12-13T12:30:00Z",
+  "window_end": "2026-12-13T13:00:00Z",
+  "reason": "Inspect fixture records"
+}
+```
+
+**GET `/reach-requests`** takes no request body. Its `200` response is an object with the single key `items`, an array of the request views shown below, newest first, capped at 100. The list is unpaginated. Its empty response is `{"items":[]}`.
+
+**POST `/reach-requests/{request}/approve`** requires `{"revision":1}`, where the positive integer comes from the displayed request view. A stale or no-longer-pending preview returns `409 stale_preview`. A changed binding or authority can require a new request because the earlier scope is immutable. A successful approval returns `200` with the single request view in state `approved`.
+
+**POST `/reach-requests/{request}/deny`** accepts an empty body or `{}`. A successful denial returns `200` with the single request view in state `denied`.
+
+**POST `/reach-requests/{request}/revoke`** accepts an empty body or `{}`. A successful revocation returns `200` with the single request view in state `revoked`. The view retains the approved collection ID and any visible receipts.
+
+Every single-view response and every element in the request list has this shape. The action flags reflect delegation and decision state. Approval still validates the key and preview. This example shows an investigator proposal after human approval and partial collection. A human proposal has `run_id: null`. An undecided or denied request has `collection_id: null`. A request with no available job, outcome or coverage has `null` for each unavailable field. `evidence` and `gaps` use arrays even when empty.
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "case_id": "00000000-0000-4000-8000-000000000002",
+  "requester_id": "00000000-0000-4000-8000-000000000003",
+  "run_id": "00000000-0000-4000-8000-000000000004",
+  "collection_id": "00000000-0000-4000-8000-000000000005",
+  "state": "approved",
+  "at": "2026-12-13T13:05:00Z",
+  "scope": {
+    "target_id": "fixture-target",
+    "target_revision": 1,
+    "profile_id": "brokered:fixture-logs",
+    "profile_revision": 1,
+    "policy_revision": 1,
+    "operation": "read",
+    "purpose": "investigate",
+    "source": "Fixture logs",
+    "boundary": "Fixture log stream",
+    "window_start": "2026-12-13T12:30:00Z",
+    "window_end": "2026-12-13T13:00:00Z",
+    "expires_at": "2026-12-13T14:00:00Z",
+    "limits": {
+      "requests": 3,
+      "pages": 3,
+      "objects": 3,
+      "bytes": 4096,
+      "deadline_ns": 1000000000,
+      "concurrent": 1
+    }
+  },
+  "source_owner": "Fixture owner",
+  "reason": "",
+  "can_approve": false,
+  "can_deny": false,
+  "can_revoke": true,
+  "impact": "Collection can add source audit entries or load.",
+  "stop_behavior": "Stopping blocks further reads. An admitted read can still have effects. Preserved evidence remains.",
+  "job_status": "done",
+  "outcome": "partial",
+  "coverage": {
+    "state": "partial",
+    "window_start": "2026-12-13T12:30:00Z",
+    "window_end": "2026-12-13T13:00:00Z",
+    "gaps": [
+      {
+        "window_start": "2026-12-13T12:30:00Z",
+        "window_end": "2026-12-13T13:00:00Z",
+        "reason": "retention"
+      }
+    ]
+  },
+  "evidence": [
+    {"id":"00000000-0000-4000-8000-000000000006","size_bytes":7}
+  ]
+}
+```
+
+Decision `state` is `pending`, `approved`, `denied` or `revoked`. Non-null `job_status` is `queued`, `running`, `done` or `failed`. Non-null `outcome` is `complete`, `empty`, `partial`, `denied`, `unsupported`, `failed`, `stopped` or `unknown_coverage`. Coverage `state` is `unknown`, `partial` or `verified`. Coverage timestamps are `null` when there is no valid covered or gap window. The response lists at most 12 gaps with one of `access-denied`, `query-failed`, `truncated`, `unavailable`, `retention` or `verification-failed`. Evidence contains up to 100 ordinary receipt IDs and sizes. These are brokered object IDs. They have no legacy evidence URL. Sealed receipt existence and counts, original bytes, source cursors and diagnostic output remain in custody.
+
+Error responses have exactly `{"error":"<code>","message":"<plain message>"}`. Clients should branch on the code. Reach routes use `400 bad_request`, `401 unauthorized`, `403 request_header`, `403 reach_denied`, `404 not_found`, `409 stale_preview`, `503 reach_approval_unavailable`, `503 unavailable` and `500 internal`. Shared host and method checks can also return `403 host_not_allowed` or `405 method_not_allowed`.
+
+### Case event stream
+
+The existing `GET /api/v1/cases/{id}/events` uses its existing numeric event IDs and resume cursor. The event name is `reach.updated` and it uses this JSON payload.
+
+```json
+{"request_id":"00000000-0000-4000-8000-000000000001","collection_id":"00000000-0000-4000-8000-000000000005","state":"partial"}
+```
+
+`state` is the decision on a decision event or the fixed outcome on a terminal collection event. `collection_id` is `null` for pending and denied decisions. The stream checks current sessions and case and source delegation during replay and continued access. A fully withdrawn case returns `404 not_found` on reconnect. An authorized reconnect with a positive cursor receives the unnumbered `reach.access_changed` event with data `{}` before replay. The same event signals a live change to access, followed by stream closure. The portal can discard withdrawn views and re-fetch current lists on these signals. Checkpoint progress is available by polling the request list. The stream emits decision and terminal updates.
+
+### Investigator tool contract
+
+The two tools are advertised in registered reach cases. The description of `list_collection_targets` is "List up to 50 target and profile ID pairs that this investigation can propose for collection." Its schema follows.
+
+```json
+{"additionalProperties":false,"properties":{},"required":[],"type":"object"}
+```
+
+Its success result is `{"ok":true,"data":[{"target_id":"<opaque handle>","profile_id":"<opaque handle>"}]}` with up to 50 choices. An empty list uses `{"ok":true,"data":[]}`.
+
+The description of `request_collection_scope` is "Propose collection from one listed target and profile for a bounded UTC window. A pending proposal requires a separate operator decision." Its schema follows.
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "target_id": {
+      "description": "The opaque target ID from list_collection_targets.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "profile_id": {
+      "description": "The matching opaque profile ID from list_collection_targets.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "window_start": {
+      "description": "Inclusive UTC RFC 3339 start (Z, at most six fractional digits).",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$",
+      "type": "string"
+    },
+    "window_end": {
+      "description": "Exclusive UTC RFC 3339 end (Z, at most six fractional digits).",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$",
+      "type": "string"
+    }
+  },
+  "required": ["target_id","profile_id","window_start","window_end"],
+  "type": "object"
+}
+```
+
+A proposal returns `{"ok":true,"data":{"request_id":"00000000-0000-4000-8000-000000000001","state":"pending"}}`. The reach tool errors have shape `{"ok":false,"code":"<code>","error":"<plain message>"}` with codes `invalid_arguments`, `reach_denied` and `reach_unavailable`. Unknown or duplicate fields are refused. Handle pairs bind to current target/profile revisions and the run's in-memory key. The ledger derives case and initiating operator from the first active investigation job lease and rechecks the lease and source delegation. A retried or taken-over lease cannot propose. The tools create pending requests only. Approval is the first operation that can create a grant and collection job.
+
+### Model context boundary
+
+The model view leaves out brokered originals and same-case legacy copies of matching content. The agent queries filter counts, evidence, findings, occurrences, linked entities, graph edges, analyses, collections and new citations by eligible lineage. In registered reach cases, remaining legacy results keep bounded links, fixed states and summary metadata. Free-form source text, raw or extracted evidence, hashes, labels, connector errors and connection details are excluded. The existing M1 wrapped format remains for the legacy M1 view. The runner retains safe result data and server-generated call links in M2 follow-up frames. It discards free-form assistant prose, tool arguments and provider state from M2 replay. The replay fence rechecks eligibility and stops the run when the projection or an earlier choice has changed. M2 traces keep call names, linked IDs and result metadata. Stored historical M1 traces remain in the human investigation API and are never loaded into provider replay.
+
+### Verification
+
+The tests-first PostgreSQL runs reproduced missing routes, missing proposal tools and restricted data in agent counts and lookups. The previous focused Task 7 tests passed again after all eight mutations were restored. The follow-up verified the corrected upgrade fixtures and repeated the serial checks using the repository-pinned Go 1.26.12 image and throwaway PostgreSQL 17.12.
+
+Both upgrade fixtures migrate to the requested starting version and calculate the expected upgrade count from `ledger.LatestSchemaVersion`. The durable-gap test verifies migration 15 → 17 and retains its custody assertions.
+
+| Check | Packages | Passes top-level / inclusive | Skips top-level / inclusive | Fails top-level / inclusive |
+| --- | ---: | ---: | ---: | ---: |
+| Original focused Task 7 and post-mutation rerun, each with `fartex_fake` | 3 | 3 / 18 | 0 / 0 | 0 / 0 |
+| Focused upgrade and projection tests with `fartex_fake` | 1 | 3 / 29 | 0 / 0 | 0 / 0 |
+| `go test ./...` | 43 | 1,108 / 1,911 | 14 / 14 | 0 / 0 |
+| `go test -tags fartex_fake ./...` | 43 | 1,122 / 1,925 | 14 / 14 | 0 / 0 |
+| `go test -race -tags fartex_fake` on API, agents, ledger, reach and collector packages | 10 | 423 / 792 | 3 / 3 | 0 / 0 |
+
+Both whole-module runs and the race run passed. The parallel import package passed in each run.
+Both `go vet` runs passed.
+`gofmt -l .` returned no paths.
+
+The default and tagged module sweeps skipped these opt-in checks.
+
+- OpenSSH and kind — `TestM2KindPermissionLossReportsGap`, `TestM2KindCollectsWithReadOnlyRole`, `TestOpenSSHFixture`.
+- Chainsaw — `TestRealEngineSkipsADamagedPartAndSaysSo`, `TestRealEngineVersion`, `TestRealEngineOnProcessCreationLog`, `TestRealEngineOnServiceInstallLogGivesManyMatchesOnFewEvents`, `TestRealEngineOnLogsWithNoMatchGivesNoMatchAndNoError`, `TestRealEngineOnSysmonFileCreation`, `TestRealEngineBadInputs`.
+- EVTX — `TestEveryChunkOfEveryRealSamplePasses`, `TestRecordsSeenCoversWhatTheEngineReports`, `TestBuildMakesAValidLog`, `TestBuildRefusesSizesThatAreNotValid`.
+
+The race sweep skipped `TestM2KindPermissionLossReportsGap`, `TestM2KindCollectsWithReadOnlyRole`, `TestOpenSSHFixture`.
+
+### Mutation checks
+
+All eight temporary Go overlays failed their intended assertions. The isolated copies were restored byte for byte and the working files retained their pre-mutation SHA-256 hashes.
+
+| Rule removed | Observed failure |
+| --- | --- |
+| Require the session actor | The forged body actor reached the delegation check and returned 403 instead of the expected 400 rejection at the input boundary. |
+| Bind decisions to the case in the path | A deny in another case returned 200 instead of 404 and changed the fixture request. |
+| Require the submitted preview revision | A stale approval returned 200 instead of 409. |
+| Re-check stream access during delivery | The live stream failed to send the withdrawal signal. |
+| Exclude approval from the investigator schema | The fake approval definition was detected in the advertised tools. |
+| Refuse extra tool fields | A call containing an extra field returned a pending proposal. |
+| Exclude restricted evidence from counts | The evidence total was two instead of one. |
+| Escape hostile source text | The target response exposed the raw direction-control character in the source label. |
+
+### Open items and verification limits
+
+Kit still needs a supported way to provision and authenticate the second operator. The React portal, keyboard workflow and browser handling of withdrawn views remain for the portal task. The API reports checkpoint progress through polling, terminal changes through SSE and retained evidence through ordinary receipt metadata. Per-source health, per-source impact details, brokered original downloads and release authorization remain open. Existing legacy uploads and historical human investigation traces and citation links retain their own paths. The model does not read those historical traces. The test fixtures used synthetic sources and a fake provider. Live broker issuance, native-source qualification and real-provider replay remain unverified. The independent security review has not run.
+
+Follow-up cleanup confirmed zero `fxm2t` containers, networks, volumes and images. All seven existing `fartex-*` containers were still running and healthy.
+
+## As built (Task 5, bounded import)
+
+`brokered:import-native-export` revision 1 reads one approved staged object through the Task 3 worker and custody sink. The local capability pins a private staging root with `os.Root`. It resolves only a 64-character lowercase hexadecimal staged ID and reads a regular file under that root. The approved target commits to the versioned SHA-256 of the protected receipt, including the tenant, case, immutable object version, registered source and owner, classes, format, declared UTC window, export time, independent source receipt reference, stager, size and staging SHA-256. The connector checks the live execution before each read chunk, validates the data against the approved size and staging digest, and transfers the validated bytes unchanged. It admits one request, one page and one native object for a successful import, subject to the remaining grant bytes and execution deadline. An attempt that already admitted a source read can finish from a committed checkpoint. A cut before that checkpoint requires fresh approval for another read.
+
+The signed custody receipt keeps the staging SHA-256 separate from the source SHA-256 and source signature results. Custody checks a supplied native SHA-256 and, when configured for the registered source, a normalized detached Ed25519 signature over the native digest. Failed checks cannot publish verified evidence. Other signature schemes or keys without configured trust remain unavailable. An independent provenance reference is required. Provider origin remains unverified by the import.
+
+The revision accepts UTF-8 JSON, single-disk non-ZIP64 ZIP with store or deflate, canonical USTAR, and single-member gzip wrapping JSON. The limits are 8 MiB of staged bytes, 64 archive entries including directories, 16 MiB total expanded bytes, a 64:1 expansion ratio, 192 archive-name bytes, eight path components and zero nested archives. The ZIP ratio also applies per member. Physical staging reads use chunks of up to 32 KiB. Archive path components and opaque receipt fields have a 96-byte limit. The receipt allows up to 12 classes, 256 bytes of signature data and 4,096 bytes of encoded custody provenance. Archive inspection keeps member data in memory and rejects ambiguous paths, special files, malformed containers and truncated data. Archives, suspected credentials and uncertain content use restricted custody. Only the fixed JSON login-event shape of up to 512 bytes can reach the ordinary custody store, subject to the filename and content checks. Staging records a fixed filename suspicion flag without retaining the supplied filename in custody metadata. Custody records and restricted bytes stay behind the existing brokered permissions.
+
+Every successful import reports unknown source coverage. A recognized single Kubernetes audit v1 JSON Event of up to 256 KiB can supply observed timestamps within the approved window. Other accepted formats retain the declared window and export time. The custody record distinguishes an observed source time from the approved-window anchor required for transfers with no observed time.
+
+### Qualification and staging contract
+
+Production provider exports, provider-origin authentication, managed staging and the production broker and custody composition remain unverified. Direct EVTX and NDJSON are outside this revision's supported formats. The qualification row is fixture-only. The independent security review has not run.
+
+The staging API route for this import remains unimplemented. It must authenticate and authorize the uploader for the exact tenant, case, registered source, classes and window. The service must generate a fresh opaque ID and immutable version, bound and atomically publish the native file as a regular file inside its private staging root, compute its exact size and SHA-256 while staging, and record its trusted receipt and safe filename classification. Accept only opaque client file references. Give the staging service exclusive write access and make published objects immutable. Create regular files directly from staged bytes. Derive the staging path, approved metadata and execution authority on the server. Before approval the service must register the immutable receipt and derive the target from it. Execution must load that receipt from protected storage for the currently verified lease and supply the authoritative cumulative budget and deadline. Keep any raw source receipts and signatures that need other verification in protected storage, and use registered source keys for verified assertions. Give the broker read access to the staging root and let the worker reach only its approved object through the local capability.
+
+### Verification
+
+The tests-first container run failed on the missing import APIs before implementation. The import tests use generated fixtures, an injected ledger for the active grant, and the real worker, custody stores and signed receipts. The full-module sweeps used Go 1.26.12 and disposable PostgreSQL 17.12 with serial packages. The initial full-checkout runs hit the upgrade fixture's 0016-only migration count after parallel work added migration 0017. Both reruns passed after a separate fixture update. The refreshed sweeps also passed `TestM2AgentProjectionKeepsRestrictedDataOut`.
+
+| Check | Packages | Passes top-level / inclusive | Skips top-level / inclusive | Fails top-level / inclusive |
+| --- | ---: | ---: | ---: | ---: |
+| `go test` on `importexport` | 1 | 14 / 94 | 0 / 0 | 0 / 0 |
+| `go test ./...` | 43 | 1,108 / 1,911 | 14 / 14 | 0 / 0 |
+| `go test -tags fartex_fake ./...` | 43 | 1,122 / 1,925 | 14 / 14 | 0 / 0 |
+| `go test -race` on `importexport` | 1 | 14 / 94 | 0 / 0 | 0 / 0 |
+
+Vet passed with default tags and `fartex_fake` on Linux, Windows and Darwin. `gofmt -l .` returned no paths. `FuzzExportArchiveLayouts` and `FuzzExportStagedID` each passed a 60-second run.
+
+Both whole-module sweeps skipped the same opt-in fixtures.
+
+- OpenSSH and kind — `TestOpenSSHFixture`, `TestM2KindCollectsWithReadOnlyRole` and `TestM2KindPermissionLossReportsGap`.
+- Chainsaw — `TestRealEngineVersion`, `TestRealEngineOnProcessCreationLog`, `TestRealEngineOnServiceInstallLogGivesManyMatchesOnFewEvents`, `TestRealEngineOnLogsWithNoMatchGivesNoMatchAndNoError`, `TestRealEngineOnSysmonFileCreation`, `TestRealEngineBadInputs` and `TestRealEngineSkipsADamagedPartAndSaysSo`.
+- EVTX — `TestEveryChunkOfEveryRealSamplePasses`, `TestRecordsSeenCoversWhatTheEngineReports`, `TestBuildMakesAValidLog` and `TestBuildRefusesSizesThatAreNotValid`.
+
+### Mutation checks
+
+Each mutation changed one rule in a temporary Go overlay. Every targeted assertion failed. Removing the overlays left the checkout and verification snapshot with their original SHA-256 hashes, and the unmodified import suite passed again.
+
+| Rule removed | Observed failure |
+| --- | --- |
+| Pinned root file open | `TestM2ExportImportPinnedStagingRoot` lost access to the approved original after its staging directory was renamed. |
+| Staging SHA-256 equality | `TestM2ExportImportRejectsChangedStage` accepted modified bytes of the same size. |
+| ZIP archive member-count limit | `TestM2ExportImportBoundsAndArchiveIntegrity/archive-count` admitted 65 members. |
+| Archive expansion-ratio limit | `TestM2ExportImportBoundsAndArchiveIntegrity/expansion-ratio` admitted an over-ratio archive. |
+| Restricted routing for a suspected filename | `TestM2ExportImportClassifiesStagedFilename` lost the restricted receipt. |
+| Native-byte budget before reading | `TestM2ExportImportPreservesProvenance/oversized` admitted a staged read above the grant limit. |
+| Approved receipt digest binding | `TestM2ExportImportBindsProtectedReceipt/version` accepted a substituted receipt version. |
+
+Docker cleanup verified zero `fxm2e` containers, networks, volumes and images.

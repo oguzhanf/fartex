@@ -190,17 +190,22 @@
   },
   {
     "source": "native-export-import",
-    "version": "source-specific export format and fixture revision pending",
-    "status": "untested",
-    "gap": "Pending reviewed fixture bytes and synthetic source receipt for each supported export format. An import provides coverage only to the limits of the approved export and source receipt.",
+    "version": "local import revision 1, JSON, ZIP, USTAR and gzip fixture formats",
+    "status": "fixture-only",
+    "gap": "Provider provenance, retention, enabled classes, delayed delivery and complete source coverage remain unverified. Authenticated production staging and source registration require deployment qualification.",
     "profile": {
       "operation": "import-approved-staged-native-export",
-      "peer_identity": "Authenticated case upload recorded in protected staging",
-      "logical_identity": "Approved staged object digest and declared source bound to the collection request",
+      "peer_identity": "Protected receipt of the authorized stager and pinned private staging root",
+      "logical_identity": "Registered source and owner, immutable object/version, native digest and declared export scope bound to the approved receipt digest",
       "minimum_privileges": ["read the exact approved staged object"],
-      "permitted_fields": ["approved native export bytes", "source receipt", "export format and version", "available source digest and time window"],
-      "method_effects": "Reads local staged bytes and creates custody records. A provider login is unnecessary.",
-      "coverage": "Declared and verified export window with source receipt and explicit source gaps."
+      "candidate_privileges": ["read the exact approved staged object"],
+      "permitted_fields": ["approved native export bytes", "independent source receipt reference", "export format, classes, version and declared UTC window", "separate staging and available source integrity metadata"],
+      "method_effects": "Reads local staged bytes and creates ordinary or restricted Task 3 custody records.",
+      "coverage": "Unknown source coverage. Preserve the declared window and export time. A recognized single Kubernetes audit v1 Event can add in-window observed timestamps."
+    },
+    "evidence": {
+      "kind": "fixture-only",
+      "provenance": "Synthetic JSON, ZIP, USTAR and gzip originals staged under opaque IDs in temporary directories, with synthetic protected source receipts and Task 3 signed custody verification."
     }
   }
 ]
