@@ -53,7 +53,9 @@ MIT licence
 BSD-3-Clause licence
 
   github.com/bahlo/generic-list-go v0.2.0, Copyright (c) 2009 The Go Authors [gateway]
+  golang.org/x/crypto v0.56.0, Copyright 2009 The Go Authors [SSH connector]
   golang.org/x/sync v0.22.0, Copyright 2009 The Go Authors [api, collector, detect, agents, gateway]
+  golang.org/x/sys v0.47.0, Copyright 2009 The Go Authors [SSH connector, indirect via x/crypto]
   golang.org/x/text v0.41.0, Copyright 2009 The Go Authors [api, collector, detect, agents]
 
 Apache License 2.0

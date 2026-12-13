@@ -351,3 +351,107 @@ Each mutation changed one rule in a disposable copy of the source and exited wit
 | Confirmed session closure before takeover | `TestM2ExecutorFencesLeaseTakeover/unconfirmed` opened a replacement after the old session failed to confirm closure. |
 
 The unmodified Task 3 custody and executor tests passed again after restoration. Filtered Docker checks returned zero `fxm2c` containers, volumes, networks, and images after cleanup.
+
+## As built (Task 4, SSH)
+
+The `brokered:linux-ssh` profile uses revision 1 through a `broker.Connection` capability defined in the SSH package. Broker-side `OpenLinux` receives the signer, verifies the pinned Ed25519 host key fingerprint (SHA-256) before authentication, checks the registered source identity, and binds the session to the exact approved scope. The fixed operations are identify, journal, audit, and state. The connector sends typed parameters on standard input. Both ends validate the half-open UTC window at microsecond precision and cap it at 24 hours. The journal is limited to `sshd.service` and `systemd-logind.service`, the audit read to `USER_AUTH` and `USER_LOGIN`, and state to process IDs and names plus service state.
+
+The fixture reads synthetic native-format text files. The connector passes native bytes to the Task 3 sink and maps remote failures to safe errors. The existing SQL predicate governs one durable checkpoint per evidence batch. Replay is idempotent, and verified empty coverage uses a blank cursor. A gap without evidence returns a safe denied or failed error code without a gap checkpoint.
+
+| Fixture condition | Gap code |
+| --- | --- |
+| Missing journal | `GapUnavailable` |
+| Missing audit configuration | `GapVerificationFailed` |
+| Short retention | `GapRetention` |
+| Insufficient permissions | `GapAccessDenied` |
+
+The shared contracts, worker, ledger, and enrolled profile loader are unchanged. The S4 licence register and `NOTICE` record the direct dependency `golang.org/x/crypto` v0.56.0 and its required indirect dependency `golang.org/x/sys` v0.47.0, both BSD-3-Clause.
+
+### Qualification limits
+
+The `brokered:macos-logical` fixture covers `com.apple.loginwindow` login records and login-item metadata. The matrix records fixture-only coverage and marks native macOS untested. No real Mac or Linux host was tested. Native journald and auditd reads, live process and service state, and production broker and worker integration remain unverified. WinRM, JEA, Kerberos, PowerShell, and Windows EVTX detector assertions fall outside the SSH verification. The independent security review has yet to run.
+
+### Verification
+
+The tests-first run failed to compile on the undefined SSH types. After implementation, all eight top-level tests and 78 results including subtests passed with zero skips. The race run had the same pass counts and skipped the opt-in OpenSSH fixture.
+
+The `scripts/test/m2/ssh/run.sh` run with the `dbtest` image passed all 28 checks against a real OpenSSH daemon, including the Go connector and refusal cases. The disposable Linux fixture used Alpine 3.25.0 (`linux/amd64`), image digest `sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc`, OpenSSH 10.6p2 (`10.6_p2-r0`), and OpenSSL 3.5.10.
+
+The whole-module runs used the Go 1.26.12 `dbtest` image and separate disposable PostgreSQL 17.12 instances on tmpfs. Initial concurrent `-p 4` attempts hit database cleanup timeouts in `cmd/fartex-api` and a test-role login conflict in `internal/api`. Both final runs passed with the `dbtest` serial package setting and required no changes to either package.
+
+| Check | Packages | Top-level passes | Passes including subtests | Skipped | Failed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `go test -count=1 -p 1 -timeout 20m ./...` | 42 | 1,089 | 1,775 | 14 | 0 |
+| `go test -tags fartex_fake -count=1 -p 1 -timeout 20m ./...` | 42 | 1,103 | 1,789 | 14 | 0 |
+
+Each module run skipped seven Chainsaw, four EVTX, two kind, and one OpenSSH fixture checks. The OpenSSH fixture passed separately. `go vet` passed for the default and `fartex_fake` builds on Linux, Windows, and Darwin. `gofmt -l .` reported no paths, and ShellCheck 0.11.0 passed. `govulncheck` v1.11.0 found no vulnerabilities in code or imported packages. Its only module-level finding, GO-2026-5932, affects the unused `golang.org/x/crypto/openpgp` package.
+
+### Mutation checks
+
+Each of six isolated mutations failed its intended subtest. After restoration, the file hashes matched the originals and all eight top-level tests and 78 results including subtests passed again.
+
+| Rule removed | Failing subtest |
+| --- | --- |
+| Host key pin match | `host_pin/changed` |
+| Forwarding rejection | `no_forwarding` |
+| Operation allowlist | `arbitrary_exec` |
+| Journal unit validation | `injected_journal_unit` |
+| 24-hour window bound | `greater_than_24_hours` |
+| Missing audit configuration mapping | `missing_audit_configuration` |
+
+## As built (Task 6)
+
+### Connector and coverage
+
+`brokered:kubernetes-workloads` revision 1 uses the Kubernetes REST API and the Task 3 sink. The approved target binds the HTTPS endpoint, CA bundle digest, server name, cluster, namespace UID, pod UID, container, service-account UID, issuer and audience. The connector validates the server certificate before invoking a Kubernetes-specific broker capability on the verified stream. The capability keeps the authenticated request inside the broker. The connector uses direct TLS, accepts only fixed GET operations and applies the grant's request, page, object, byte and time limits. Each raw HTTP response is capped at the smaller of 4 MiB and the grant byte limit divided by the grant request limit. The sink separately admits the evidence bytes.
+
+The role lists `events.k8s.io/v1` events in one namespace and gets the named pod and its log subresource. Event requests select the registered pod UID and validate returned identity. The approved upstream response surface includes the bounded Pod GET for container identity and status. Custody receives the allowlisted metadata projection. The connector checks pod and current container identity around log acquisition. It requests timestamps, a lower bound and a byte cap. Registration explicitly approves any overlap after the requested window for the upstream log response, up to five minutes. The evidence window is UTC, start inclusive and end exclusive. A subsecond log lower bound rounds up to the next whole second and records the precision gap.
+
+Event JSON and timestamped log bytes are preserved in attributed evidence records, including the registered cluster and namespace, object UID, available container and image identity, and requested and observed windows. The metadata record uses the observation time and preserves the pod creation time separately. The sink stores the records under restricted custody by default. The adapter reports retention, truncation, unavailable data, verification and access gaps with fixed status values. Per-record observed windows do not establish continuous coverage. Workload events and logs carry an unavailable control-plane audit status. Audit requires a separately registered off-cluster export.
+
+### Pinned disposable lane
+
+| Input | Pin |
+| --- | --- |
+| Go dbtest and kind test build | Go 1.26.12, `golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff` |
+| Nested Docker | Engine 29.10.2, `docker:29.10.2-dind@sha256:4dda1d83098d4c558ba4699e172b396c85b8c1f93e2f7bd8ad58ab266d902b34` |
+| kind | v0.33.0 Linux amd64 binary, SHA-256 `aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d` |
+| kind node and bundled kubectl | Kubernetes v1.37.0 Linux amd64, OCI index `sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5`, platform manifest `sha256:1aac8018c42eb5d48fae5be507caaee789fc6d9b9b3f560359dd4157ac00d4f6` |
+| Workload fixture | BusyBox 1.38.0-glibc, OCI index `sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`, Linux amd64 manifest `sha256:f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4` |
+| Module database | PostgreSQL 17.12, `postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9` |
+| Runner lint | ShellCheck 0.12.0, `koalaman/shellcheck:stable@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f` |
+
+The kind run used read-only archives from the pinned amd64 image cache, a private cgroup v2 namespace, an outer network mode of `none` and a Unix socket owned by the nested engine. The driver published the API to loopback inside the runner. Compared with the spike, the test Role requires only `list` on events and the accepted TokenRequest uses the fixture API's standard service audience. The API was probed with the same bound reader for allowed GETs, forbidden GETs and authorization reviews of prohibited writes and stream subresources. The tests exercised upstream rejection of a wrong audience, genuine expiry of a ten-minute token and local refusal to start with the expired credential. The expiry subtest took 660.85 seconds. Fixture log and Secret canaries were absent from the runner output.
+
+The permission-loss test used the Task 3 worker, signer and restricted store with a fixture ledger. It removed the real RoleBinding after the first signed custody commit and checked that the preserved records remained readable through an authorized restricted reader. The attempt finished partial with an access-denied gap and no claimed continuous window. The module sweeps exercised the PostgreSQL ledger separately. Build contexts used the recorded baseline plus Task 6 files and excluded parallel work.
+
+### Verification
+
+The tests-first run failed to compile on missing `SessionInfo`, `Registration` and the profile constants. The final Go counts count named results and exclude package-level results. Inclusive counts include subtests.
+
+| Check | Packages | Top-level passes | Inclusive passes | Top-level skips | Inclusive skips | Failed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Go dbtest Kubernetes unit tests | 1 | 5 | 29 | 0 | 0 | 0 |
+| Nested kind reader and permission-loss tests | 1 | 2 | 4 | 0 | 0 | 0 |
+| `go test ./...` against PostgreSQL 17 | 41 | 1,081 | 1,697 | 13 | 13 | 0 |
+| `go test -tags fartex_fake ./...` against PostgreSQL 17 | 41 | 1,095 | 1,711 | 13 | 13 | 0 |
+| `go test -race` on the Kubernetes package | 1 | 5 | 29 | 2 | 2 | 0 |
+
+The module and race runs skip both kind tests outside the dedicated runner. The kind lane reports those results separately. The other 11 skips are the existing Chainsaw and EVTX checks that require the native engine or event-log samples. Both `go vet` runs and ShellCheck passed. `gofmt -l .` reported no paths. The connector adds no Go dependency. The pinned kind artifacts are already recorded in the S4 register.
+
+### Mutation checks
+
+Each mutation used a temporary Go overlay. Each corresponding assertion failed and the unmodified unit suite passed again. The connector source hash matched before and after all overlays.
+
+| Rule removed | Test assertion |
+| --- | --- |
+| Verify the API peer before authenticating | `TestM2KubernetesRejectsUnapprovedAPI/wrong_name` detected a broker exchange with the wrong server name. |
+| Match the approved namespace | `TestM2KubernetesRejectsUnapprovedAPI/other_namespace` detected an unapproved dispatch. |
+| Refuse Secrets | `TestM2KubernetesRejectsUnapprovedAPI/secrets` detected dispatch to the synthetic test peer. |
+| Refuse exec | `TestM2KubernetesRejectsUnapprovedAPI/exec` detected dispatch to the synthetic test peer. |
+| Keep workload events distinct from audit coverage | `TestM2KubernetesReportsPermissionLossAndAuditGap/audit_distinction` detected a false audit claim. |
+| Record the gap after permission loss | `TestM2KubernetesReportsPermissionLossAndAuditGap/gap` detected the missing access-denied gap. |
+
+### Remaining qualification
+
+Production broker issuance and revocation belong to Task 2. Managed clusters, other Kubernetes versions, other engines and architectures, native off-cluster control-plane audit, retention guarantees and historical log completeness remain unverified. The independent security review has not run. Filtered Docker checks after cleanup returned zero `fxm2k` containers, volumes, networks and images.

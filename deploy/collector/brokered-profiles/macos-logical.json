@@ -1,0 +1,14 @@
+{
+  "id": "brokered:macos-logical",
+  "revision": 1,
+  "os": "darwin",
+  "operation": "macos-logical-fixture",
+  "operations": ["unified-log", "logical-state"],
+  "max_window_seconds": 86400,
+  "unified_log": {
+    "subsystem": "com.apple.loginwindow",
+    "category": "login"
+  },
+  "logical_artifacts": ["login-item-metadata"],
+  "fixture_only": true
+}

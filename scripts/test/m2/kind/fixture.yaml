@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fxm2k-secret
+  namespace: fxm2k-allowed
+type: Opaque
+stringData:
+  fixture: fxm2k-synthetic-secret
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: workload
+  namespace: fxm2k-allowed
+  annotations:
+    fxm2k.example.invalid/fixture: fxm2k-hidden-pod-field
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: fxm2k-fixture:1.38.0-glibc
+      imagePullPolicy: Never
+      command: ["sh", "-c", "printf 'fxm2k-log-canary\n'; exec sleep 1800"]

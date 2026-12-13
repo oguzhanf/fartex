@@ -33,35 +33,35 @@
     "source": "linux",
     "version": "Alpine 3.25.0 linux/amd64; OpenSSH 10.6p2 (APK 10.6_p2-r0)",
     "status": "disposable-real-source",
-    "gap": "12 of 12 checks covered disposable SSH transport and the fixed dispatcher with synthetic log files. Native Linux journal, audit and process coverage remains untested.",
+    "gap": "An isolated OpenSSH daemon serves project-generated journal, audit and process/service fixtures. Qualify native journals, audit configuration, live state and the production principal separately.",
     "profile": {
-      "operation": "ssh-fixed-read-transport",
+      "operation": "ssh-fixed-reads",
       "peer_identity": "Pinned SSH host key verified before client authentication",
-      "logical_identity": "Fixed asset and profile marker returned by the registered dispatcher",
-      "minimum_privileges": ["authenticate as a dedicated nonroot principal", "read the fixed synthetic log files through the forced dispatcher"],
-      "candidate_privileges": ["authenticate as a dedicated nonroot principal", "read the fixed synthetic log files through the forced dispatcher"],
-      "permitted_fields": ["fixed asset and profile marker", "synthetic log bytes"],
-      "method_effects": "SSH authentication and session audit entries and a fixed read from synthetic files.",
-      "coverage": "Pinned Ed25519 SSH host key and fixed logical marker, allowed synthetic reads and denials for wrong identity, shell, changed command, PTY, SFTP and TCP forwarding. Native log coverage is tracked separately."
+      "logical_identity": "Fixed asset, OS and brokered:linux-ssh revision 1 returned by the registered dispatcher",
+      "minimum_privileges": ["authenticate as a dedicated nonroot principal", "read the fixed synthetic files through the root-managed forced dispatcher"],
+      "candidate_privileges": ["authenticate as a dedicated nonroot principal", "read the fixed synthetic files through the root-managed forced dispatcher"],
+      "permitted_fields": ["fixed asset, OS and profile marker", "journal export bytes for sshd.service and systemd-logind.service", "audit USER_AUTH and USER_LOGIN records", "process ID and name, and approved service state"],
+      "method_effects": "SSH authentication and session events and bounded reads from synthetic files.",
+      "coverage": "Pinned Ed25519 peer, registered fixture identity, a UTC half-open window of at most 24 hours for logs and fixed point-in-time state. Shell, arbitrary commands, PTY, forwarding and other account file access are outside the restricted principal's capabilities."
     },
     "evidence": {
       "kind": "disposable-real-source",
-      "provenance": "docs/decisions/M2-endpoint-collection.md#disposable-ssh-permission-spike records the disposable OpenSSH daemon, root-managed forced dispatcher and project-generated journal and audit export fixtures."
+      "provenance": "scripts/test/m2/ssh runs OpenSSH with a root-managed forced dispatcher and project-generated journal, audit and live-state fixtures. The original transport spike is recorded in docs/decisions/M2-endpoint-collection.md#disposable-ssh-permission-spike."
     }
   },
   {
     "source": "linux",
     "version": "native Linux distro and package versions pending",
     "status": "untested",
-    "gap": "Qualify real journald and audit records with the exact production principal. Record retention and denied-read behavior.",
+    "gap": "Qualify journald and auditd with the exact production principal. Check source-side filters, effective read permissions, journal persistence, audit rules and rotation.",
     "profile": {
       "operation": "ssh-journal-and-audit-read",
       "peer_identity": "Pinned SSH host key verified before client authentication",
       "logical_identity": "Registered asset and profile revision verified through the restricted dispatcher",
       "minimum_privileges": ["authenticate as a dedicated nonroot principal", "read approved journal and audit data through narrowly delegated files or a source-side export"],
-      "permitted_fields": ["approved native journal and audit records", "source timestamps"],
+      "permitted_fields": ["native journal exports for sshd.service and systemd-logind.service", "approved USER_AUTH and USER_LOGIN audit records", "source timestamps"],
       "method_effects": "SSH and read audit entries and bounded journal and audit reads.",
-      "coverage": "Approved records within the UTC window and source retention. Report unavailable journal data and audit rules."
+      "coverage": "Approved records in a half-open UTC window of at most 24 hours. Report journal unavailable, audit configuration missing, shorter retention and permission denial distinctly."
     }
   },
   {
@@ -81,9 +81,29 @@
   },
   {
     "source": "macos",
+    "version": "brokered:macos-logical revision 1 synthetic protocol fixture",
+    "status": "fixture-only",
+    "gap": "The protocol fixture exercises native-format bytes and reports privacy denial and incomplete coverage. Real hardware, native acquisition and source permissions remain untested.",
+    "profile": {
+      "operation": "macos-logical-fixture",
+      "peer_identity": "Synthetic protocol test capability bound to the registered fixture",
+      "logical_identity": "The synthetic capability returns the registered fixture identity through Source and binds the approved scope through Matches.",
+      "minimum_privileges": ["invoke fixed logical reads through the fixture capability"],
+      "candidate_privileges": ["invoke fixed logical reads through the fixture capability"],
+      "permitted_fields": ["fixture unified-log records for com.apple.loginwindow and login", "fixed login-item name and state metadata", "source timestamps"],
+      "method_effects": "Reads synthetic protocol objects in the collector tests.",
+      "coverage": "Projects the fixed log predicate within a half-open UTC window of at most 24 hours and a fixed logical state sample. Privacy permission and retention outcomes are simulated."
+    },
+    "evidence": {
+      "kind": "fixture-only",
+      "provenance": "Project-generated macOS responses in internal/collector/brokered/ssh exercise the fixed profile in deploy/collector/brokered-profiles/macos-logical.json."
+    }
+  },
+  {
+    "source": "macos",
     "version": "native macOS builds and signing profile pending",
     "status": "untested",
-    "gap": "Requires a real Mac and review of signing, enrollment, native log access and privacy permissions for each approved artifact.",
+    "gap": "No real Mac was tested. Qualify a signed enrolled helper, native log access and privacy permissions for the fixed logical artifacts on each approved build.",
     "profile": {
       "operation": "enrolled-macos-logical-triage",
       "peer_identity": "Verified enrollment key and authenticated channel bound to the approved Mac",
@@ -113,20 +133,20 @@
     "source": "kubernetes-workloads",
     "version": "Kubernetes v1.37.0 linux/amd64; kind v0.33.0",
     "status": "disposable-real-source",
-    "gap": "Task 0 measured API authentication, namespace RBAC, real namespaced events and a synthetic workload log. Grant-to-custody execution, retention, token expiry and partial collection after permission loss remain untested. Control-plane audit is tracked separately.",
+    "gap": "Task 6 exercises the connector and Task 3 custody with a disposable kind API and synthetic workload. Production broker issuance, live managed clusters, historical retention and rotated logs require separate qualification. Control-plane audit is tracked separately.",
     "profile": {
       "operation": "kubernetes-namespaced-events-and-selected-pod-logs",
-      "peer_identity": "Registered API endpoint and CA verified before token authentication",
-      "logical_identity": "Registered cluster and namespace identity with a service-account token bound to the API audience",
-      "minimum_privileges": ["get and list namespaced events.events.k8s.io", "get named pods in the namespace", "get logs for named pods in the namespace"],
-      "candidate_privileges": ["get and list namespaced events.events.k8s.io", "get named pods in the namespace", "get logs for named pods in the namespace"],
-      "permitted_fields": ["approved event records", "selected pod and container identity and approved workload metadata", "bounded workload log bytes and timestamps"],
+      "peer_identity": "Approved HTTPS destination, pinned CA bundle and TLS server name verified before bearer authentication",
+      "logical_identity": "Registered cluster, namespace UID, pod UID and service-account UID with an audience-bound token. The connector rechecks pod and container identity around log reads.",
+      "minimum_privileges": ["list namespaced events.events.k8s.io", "get the named pod in the namespace", "get logs for the named pod in the namespace"],
+      "candidate_privileges": ["list namespaced events.events.k8s.io", "get the named pod in the namespace", "get logs for the named pod in the namespace"],
+      "permitted_fields": ["approved event records for the selected pod UID", "selected pod, container and image identity and point-in-time metadata", "bounded native workload log bytes and timestamps"],
       "method_effects": "API read load and audit entries when source audit is enabled.",
-      "coverage": "Four namespaced scheduling and container events, a named pod UID and a timestamped synthetic log. A token with the wrong audience was rejected, and a fresh request was denied after deleting the reader RoleBinding. Rotated logs and older events are outside the measured window."
+      "coverage": "Observed namespaced events, a timestamped fixture log and selected pod metadata. Withdrawing the reader RoleBinding during collection preserves already verified evidence and reports partial coverage with an access-denied gap. Event retention and log continuity remain unverified."
     },
     "evidence": {
       "kind": "disposable-real-source",
-      "provenance": "docs/decisions/M2-kubernetes-collection.md records the disposable kind API, scoped service account, real workload events and project-generated workload log."
+      "provenance": "scripts/test/m2/kind runs a pinned, disposable kind API with a scoped service account, native workload events and a project-generated workload log. The original permission spike is in docs/decisions/M2-kubernetes-collection.md."
     }
   },
   {

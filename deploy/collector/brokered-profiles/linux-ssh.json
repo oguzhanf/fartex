@@ -1,0 +1,10 @@
+{
+  "id": "brokered:linux-ssh",
+  "revision": 1,
+  "os": "linux",
+  "operation": "ssh-fixed-reads",
+  "operations": ["identify", "journal", "audit", "state"],
+  "max_window_seconds": 86400,
+  "journal_units": ["sshd.service", "systemd-logind.service"],
+  "fixture_only": false
+}

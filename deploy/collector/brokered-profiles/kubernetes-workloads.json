@@ -1,0 +1,22 @@
+{
+  "id": "brokered:kubernetes-workloads",
+  "revision": 1,
+  "operation": "kubernetes-namespaced-events-and-selected-pod-logs",
+  "target": {
+    "identity": ["registered cluster", "namespace UID", "pod UID", "service account UID", "API audience"],
+    "peer": "Approved HTTPS endpoint, server name and SHA-256 pin of the registered CA bundle",
+    "boundary": "One registered namespace, pod and container. The target registration explicitly approves the bounded event listing, transient full Pod GET responses needed for identity verification and allowlisted projection, and any post-window log acquisition overlap."
+  },
+  "reads": [
+    {"api_group": "events.k8s.io", "resource": "events", "verb": "list", "selector": "registered pod UID"},
+    {"api_group": "", "resource": "pods", "verb": "get", "name": "registered pod"},
+    {"api_group": "", "resource": "pods/log", "verb": "get", "name": "registered pod", "container": "registered container"}
+  ],
+  "evidence": {
+    "classes": ["workload-events", "workload-logs", "pod-metadata"],
+    "window": "UTC, start inclusive and end exclusive. Per-record bounds identify observed timestamps. Retention and continuity remain unverified.",
+    "control_plane_audit": "Unavailable from this profile. Register an off-cluster native audit export separately.",
+    "custody": "Restricted by default. Keep original native bytes and projected metadata outside the source cluster."
+  },
+  "effects": "Creates API and kubelet read load and may produce source audit entries when auditing is enabled."
+}

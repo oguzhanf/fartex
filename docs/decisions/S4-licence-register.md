@@ -144,3 +144,12 @@ Verified on 2026-12-13. These pins are proposed or test-only. Product adoption a
 | BusyBox | Kind fixture `1.38.0-glibc`, Linux amd64 manifest `sha256:f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4`. Also Alpine `1.38.0-r9` in the SSH lane and `1.37.0-r31` in the OpenBao image. | **Conditional.** GPL-2.0-only. If conveying it, retain licence notices and provide compliant access to the exact corresponding source, including applicable patches and build and install scripts. [Licence and redistribution terms](https://busybox.net/license.html) |
 
 The enrolled-source baseline remains Velociraptor v0.77.4 under its existing entry. WinRM/JEA, WEF, AD DS, native macOS capabilities and provider services are external source interfaces. No proprietary SDK, source service, platform binary or mandatory paid dependency was selected or bundled. CloudTrail is a proposed source interface and requires owner's selection and authorized access. The test images are outside the product and offline runtime bundle.
+
+## M2 Task 4 SSH connector dependencies
+
+| Component | Exact version and use | Licence, source and obligations |
+| --- | --- | --- |
+| Go SSH | `golang.org/x/crypto v0.56.0`. The restricted Linux SSH connector uses the `ssh` package. | **Yes.** BSD-3-Clause. Preserve the copyright, conditions, disclaimer and non-endorsement terms. [Tagged module source](https://go.googlesource.com/crypto/+/refs/tags/v0.56.0) · [Tagged module licence](https://pkg.go.dev/golang.org/x/crypto@v0.56.0?tab=licenses) · [Retained licence](../../third_party/go-licenses/golang.org_x_crypto.LICENSE.txt) |
+| Go low-level system support | `golang.org/x/sys v0.47.0`. Upstream `x/crypto` brings in `x/sys/cpu` for its optimized cryptography implementations. | **Yes.** BSD-3-Clause, with the same notice obligations. [Tagged module source](https://go.googlesource.com/sys/+/refs/tags/v0.47.0) · [Tagged module licence](https://pkg.go.dev/golang.org/x/sys@v0.47.0?tab=licenses) · [Retained licence](../../third_party/go-licenses/golang.org_x_sys.LICENSE.txt) |
+
+The pinned SSH module adds one direct dependency and selects the required version of the existing indirect `x/sys` module. The disposable OpenSSH daemon and client remain test tools under the Task 0 entries.
