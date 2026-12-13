@@ -1,0 +1,186 @@
+[
+  {
+    "source": "windows",
+    "version": "native Windows builds pending lab inventory",
+    "status": "untested",
+    "gap": "Enumerate and test each Windows build in the authorized lab. Verify named channel ACLs, export staging and denial of unrestricted execution and credential delegation. The M1 enrolled profile has a separate qualification record.",
+    "profile": {
+      "operation": "winrm-jea-event-log-export",
+      "peer_identity": "TLS verification against the registered server FQDN and trust root before authentication",
+      "logical_identity": "Approved Windows asset and JEA endpoint revision bound to the server registration",
+      "minimum_privileges": ["invoke the constrained JEA log export operation", "read named event channels", "write to bounded private export staging only if native export requires a file"],
+      "permitted_fields": ["bounded native EVTX records from approved channels", "source timestamps"],
+      "method_effects": "Creates WinRM and JEA audit entries and may stage a bounded temporary event export.",
+      "coverage": "Named channels and absolute UTC window within retention. Record missing and denied channels separately."
+    }
+  },
+  {
+    "source": "windows",
+    "version": "native Windows builds pending lab inventory",
+    "status": "untested",
+    "gap": "Verify field-level visibility under the restricted role and denial of arbitrary code or other JEA operations on each approved Windows build.",
+    "profile": {
+      "operation": "winrm-jea-light-triage",
+      "peer_identity": "TLS verification against the registered server FQDN and trust root before authentication",
+      "logical_identity": "Approved Windows asset and JEA endpoint revision bound to the server registration",
+      "minimum_privileges": ["invoke the constrained JEA state operation", "read approved process and service metadata"],
+      "permitted_fields": ["process ID, image name and start time", "service name and state", "source timestamps"],
+      "method_effects": "Creates WinRM and JEA audit entries and samples existing state.",
+      "coverage": "Point-in-time process and service projection. Record inaccessible rows and fields and the actual sample time."
+    }
+  },
+  {
+    "source": "linux",
+    "version": "Alpine 3.25.0 linux/amd64; OpenSSH 10.6p2 (APK 10.6_p2-r0)",
+    "status": "disposable-real-source",
+    "gap": "12 of 12 checks covered disposable SSH transport and the fixed dispatcher with synthetic log files. Native Linux journal, audit and process coverage remains untested.",
+    "profile": {
+      "operation": "ssh-fixed-read-transport",
+      "peer_identity": "Pinned SSH host key verified before client authentication",
+      "logical_identity": "Fixed asset and profile marker returned by the registered dispatcher",
+      "minimum_privileges": ["authenticate as a dedicated nonroot principal", "read the fixed synthetic log files through the forced dispatcher"],
+      "candidate_privileges": ["authenticate as a dedicated nonroot principal", "read the fixed synthetic log files through the forced dispatcher"],
+      "permitted_fields": ["fixed asset and profile marker", "synthetic log bytes"],
+      "method_effects": "SSH authentication and session audit entries and a fixed read from synthetic files.",
+      "coverage": "Pinned Ed25519 SSH host key and fixed logical marker, allowed synthetic reads and denials for wrong identity, shell, changed command, PTY, SFTP and TCP forwarding. Native log coverage is tracked separately."
+    },
+    "evidence": {
+      "kind": "disposable-real-source",
+      "provenance": "docs/decisions/M2-endpoint-collection.md#disposable-ssh-permission-spike records the disposable OpenSSH daemon, root-managed forced dispatcher and project-generated journal and audit export fixtures."
+    }
+  },
+  {
+    "source": "linux",
+    "version": "native Linux distro and package versions pending",
+    "status": "untested",
+    "gap": "Qualify real journald and audit records with the exact production principal. Record retention and denied-read behavior.",
+    "profile": {
+      "operation": "ssh-journal-and-audit-read",
+      "peer_identity": "Pinned SSH host key verified before client authentication",
+      "logical_identity": "Registered asset and profile revision verified through the restricted dispatcher",
+      "minimum_privileges": ["authenticate as a dedicated nonroot principal", "read approved journal and audit data through narrowly delegated files or a source-side export"],
+      "permitted_fields": ["approved native journal and audit records", "source timestamps"],
+      "method_effects": "SSH and read audit entries and bounded journal and audit reads.",
+      "coverage": "Approved records within the UTC window and source retention. Report unavailable journal data and audit rules."
+    }
+  },
+  {
+    "source": "linux",
+    "version": "native Linux distro and package versions pending",
+    "status": "untested",
+    "gap": "Qualify permitted process and service fields and denied reads on a real host with the exact production principal.",
+    "profile": {
+      "operation": "ssh-light-triage",
+      "peer_identity": "Pinned SSH host key verified before client authentication",
+      "logical_identity": "Registered asset and profile revision verified through the restricted dispatcher",
+      "minimum_privileges": ["authenticate as a dedicated nonroot principal", "read approved process and service metadata"],
+      "permitted_fields": ["process ID and name", "approved service state", "source timestamps"],
+      "method_effects": "SSH and read audit entries and bounded process and service sampling.",
+      "coverage": "Point-in-time process and service projection. Record disappearing processes and fields hidden from the collection principal."
+    }
+  },
+  {
+    "source": "macos",
+    "version": "native macOS builds and signing profile pending",
+    "status": "untested",
+    "gap": "Requires a real Mac and review of signing, enrollment, native log access and privacy permissions for each approved artifact.",
+    "profile": {
+      "operation": "enrolled-macos-logical-triage",
+      "peer_identity": "Verified enrollment key and authenticated channel bound to the approved Mac",
+      "logical_identity": "Registered Mac enrollment and approved native helper revision",
+      "minimum_privileges": ["run fixed logical reads as a standard user", "read approved unified log categories", "read approved logical artifact metadata"],
+      "permitted_fields": ["approved unified log records", "allowlisted logical artifact metadata", "source timestamps"],
+      "method_effects": "Fixed native reads can generate endpoint audit events and bounded temporary artifacts.",
+      "coverage": "Approved log categories and logical artifacts within retention. Record privacy-denied data and unavailable state as gaps."
+    }
+  },
+  {
+    "source": "active-directory",
+    "version": "AD DS domain controller builds and functional level pending",
+    "status": "untested",
+    "gap": "Requires the approved AD lab and scoped ACL tests. Verify effective access, including inherited and default reads, and qualify directory audit logs through the Windows event profile.",
+    "profile": {
+      "operation": "ad-ldaps-scoped-object-read",
+      "peer_identity": "LDAPS endpoint FQDN and registered CA verified before bind",
+      "logical_identity": "Registered RootDSE naming context, domain SID and GUID, and approved search base GUID",
+      "minimum_privileges": ["bind as a dedicated read principal", "search the approved directory base", "read approved object and group attributes"],
+      "permitted_fields": ["object identifier and distinguished name", "approved object class and group membership attributes", "bounded source timestamps"],
+      "method_effects": "Directory bind and search audit entries and bounded paging load.",
+      "coverage": "Named base and allowed attributes. Record unreadable objects and attributes, and treat directory log coverage separately."
+    }
+  },
+  {
+    "source": "kubernetes-workloads",
+    "version": "Kubernetes v1.37.0 linux/amd64; kind v0.33.0",
+    "status": "disposable-real-source",
+    "gap": "Task 0 measured API authentication, namespace RBAC, real namespaced events and a synthetic workload log. Grant-to-custody execution, retention, token expiry and partial collection after permission loss remain untested. Control-plane audit is tracked separately.",
+    "profile": {
+      "operation": "kubernetes-namespaced-events-and-selected-pod-logs",
+      "peer_identity": "Registered API endpoint and CA verified before token authentication",
+      "logical_identity": "Registered cluster and namespace identity with a service-account token bound to the API audience",
+      "minimum_privileges": ["get and list namespaced events.events.k8s.io", "get named pods in the namespace", "get logs for named pods in the namespace"],
+      "candidate_privileges": ["get and list namespaced events.events.k8s.io", "get named pods in the namespace", "get logs for named pods in the namespace"],
+      "permitted_fields": ["approved event records", "selected pod and container identity and approved workload metadata", "bounded workload log bytes and timestamps"],
+      "method_effects": "API read load and audit entries when source audit is enabled.",
+      "coverage": "Four namespaced scheduling and container events, a named pod UID and a timestamped synthetic log. A token with the wrong audience was rejected, and a fresh request was denied after deleting the reader RoleBinding. Rotated logs and older events are outside the measured window."
+    },
+    "evidence": {
+      "kind": "disposable-real-source",
+      "provenance": "docs/decisions/M2-kubernetes-collection.md records the disposable kind API, scoped service account, real workload events and project-generated workload log."
+    }
+  },
+  {
+    "source": "kubernetes-control-plane-audit",
+    "version": "source distribution and audit export version pending",
+    "status": "untested",
+    "gap": "Requires an owner-approved off-cluster native audit export and its policy and retention record. Ordinary workload events and logs provide no audit coverage."
+  },
+  {
+    "source": "aws-cloudtrail",
+    "version": "AWS CloudTrail native export via S3 API; account, region and dated export pending",
+    "status": "blocked",
+    "gap": "Pending owner selection and separately authorized source. Verify exact prefix permissions, event classes and selector settings, digest availability, workload access boundaries, cost and retention.",
+    "profile": {
+      "operation": "cloudtrail-dedicated-s3-export-read",
+      "peer_identity": "TLS verification of the approved regional S3 endpoint",
+      "logical_identity": "Registered AWS account, region, export bucket and dedicated object prefix, with expected bucket owner checked",
+      "minimum_privileges": ["s3:ListBucketVersions conditioned on the approved prefix", "s3:GetObjectVersion for approved data and digest object keys in that prefix"],
+      "permitted_fields": ["native CloudTrail export bytes and available signed digest material", "object keys and versions", "request identifiers and source timestamps"],
+      "method_effects": "Bounded regional API calls, potential request and transfer charges, and source audit entries where configured.",
+      "coverage": "Approved trail and UTC window with configured event classes, retention and delayed arrivals. Report absent or unverifiable digest material separately."
+    }
+  },
+  {
+    "source": "azure",
+    "version": "Azure service, API and version pending",
+    "status": "untested",
+    "gap": "Select the audit source and export boundary, then verify tenant and resource binding, entitlements, reader permissions, event classes and retention."
+  },
+  {
+    "source": "google-cloud",
+    "version": "Google Cloud service, API and version pending",
+    "status": "untested",
+    "gap": "Select the project or organization audit export, then verify source binding, scoped reader access, event classes and retention."
+  },
+  {
+    "source": "saas-audit",
+    "version": "SaaS provider, export API and version pending",
+    "status": "untested",
+    "gap": "Owner selection required. Record each selected SaaS source with its own tenant, approved log scope, entitlement, retention and verification."
+  },
+  {
+    "source": "native-export-import",
+    "version": "source-specific export format and fixture revision pending",
+    "status": "untested",
+    "gap": "Pending reviewed fixture bytes and synthetic source receipt for each supported export format. An import provides coverage only to the limits of the approved export and source receipt.",
+    "profile": {
+      "operation": "import-approved-staged-native-export",
+      "peer_identity": "Authenticated case upload recorded in protected staging",
+      "logical_identity": "Approved staged object digest and declared source bound to the collection request",
+      "minimum_privileges": ["read the exact approved staged object"],
+      "permitted_fields": ["approved native export bytes", "source receipt", "export format and version", "available source digest and time window"],
+      "method_effects": "Reads local staged bytes and creates custody records. A provider login is unnecessary.",
+      "coverage": "Declared and verified export window with source receipt and explicit source gaps."
+    }
+  }
+]
