@@ -3,7 +3,7 @@
 # Build the runtime image with:
 #   docker build -f build/agents.Dockerfile --target runtime -t fartex-agents:dev .
 #
-# The runtime image holds the fartex-agents program and nothing else. The service
+# The runtime image holds the fartex-agents program and its licences. The service
 # has no route out and holds no model credential: it reaches the model only
 # through the gateway. Database tests need a real PostgreSQL 17; see the header of
 # build/api.Dockerfile. Use the dbtest stage.
@@ -34,5 +34,8 @@ RUN CGO_ENABLED=0 go build -trimpath -tags "${GOTAGS}" \
 FROM scratch AS runtime
 WORKDIR /app
 COPY --from=build /out/fartex-agents /app/fartex-agents
+COPY LICENSE NOTICE /licenses/
+COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
 USER 65532:65532
 ENTRYPOINT ["/app/fartex-agents"]

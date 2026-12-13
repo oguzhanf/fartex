@@ -41,6 +41,9 @@ WORKDIR /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/fartex-collector /app/fartex-collector
 COPY --from=velociraptor /bin/velociraptor /usr/local/bin/velociraptor
+COPY LICENSE NOTICE /licenses/
+COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
 COPY deploy/collector/licenses/ /licenses/
 COPY deploy/collector/artifacts/LICENSE-KapeFiles.txt deploy/collector/artifacts/LICENSE-velociraptor-triage-collector.txt deploy/collector/artifacts/SOURCE.txt /licenses/triage/
 # These directories are created here and owned by the runtime user. Docker copies

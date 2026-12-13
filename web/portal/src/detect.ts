@@ -89,6 +89,31 @@ export function edgeWord(kind: string, role?: string): string {
   return EDGE[kind];
 }
 
+export const UNKNOWN_RELATION = "unknown relation";
+
+/** A graph label reads from source to target. Activity records come from event logs. */
+export function relationshipLabel(kind: string, role?: string, certainty?: string | null): string {
+  switch (kind) {
+    case "collected_from": return "is source for";
+    case "holds": return "holds";
+    case "records": return "records";
+    case "produced":
+    case "supports":
+    case "involves": return edgeWord(kind, role);
+    case "connected_from":
+    case "connected_to":
+    case "logged_on_to":
+    case "ran_on":
+    case "ran_as":
+    case "started":
+    case "wrote": {
+      const verb = kind === "connected_from" ? "was source of connection to" : edgeWord(kind);
+      return `${verb} (${certainty === "inferred" ? "inferred" : "log"})`;
+    }
+    default: return UNKNOWN_RELATION;
+  }
+}
+
 /** The pill that an evidence card shows. Null for a file that was never analysed: a pill on every file would be noise. */
 export function analysisShortInfo(status: string | undefined | null): ToneInfo | null {
   switch (status) {

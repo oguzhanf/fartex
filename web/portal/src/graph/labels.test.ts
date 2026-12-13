@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LABEL_FONT_PX, labelBox, labelPriority, placeLabels, type LabelCandidate, type PriorityInput } from "./labels";
+import { LABEL_FONT_PX, labelBox, labelPriority, placeLabels, placeLabelsAt, type LabelCandidate, type PriorityInput } from "./labels";
 
 const cand = (id: string, x: number, y: number, priority = 0, w = 80): LabelCandidate => ({ id, x, y, r: 6, w, priority });
 const view = { w: 1000, h: 600 };
@@ -50,6 +50,12 @@ describe("labelBox", () => {
 });
 
 describe("placeLabels", () => {
+  it("avoids existing node labels and thins colliding relationship labels", () => {
+    const old = labelBox(cand("node", 170, 100));
+    const relation = (id: string, x: number, y: number, priority: number) => ({ ...cand(id, x, y, priority), centred: true, height: 28 });
+    const columns = [relation("blocked", 206, 100, 5), relation("preferred", 330, 100, 4), relation("overlap", 332, 103, 3), relation("free", 440, 100, 1)];
+    expect(placeLabelsAt(columns, view, { occupied: [old] }).map((label) => label.id)).toEqual(["preferred", "free"]);
+  });
   it("keeps every label when none overlaps", () => {
     const c = [cand("a", 100, 100), cand("b", 100, 200), cand("c", 400, 100)];
     expect(placeLabels(c, view).sort()).toEqual(["a", "b", "c"]);

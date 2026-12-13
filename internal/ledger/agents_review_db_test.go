@@ -534,16 +534,17 @@ func upgradedFrom(t *testing.T, version int) *ledger.DB {
 	return old
 }
 
-// A new ledger and a ledger upgraded from version 9, 10, 11 or 12 (the real dev stack is at 12
-// before migration 0013) hold the same rights, the same triggers and the same functions.
+// A new ledger and a ledger upgraded from version 9, 10, 11, 12 or 13 (the real dev stack is at 13
+// before migration 0014) hold the same rights, the same triggers and the same functions.
 func TestFreshAndUpgradedLedgersHoldTheSameRightsAndTriggers(t *testing.T) {
 	fresh := ledgertest.Open(t)
 	freshRights, freshTriggers := privilegeDump(t, fresh), triggerDump(t, fresh)
-	for _, from := range []int{9, 10, 11, 12} {
+	freshConstraints := constraintDump(t, fresh)
+	for _, from := range []int{9, 10, 11, 12, 13} {
 		t.Run(fmt.Sprintf("from version %d", from), func(t *testing.T) {
 			old := upgradedFrom(t, from)
-			if v, err := old.SchemaVersion(t.Context()); err != nil || v != 13 {
-				t.Fatalf("version after the upgrade = %d, %v; want 13", v, err)
+			if v, err := old.SchemaVersion(t.Context()); err != nil || v != 14 {
+				t.Fatalf("version after the upgrade = %d, %v; want 14", v, err)
 			}
 			rights, triggers := privilegeDump(t, old), triggerDump(t, old)
 			if freshRights != rights {
@@ -551,6 +552,21 @@ func TestFreshAndUpgradedLedgersHoldTheSameRightsAndTriggers(t *testing.T) {
 			}
 			if freshTriggers != triggers {
 				t.Errorf("the triggers differ:\n%s", firstDifference(freshTriggers, triggers))
+			}
+			if upgradedConstraints := constraintDump(t, old); freshConstraints != upgradedConstraints {
+				t.Errorf("the constraints differ:\n%s", firstDifference(freshConstraints, upgradedConstraints))
+			}
+			for _, db := range []*ledger.DB{fresh, old} {
+				for _, role := range []string{ledger.RoleAgents, ledger.RoleAPI} {
+					var temporary, create bool
+					if err := db.QueryRow(t.Context(), `SELECT has_database_privilege($1::name, current_database(), 'TEMPORARY'),
+						has_schema_privilege($1::name, current_schema(), 'CREATE')`, role).Scan(&temporary, &create); err != nil {
+						t.Fatal(err)
+					}
+					if temporary || create {
+						t.Errorf("%s can create a table: temporary=%v, schema create=%v", role, temporary, create)
+					}
+				}
 			}
 			for _, name := range []string{"jobs_collector_deletes", "jobs_agents_updates", "agent_runs_guard", "agent_notes_citations", "case_events_agents_types", "agent_notes_model", "service_health_writes"} {
 				if !strings.Contains(triggers, name) {
@@ -578,6 +594,13 @@ func TestFreshAndUpgradedLedgersHoldTheSameRightsAndTriggers(t *testing.T) {
 				}
 				if !strings.Contains(dump, "fartex_api col service_health|state|true|false|false|") {
 					t.Error("the api cannot read service_health")
+				}
+				// 0014: the investigator reads and inserts the time of a heartbeat and cannot update it.
+				if !strings.Contains(dump, "fartex_agents col service_health|checked_at|true|true|false|") {
+					t.Error("the investigator may update service_health.checked_at, or cannot read or insert it")
+				}
+				if !strings.Contains(dump, "fartex_agents col service_health|state|true|true|true|") {
+					t.Error("the investigator cannot update service_health.state")
 				}
 			}
 		})

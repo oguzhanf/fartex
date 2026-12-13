@@ -4,6 +4,7 @@ import { api, type Collection, type Endpoint, type EvidenceItem, type Finding } 
 import { canCancel, unreachableLine } from "../collections";
 import { isModalOpen, runCommand, useCommand } from "../commands";
 import { buildDocModel, nodeId, type GraphView as ViewName, type WorkView } from "../graph/model";
+import { RelationshipInspector, useRelationshipLabels, type RelationshipDetail } from "../graph/RelationshipTools";
 import { buildHostOverview, defaultViewFor } from "../graph/hosts";
 import { layoutSlots, type Slot } from "../graph/layout";
 import { buildActivityModel } from "../graph/activityModel";
@@ -83,6 +84,8 @@ export default function CaseWorkspace({ caseId, section }: Props) {
   const up = useUploads(caseId, data.refreshSoon);
   const [sel, setSel] = useState<Selection | null>(null);
   const [inspOpen, setInspOpen] = useState(false);
+  const [relationship, setRelationship] = useState<RelationshipDetail | null>(null);
+  const relationshipLabels = useRelationshipLabels();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // The Activity view: what to focus on, which folded groups are open (and how far), and what a selection brought in.
   const [focus, setFocus] = useState<Focus>({ mode: "findings" });
@@ -187,6 +190,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
   // --- selection ---------------------------------------------------------------
   const selectItem = useCallback(
     (s: Selection, open: boolean) => {
+      setRelationship(null);
       if (s.kind === "run") {
         // A run is not a node of the graph: no view changes, and nothing is marked as seen.
         setSel(s);
@@ -269,6 +273,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
 
   const onSelectNode = useCallback(
     (id: string | null, o: { open: boolean }) => {
+      setRelationship(null);
       if (id === null) {
         setSel(null);
         setInspOpen(false);
@@ -380,6 +385,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
   useCommand("escape", () => {
     if (confirmStop) setConfirmStop(false);
     else if (confirmId) setConfirmId(null);
+    else if (relationship) setRelationship(null);
     else if (inspOpen) setInspOpen(false);
     else if (sel) setSel(null);
   });
@@ -719,6 +725,14 @@ export default function CaseWorkspace({ caseId, section }: Props) {
     openRun: (id) => selectItem({ kind: "run", id }, true),
   };
   const hostNotes = notesPerHost(inv.notes, findings ?? []);
+  const relationshipControls = {
+    ...relationshipLabels,
+    selectedRelationshipId: relationship?.id,
+    onInspectRelationship: (detail: RelationshipDetail) => {
+      setRelationship(detail);
+      setInspOpen(false);
+    },
+  };
 
   if (data.loadError) {
     return (
@@ -741,6 +755,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
       {decided === "hosts" && overview && (
         <Suspense fallback={<div className="graph-note quiet">Loading the hosts...</div>}>
           <HostsOverviewView
+            {...relationshipControls}
             overview={overview}
             loading={!graphReady}
             selectedHostId={sel?.kind === "host" ? sel.id : null}
@@ -757,6 +772,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
       {decided !== null && decided !== "hosts" && (
       <Suspense fallback={<div className="graph-note quiet">Loading the graph...</div>}>
         <GraphView
+          {...relationshipControls}
           model={model}
           slots={slots}
           selectedId={selectedId}
@@ -848,11 +864,11 @@ export default function CaseWorkspace({ caseId, section }: Props) {
           </>
         )}
       </div>
-      {showInspector && sel && (
+      {((showInspector && sel) || relationship) && (
         <>
           <Resizer orientation="vertical" label="Resize the inspector" value={prefs.inspectorWidth} min={INSPECTOR_MIN} max={INSPECTOR_MAX} onChange={(v) => update({ inspectorWidth: v })} />
           <div className="ws-insp" style={{ width: prefs.inspectorWidth }}>
-            <Inspector
+            {relationship ? <RelationshipInspector detail={relationship} onClose={() => setRelationship(null)} /> : sel && <Inspector
               selection={sel}
               data={data}
               onSelect={(s) => selectItem(s, true)}
@@ -871,7 +887,7 @@ export default function CaseWorkspace({ caseId, section }: Props) {
               onGoto={(s) => {
                 window.location.hash = sectionHref(caseId, s);
               }}
-            />
+            />}
           </div>
         </>
       )}

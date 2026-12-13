@@ -18,3 +18,10 @@ var Endpoint string
 //
 //go:embed model.yaml
 var Model string
+
+// Podman is the overlay that the launcher adds to the Compose command when the
+// container engine is Podman. It replaces the tmpfs owner options that Podman
+// refuses (uid and gid) with the Podman option U. Docker never reads it.
+//
+//go:embed podman.yaml
+var Podman string

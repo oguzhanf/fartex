@@ -98,7 +98,7 @@ describe("buildModel: edges", () => {
     }),
   );
   it("links an endpoint to its collection", () => {
-    expect(edge(full, nodeId("endpoint", "e1"), nodeId("collection", "c1"))!.label).toBe("collected from");
+    expect(edge(full, nodeId("endpoint", "e1"), nodeId("collection", "c1"))!.label).toBe("is source for");
   });
   it("links evidence to the collection with the same flow id", () => {
     expect(edge(full, nodeId("collection", "c1"), nodeId("evidence", "v1"))!.label).toBe("produced");

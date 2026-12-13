@@ -46,7 +46,6 @@ export const SEVERITY_RANK: Record<string, number> = { critical: 5, high: 4, med
 export const rankOf = (s: string | null | undefined): number => SEVERITY_RANK[s ?? ""] ?? 0;
 const wordOf = (rank: number): string | null => (rank <= 0 ? null : (Object.keys(SEVERITY_RANK).find((k) => SEVERITY_RANK[k] === rank) ?? null));
 
-const ACTIVITY = new Set(["logged_on_to", "ran_on", "started", "ran_as", "wrote", "connected_to", "connected_from", "involves"]);
 
 const ms = (iso: string | null | undefined): number | null => {
   if (!iso) return null;
@@ -110,7 +109,7 @@ export function indexActivity(doc: GraphDoc): ActivityIndex {
   const writerOf = new Map<string, string | null>();
   const viaProcess = new Map<string, string[]>();
   for (const e of doc.edges) {
-    if (!ACTIVITY.has(e.kind) || !byId.has(e.source) || !byId.has(e.target)) continue;
+    if (!byId.has(e.source) || !byId.has(e.target)) continue;
     edges.push(e);
     push(adj, e.source, e);
     push(adj, e.target, e);

@@ -42,15 +42,26 @@ func Cut(s string, max int) string {
 // key or a display and two names that differ in a hidden character stay apart.
 // With bidi set it also writes the direction controls and zero-width characters out.
 func Escape(s string, bidi bool) string {
+	return escape(s, func(r rune) bool { return bidi && IsBidi(r) })
+}
+
+// EscapeProse writes out controls and format characters in diagnostic prose.
+// It keeps the joiner and non-joiner used for orthography and emoji.
+func EscapeProse(s string) string {
+	return escape(s, func(r rune) bool {
+		return unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d'
+	})
+}
+
+func escape(s string, escapeFormat func(rune) bool) string {
 	var b strings.Builder
 	for _, r := range s {
-		switch {
-		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
-			fmt.Fprintf(&b, `\u%04x`, r)
-		case bidi && IsBidi(r):
-			fmt.Fprintf(&b, `\u%04x`, r)
-		default:
+		if !unicode.IsControl(r) && !escapeFormat(r) {
 			b.WriteRune(r)
+		} else if r <= 0xffff {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			fmt.Fprintf(&b, `\U%08x`, r)
 		}
 	}
 	return b.String()

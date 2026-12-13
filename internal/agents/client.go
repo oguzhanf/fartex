@@ -30,6 +30,8 @@ type GatewayError struct {
 	Usage      *gateway.Usage
 	Status     int
 	RetryAfter time.Duration
+	// The provider selected for this request, if reported by the gateway.
+	modelFingerprint string
 }
 
 func (e *GatewayError) Error() string {
@@ -95,12 +97,13 @@ func (c *GatewayClient) Turn(ctx context.Context, req gateway.TurnRequest, timeo
 		return gateway.TurnResult{}, &GatewayError{Code: "gateway_down"}
 	}
 	defer resp.Body.Close()
+	fingerprint := resp.Header.Get(gateway.ModelFingerprintHeader)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil || len(data) > maxResponseBytes {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return gateway.TurnResult{}, ctxErr
 		}
-		return gateway.TurnResult{}, &GatewayError{Code: "gateway_down", Status: resp.StatusCode}
+		return gateway.TurnResult{}, &GatewayError{Code: "gateway_down", Status: resp.StatusCode, modelFingerprint: fingerprint}
 	}
 	if resp.StatusCode != http.StatusOK {
 		var payload struct {
@@ -110,7 +113,7 @@ func (c *GatewayClient) Turn(ctx context.Context, req gateway.TurnRequest, timeo
 				Usage             *gateway.Usage `json:"usage"`
 			} `json:"error"`
 		}
-		gerr := &GatewayError{Code: "provider_error", Status: resp.StatusCode}
+		gerr := &GatewayError{Code: "provider_error", Status: resp.StatusCode, modelFingerprint: fingerprint}
 		if json.Unmarshal(data, &payload) == nil && payload.Error.Code != "" {
 			gerr.Code = shortCode(payload.Error.Code)
 			if u := payload.Error.Usage; u != nil && u.InputTokens >= 0 && u.OutputTokens >= 0 {
@@ -124,8 +127,9 @@ func (c *GatewayClient) Turn(ctx context.Context, req gateway.TurnRequest, timeo
 	}
 	var result gateway.TurnResult
 	if err := json.Unmarshal(data, &result); err != nil {
-		return gateway.TurnResult{}, &GatewayError{Code: "provider_error", Status: resp.StatusCode}
+		return gateway.TurnResult{}, &GatewayError{Code: "provider_error", Status: resp.StatusCode, modelFingerprint: fingerprint}
 	}
+	result.ModelFingerprint = fingerprint
 	return result, nil
 }
 
@@ -149,6 +153,8 @@ type GatewayStatus struct {
 	Configured bool   `json:"configured"`
 	Family     string `json:"family"`
 	Model      string `json:"model"`
+	// Only the gateway client and investigator use the fingerprint.
+	modelFingerprint string
 }
 
 // StatusReader asks the gateway for its status. The client implements it. The
@@ -206,6 +212,7 @@ func (c *GatewayClient) Status(ctx context.Context) (GatewayStatus, error) {
 	if err := json.Unmarshal(data, &status); err != nil {
 		return GatewayStatus{}, &GatewayError{Code: "provider_error", Status: resp.StatusCode}
 	}
+	status.modelFingerprint = resp.Header.Get(gateway.ModelFingerprintHeader)
 	return status, nil
 }
 

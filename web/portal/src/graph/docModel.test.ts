@@ -17,7 +17,7 @@ describe("buildDocModel: the Evidence trail", () => {
     expect([col("endpoint"), col("case"), col("collection"), col("evidence"), col("finding")]).toEqual([0, 0, 1, 2, 3]);
   });
   it("links with the words of the contract", () => {
-    expect(edge(m, "endpoint:e1", "collection:c1")!.label).toBe("collected from");
+    expect(edge(m, "endpoint:e1", "collection:c1")!.label).toBe("is source for");
     expect(edge(m, "collection:c1", "evidence:v1")!.label).toBe("produced");
     expect(edge(m, "evidence:v1", "finding:f1")!.label).toBe("supports");
   });
@@ -114,13 +114,13 @@ describe("buildDocModel: the Activity view", () => {
   });
   it("labels every edge in plain words", () => {
     const word = (a: string, b: string) => edge(m, a, b)!.label;
-    expect(word("entity:a2", "entity:h1")).toBe("logged on to");
-    expect(word("entity:p1", "entity:p2")).toBe("started");
-    expect(word("entity:p2", "entity:a1")).toBe("ran as");
-    expect(word("entity:p2", "entity:x1")).toBe("wrote");
-    expect(word("entity:p2", "entity:d1")).toBe("connected to");
-    expect(word("entity:p1", "entity:h1")).toBe("ran on");
-    expect(word("finding:f1", "entity:h1")).toBe("involves");
+    expect(word("entity:a2", "entity:h1")).toBe("logged on to (log)");
+    expect(word("entity:p1", "entity:p2")).toBe("started (log)");
+    expect(word("entity:p2", "entity:a1")).toBe("ran as (log)");
+    expect(word("entity:p2", "entity:x1")).toBe("wrote (log)");
+    expect(word("entity:p2", "entity:d1")).toBe("connected to (log)");
+    expect(word("entity:p1", "entity:h1")).toBe("ran on (log)");
+    expect(word("finding:f1", "entity:h1")).toBe("involves the host");
   });
   it("draws every edge from the lower column to the higher one, and marks the ones that point back", () => {
     const logon = edge(m, "entity:a2", "entity:h1")!;

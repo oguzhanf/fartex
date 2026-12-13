@@ -26,7 +26,9 @@ const KEYS: { group: string; rows: [string, string][] }[] = [
     group: "Graph",
     rows: [
       ["Arrow keys", "Move along connections"],
-      ["Enter", "Open the inspector for the selected node"],
+      ["[ ]", "Focus the previous or next visible relationship"],
+      ["Enter", "Inspect the focused relationship or selected node"],
+      ["l", "Show or hide relationship labels"],
       ["/", "Search the graph"],
       ["f", "Fit the graph in view"],
       ["1 2 3", "Show the Evidence trail, the Activity view or the Hosts overview"],

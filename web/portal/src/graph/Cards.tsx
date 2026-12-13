@@ -8,7 +8,7 @@
  * (`--s`), and the card divides by it, so a move of the camera is one write to the layer and no
  * write to any card. A card is drawn again only when what it shows changes.
  */
-import { forwardRef, memo, useLayoutEffect, useRef, type CSSProperties, type MutableRefObject } from "react";
+import { Fragment, forwardRef, memo, useLayoutEffect, useRef, type CSSProperties, type MutableRefObject } from "react";
 import { Icon } from "../Icons";
 import { StatusPill } from "../StatusPill";
 import { Parts } from "../Shown";
@@ -18,7 +18,8 @@ import type { GraphGeometry } from "./geometry";
 import { inRange } from "./lod";
 import { CARD_H, CARD_W } from "./layout";
 import type { GNode } from "./model";
-import { placeLabels, type Attach } from "./route";
+import { UNKNOWN_RELATION } from "../detect";
+import type { Attach } from "./route";
 
 export type CardMode = "cards" | "compact";
 
@@ -198,16 +199,21 @@ export const CardLayer = forwardRef<HTMLDivElement, LayerProps>(function CardLay
   const base: number[] = [];
   const hi: number[] = [];
   for (const i of edgeList) (onPath(i) ? hi : base).push(i);
-  const arrows = mode === "cards";
   const bend = p.bend ?? 3;
   const edgePath = (i: number, hot: boolean) => {
     const e = geo.edges[i];
     // The collection that is running is the one that the edge leads to, whichever end the route starts at.
     const running = model.byId.get(geo.ids[e.reversed ? e.src : e.dst])?.pulse === true;
     const timed = p.dimEdges?.has(e.id) === true;
-    const cls = ["gedge", e.inferred ? "inferred" : "", hot ? "hi" : "", (related !== null && !hot) || timed ? "dim" : "", running ? "run" : ""].filter(Boolean).join(" ");
-    const mark = arrows ? (hot ? "url(#garrow-hi)" : "url(#garrow)") : undefined;
-    return <path key={e.id} className={cls} d={geo.pathD(i, attach, bend)} markerEnd={e.reversed ? undefined : mark} markerStart={e.reversed ? mark : undefined} />;
+    const cls = ["gedge", e.inferred ? "inferred" : "", e.label === UNKNOWN_RELATION ? "unknown" : "", hot ? "hi" : "", (related !== null && !hot) || timed ? "dim" : "", running ? "run" : ""].filter(Boolean).join(" ");
+    const mark = mode === "cards" ? (hot ? "url(#garrow-hi)" : "url(#garrow)") : undefined;
+    const d = geo.pathD(i, attach, bend);
+    return (
+      <Fragment key={e.id}>
+        <path className={cls} d={d} markerEnd={e.reversed ? undefined : mark} markerStart={e.reversed ? mark : undefined} />
+        <path className="relationship-hit" data-relationship-id={e.id} d={d} />
+      </Fragment>
+    );
   };
   return (
     <div ref={ref} className="glayer" data-card-mode={mode} data-view={p.view ?? "trail"}>
@@ -242,20 +248,6 @@ export const CardLayer = forwardRef<HTMLDivElement, LayerProps>(function CardLay
       <svg className="gedges hot" width="1" height="1" aria-hidden="true" focusable="false">
         {hi.map((i) => edgePath(i, true))}
       </svg>
-      {/* The word of each line on the path, in both card modes. A compact layer is scaled: the word divides by the scale to stay 12 px. */}
-      {(() => {
-        const rs = geo.routes(attach, bend);
-        const spots = placeLabels(hi.map((i) => rs[i]));
-        return hi.map((i, k) => {
-        const e = geo.edges[i];
-        const at = spots[k];
-        return (
-          <span key={e.id} className={mode === "compact" ? "gedge-label compact" : "gedge-label"} style={{ transform: `translate(${at.x}px, ${at.y}px)${mode === "compact" ? " scale(calc(1 / var(--s, 1)))" : ""}` }}>
-            {e.label}
-          </span>
-        );
-        });
-      })()}
     </div>
   );
 });

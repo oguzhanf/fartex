@@ -137,22 +137,14 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func caseEventData(event ledger.CaseEvent) ([]byte, error) {
-	if event.Type != ledger.EventAgentStep {
+	switch event.Type {
+	case ledger.EventAgentStep, ledger.EventAgentRun, ledger.EventAgentNote:
+		// Investigation event payloads are JSON written by the agent role.
+		// Escape every string and key as in the REST trace view.
+		return showInvestigationJSON(event.Payload)
+	default:
 		return json.Marshal(event.Payload)
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(event.Payload, &fields); err != nil {
-		return json.Marshal(event.Payload)
-	}
-	var summary string
-	if err := json.Unmarshal(fields["summary"], &summary); err == nil {
-		shown, err := json.Marshal(showText(summary))
-		if err != nil {
-			return nil, err
-		}
-		fields["summary"] = shown
-	}
-	return json.Marshal(fields)
 }
 
 func logStreamError(err error) {

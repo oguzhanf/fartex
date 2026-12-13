@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	kit "github.com/oguzhanf/fartex/deploy/compose"
 )
 
 func TestUpChecksTheGatewayAndAgentsImagesAndTheirNetworks(t *testing.T) {
@@ -98,7 +96,11 @@ func TestUpKeepsTheModelOverlayAndRemovesAStaleOne(t *testing.T) {
 	if code := app.Execute(context.Background(), []string{"up", "--no-open"}); code != 0 {
 		t.Fatalf("up: %s", output)
 	}
-	if data, err := os.ReadFile(filepath.Join(home, "model.yaml")); err != nil || string(data) != kit.Model {
+	inst, err := loadInstallation(home)
+	if err != nil || inst.state == nil {
+		t.Fatal("installed state was not saved")
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "model.yaml")); err != nil || string(data) != modelComposeText(inst.state.InstallID) {
 		t.Errorf("up lost the model overlay: %v", err)
 	}
 	// An overlay with no model behind it would stop Compose on a missing secret file.

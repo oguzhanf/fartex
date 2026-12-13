@@ -68,3 +68,25 @@ func TestRequiredSchemaVersionIncludesTheModelAndHealthMigration(t *testing.T) {
 		t.Errorf("migration 13 is %q", got)
 	}
 }
+
+// Migration 0014 holds the fixes of the review of 0013. It is a file of its own: 0013 was
+// applied on a running stack and is never edited.
+func TestRequiredSchemaVersionIncludesTheModelReviewMigration(t *testing.T) {
+	latest, err := LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest < 14 {
+		t.Fatalf("the latest schema version is %d, want 14 or more", latest)
+	}
+	migrations, err := embeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(migrations) < 14 {
+		t.Fatalf("there are %d migrations, want 14 or more", len(migrations))
+	}
+	if got := migrations[13].path; got != "migrations/0014_model_review_fixes.sql" {
+		t.Errorf("migration 14 is %q", got)
+	}
+}

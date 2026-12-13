@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { showText } from "../text";
 import { SEV_TONE, type HostLink, type HostRow, type SevKey } from "./hosts";
 import { linkMap, miniTimelines } from "./hostsMapLayout";
+import { HostRelationship, hostRelationshipId, placeHostLabels, type RelationshipControls } from "./RelationshipTools";
 
 const SEV_WORD: Record<SevKey, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info", unrated: "Not rated" };
 const TONE_VAR: Record<string, string> = { critical: "var(--tone-critical)", bad: "var(--tone-bad)", wait: "var(--tone-wait)", neutral: "var(--text-2)" };
@@ -30,7 +31,7 @@ const utc = (t: number) => {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 };
 
-interface Props {
+interface Props extends RelationshipControls {
   rows: readonly HostRow[];
   links: readonly HostLink[];
   selectedHostId: string | null;
@@ -41,22 +42,27 @@ interface Props {
  * Under the rows: the link map when hosts are linked, else one small timeline for each host. It adds no fact of its own: it draws
  * what the rows and the links above already say, where a small case would leave the page empty.
  */
-export function HostsMap({ rows, links, selectedHostId, onOpenHost }: Props) {
+export function HostsMap(p: Props) {
+  const { rows, links, onOpenHost } = p;
   const [ref, w] = useWidth();
   const hasLinks = links.length > 0 && rows.some((r) => r.links > 0);
   return (
     <section className="hosts-map" aria-label={showText(hasLinks ? "Map of the links between hosts" : "Findings of each host over time")}>
       <h3>{hasLinks ? "How the hosts are linked" : "When each host's findings were first seen"}</h3>
       <div ref={ref} className="hosts-map-canvas">
-        {hasLinks ? <LinkMap rows={rows} links={links} w={w} selectedHostId={selectedHostId} onOpenHost={onOpenHost} /> : <Mini rows={rows} w={w} onOpenHost={onOpenHost} />}
+        {hasLinks ? <LinkMap {...p} w={w} /> : <Mini rows={rows} w={w} onOpenHost={onOpenHost} />}
       </div>
     </section>
   );
 }
 
-function LinkMap({ rows, links, w, selectedHostId, onOpenHost }: Props & { w: number }) {
+function LinkMap(p: Props & { w: number }) {
+  const { rows, links, w, selectedHostId, onOpenHost } = p;
   const h = Math.max(300, Math.min(440, Math.round(w * 0.28)));
   const m = useMemo(() => linkMap(rows, links, { w, h }), [rows, links, w, h]);
+  const linkById = useMemo(() => new Map(links.map((l) => [hostRelationshipId(l), l])), [links]);
+  const nameById = useMemo(() => new Map(rows.map((r) => [r.id, r.label])), [rows]);
+  const labels = useMemo(() => p.labelsOn ? placeHostLabels(m.chords.map((c) => ({ ...c, id: hostRelationshipId(c) })), { w, h }) : null, [p.labelsOn, m, w, h]);
   const [hover, setHover] = useState<string | null>(null);
   const active = hover ?? (selectedHostId ? `entity:${selectedHostId}` : null);
   return (
@@ -64,7 +70,10 @@ function LinkMap({ rows, links, w, selectedHostId, onOpenHost }: Props & { w: nu
       <svg className="hosts-linkmap" width={w} height={h} role="group" aria-label="The hosts on a circle, a line between two linked hosts">
         {m.chords.map((c) => {
           const on = active !== null && (c.a === active || c.b === active);
-          return <path key={`${c.a}|${c.b}`} className={`hm-chord${c.certainty === "inferred" ? " inferred" : ""}${on ? " on" : active !== null ? " off" : ""}`} d={c.d} />;
+          const id = hostRelationshipId(c);
+          return <HostRelationship key={id} link={linkById.get(id)!} source={nameById.get(c.a) ?? ""} target={nameById.get(c.b) ?? ""}
+            x={c.x} y={c.y} show={labels?.has(id) === true} controls={p}
+            className={`hm-chord${c.certainty === "inferred" ? " inferred" : ""}${on ? " on" : active !== null ? " off" : ""}`} d={c.d} />;
         })}
         {m.nodes.map((n) => {
           const on = n.id === active;
@@ -102,6 +111,7 @@ function LinkMap({ rows, links, w, selectedHostId, onOpenHost }: Props & { w: nu
       <p className="muted small">
         A line joins two hosts that share an account or an address, as in the list above; a line of dashes is inferred. A dot has the colour of the worst finding on the host.
         {m.hidden > 0 ? ` The ${m.nodes.length} most linked hosts are drawn; ${m.hidden} more are in the rows.` : ""}
+        {labels && labels.size < m.chords.length ? " Hover or focus a line to see its relationship label." : ""}
       </p>
     </>
   );

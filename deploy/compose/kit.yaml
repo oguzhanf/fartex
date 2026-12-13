@@ -11,6 +11,11 @@
 # process (it reaps the children and passes on signals), and has a limit on the
 # number of processes. Every tmpfs has a size and is mounted noexec, nosuid and
 # nodev. The one-shot steps (ledger-init, collector-init) never restart.
+#
+# The tmpfs options uid and gid (the private scratch folders of detect, gateway and
+# agents) are for Docker. Podman refuses them, so with Podman the launcher adds
+# podman.yaml, which gives the same three folders the same owner and mode with the
+# Podman option U (see that file). Keep the two files in step; a unit test checks it.
 services:
   ledger:
     # postgres:17.12, held by the digest of its multi-platform index.
@@ -254,6 +259,13 @@ services:
         condition: service_healthy
       ledger-init:
         condition: service_completed_successfully
+      # The evidence volume is mounted read-only here. Docker copies the owner
+      # of /data/evidence into a new volume only when a writable mount creates
+      # it, so the api, which mounts it writable, must create its container
+      # first. Without this line the detect service can win the race, find a
+      # root-owned volume and stop once (found by the M1e real-engine lane).
+      api:
+        condition: service_started
     environment:
       FARTEX_DB_URL: postgresql://fartex_detect@ledger:5432/fartex?sslmode=disable
       FARTEX_DB_PASSWORD_FILE: /run/secrets/db_detect

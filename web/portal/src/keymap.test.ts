@@ -119,6 +119,7 @@ describe("the keys of the graph views and the map", () => {
     expect(m.handle(key("2"))).toEqual({ type: "viewActivity" });
     expect(m.handle(key("3"))).toEqual({ type: "viewHosts" });
     expect(m.handle(key("m"))).toEqual({ type: "toggleMinimap" });
+    expect(m.handle(key("l"))).toEqual({ type: "toggleRelationshipLabels" });
   });
   it("are quiet while typing in a field", () => {
     const m = createKeymap();

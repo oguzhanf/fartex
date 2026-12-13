@@ -4,6 +4,7 @@ import { EdgeArrowProgram } from "sigma/rendering";
 import type { NodeDisplayData, EdgeDisplayData } from "sigma/types";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from "react";
 import { useCommand } from "../commands";
+import { UNKNOWN_RELATION } from "../detect";
 import { Icon } from "../Icons";
 import { StatusPill } from "../StatusPill";
 import { showText } from "../text";
@@ -41,7 +42,7 @@ import { ALL_SEVERITIES, VIEW_KINDS, activeFilterCount, allFilters, collapseFilt
 import { createCoalescer } from "./frame";
 import { buildGeometry, visibleEdges } from "./geometry";
 import { dotStep, gridShift } from "./grid";
-import { LABEL_FONT_PX, labelPriority, placeLabelsAt, type LabelCandidate } from "./labels";
+import { LABEL_FONT_PX, labelPriority, placeLabelsAt, type LabelBox, type LabelCandidate } from "./labels";
 import { CARD_H, CARD_W, COL_W, columnHeaders, type Slot } from "./layout";
 import { Legend } from "./Legend";
 import { LOD, decideMode, halfFootprint, rampNext, rampTake, trackFresh, visibleIndices, type Mode } from "./lod";
@@ -50,12 +51,14 @@ import type { GraphModel, GraphView, NodeKind, WorkView } from "./model";
 import { ViewSwitch } from "./ViewSwitch";
 import { neighbor, pathHighlight, relatedSet, type Dir } from "./paths";
 import { headerForm } from "./header";
+import { activeLabel, MIN_RELATIONSHIP_SCALE, relationshipAnchor, relationshipLabels, relationshipText, shapeEdgeAt, shapeEnds } from "./relationshipLayout";
+import { RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
 import { compactLevel } from "./route";
 import { createShapeProgram, RING_STYLE, SHAPE, type ShapeData } from "./shapes";
 import { shapeScale } from "./shapeSize";
 import { readTheme, type GraphTheme } from "./theme";
 
-export interface GraphViewProps {
+export interface GraphViewProps extends RelationshipControls {
   model: GraphModel;
   slots: ReadonlyMap<string, Slot>;
   /** The selected node's id. */
@@ -230,6 +233,7 @@ function reduceNode(id: string, s: ViewState): Partial<NodeDisplayData> & ShapeD
 function reduceEdge(a: Record<string, unknown>, s: ViewState): Partial<EdgeDisplayData> {
   const th = s.theme;
   if (s.mode !== "shapes") return { hidden: true };
+  if (a.label === UNKNOWN_RELATION) return { color: th.tones.wait, size: 1.5, zIndex: 1 };
   const src = a.src as string;
   const dst = a.dst as string;
   const id = a.eid as string;
@@ -314,6 +318,7 @@ export default function GraphView(p: GraphViewProps) {
   const headsEl = useRef<HTMLDivElement>(null);
   const gridEl = useRef<HTMLDivElement>(null);
   const labelsEl = useRef<HTMLCanvasElement>(null);
+  const relationshipHint = useRef<HTMLSpanElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const tools = useRef<HTMLDivElement>(null);
   const chipsWrap = useRef<HTMLDivElement>(null);
@@ -361,6 +366,8 @@ export default function GraphView(p: GraphViewProps) {
   const lastFocus = useRef("");
   const [cards, setCards] = useState<{ nodes: number[]; edges: number[] }>({ nodes: [], edges: [] });
   const [hovered, setHovered] = useState<string | null>(null);
+  const [edgeFocus, setEdgeFocus] = useState<string | null>(null);
+  const hoverEdge = useRef<{ id: string; point: P } | null>(null);
   const [narrow, setNarrow] = useState(false);
   const [foldFilters, setFoldFilters] = useState(false);
   const [popOpen, setPopOpen] = useState(false);
@@ -399,6 +406,22 @@ export default function GraphView(p: GraphViewProps) {
     return m;
   }, [geo, model, filters]);
   const shown = useCallback((i: number) => mask[i] === 1, [mask]);
+  const edgeIndex = useMemo(() => new Map(geo.edges.map((e, i) => [e.id, i])), [geo]);
+  const relationships = useRef({ edgeIndex, edgeFocus, cardEdges: cards.edges, props: p });
+  relationships.current = { edgeIndex, edgeFocus, cardEdges: cards.edges, props: p };
+  const describeEdge = (id: string) => {
+    const g = live.current.geo;
+    const index = relationships.current.edgeIndex.get(id);
+    if (index === undefined) return;
+    const e = g.edges[index];
+    const a = live.current.model.byId.get(g.ids[e.reversed ? e.dst : e.src]);
+    const b = live.current.model.byId.get(g.ids[e.reversed ? e.src : e.dst]);
+    if (a && b) return { id, label: e.label, source: showText(a.raw), target: showText(b.raw) };
+  };
+  const inspectEdge = (id: string) => {
+    const detail = describeEdge(id);
+    if (detail) relationships.current.props.onInspectRelationship(detail);
+  };
 
   const state = useRef<ViewState>(null as unknown as ViewState);
   state.current = {
@@ -446,8 +469,7 @@ export default function GraphView(p: GraphViewProps) {
           slant: createShapeProgram(SHAPE.slant),
         },
         defaultNodeType: "circle",
-        // The labels are drawn by the graph itself (see drawLabels): the renderer places each one alone,
-        // and it cannot keep two apart. No edge label in the shapes: the text would be too small to read.
+        // The graph places node and relationship labels together in its overlay.
         renderLabels: false,
         renderEdgeLabels: false,
         zIndex: true,
@@ -500,7 +522,7 @@ export default function GraphView(p: GraphViewProps) {
       const ctx = cv?.getContext("2d");
       if (!cv || !ctx) return;
       clearLabels();
-      if (modeRef.current !== "shapes") return;
+      const m = modeRef.current ?? "shapes";
       const size = sizeRef.current;
       const v = viewRef.current;
       const { geo: g, shown: show, degree: deg } = live.current;
@@ -513,9 +535,18 @@ export default function GraphView(p: GraphViewProps) {
         textCache.clear();
       }
       ctx.font = font;
+      const measureText = (text: string) => {
+        let t = textCache.get(text);
+        if (!t) {
+          t = { text, w: Math.ceil(ctx.measureText(text).width) };
+          if (textCache.size > 4000) textCache.clear();
+          textCache.set(text, t);
+        }
+        return t.w;
+      };
       const rad = shapeScale(v.s);
       const cand: LabelCandidate[] = [];
-      for (const i of visibleIndices(g.pts, visibleRect(v, size, 0), CARD_W, CARD_H)) {
+      for (const i of m === "shapes" ? visibleIndices(g.pts, visibleRect(v, size, 0), CARD_W, CARD_H) : []) {
         if (!show(i)) continue;
         const id = g.ids[i];
         const n = s.model.byId.get(id);
@@ -539,15 +570,7 @@ export default function GraphView(p: GraphViewProps) {
       for (const c of top) {
         const n = s.model.byId.get(c.id);
         if (!n) continue;
-        let t = textCache.get(n.label);
-        if (!t) {
-          // The label of the model is made safe already: it is not made safe a second time.
-          const text = n.label;
-          t = { text, w: Math.ceil(ctx.measureText(text).width) };
-          if (textCache.size > 4000) textCache.clear();
-          textCache.set(n.label, t);
-        }
-        c.w = t.w;
+        c.w = measureText(n.label);
       }
       const placed = placeLabelsAt(top, size, { max: MAX_LABELS });
       const th = s.theme;
@@ -569,9 +592,58 @@ export default function GraphView(p: GraphViewProps) {
         ctx.fillText(t.text, b.x0 + 3, (b.y0 + b.y1) / 2 + 0.5);
       }
       ctx.globalAlpha = 1;
+      const { edgeIndex, edgeFocus, cardEdges, props } = relationships.current;
+      const pointerEdge = hoverEdge.current;
+      const id = pointerEdge?.id ?? edgeFocus ?? props.selectedRelationshipId;
+      const idx = id === undefined ? undefined : edgeIndex.get(id);
+      const edge = idx === undefined ? undefined : g.edges[idx];
+      const active = idx !== undefined && edge && show(edge.src) && show(edge.dst) && (m === "shapes" || cardEdges.includes(idx)) ? idx : undefined;
+      const drawEdgeLabel = (box: LabelBox, lines: readonly string[], hot: boolean, unknown: boolean) => {
+        ctx.fillStyle = th.canvas;
+        ctx.beginPath();
+        ctx.roundRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, 3);
+        ctx.fill();
+        if (hot) {
+          ctx.strokeStyle = th.accent;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        ctx.fillStyle = unknown ? th.tones.wait : th.text;
+        lines.forEach((line, i) => ctx.fillText(line, (box.x0 + box.x1 - measureText(line)) / 2, (box.y0 + box.y1) / 2 + (i - (lines.length - 1) / 2) * 13));
+      };
+      const focusPoint = active === undefined ? null :
+        (pointerEdge ? pointerEdge.point : relationshipAnchor(g, active, v, size, m));
+      const focusWord = active === undefined ? "" : relationshipText(g, active, m);
+      const focusBox = focusPoint && focusWord && (pointerEdge || edgeFocus !== null || props.labelsOn) ? activeLabel(focusWord, focusPoint, size, measureText) : null;
+      if (props.labelsOn) {
+        const occupied = placed.map((label) => label.box);
+        if (focusBox) occupied.push(focusBox);
+        for (const label of relationshipLabels({
+          geo: g, shown: show, view: v, size, mode: m, measure: measureText, occupied, cardEdges, active,
+          priority: (i) => s.relatedEdges?.has(g.edges[i].id) || (s.selectedId !== null && (g.ids[g.edges[i].src] === s.selectedId || g.ids[g.edges[i].dst] === s.selectedId)) ? 1 : 0,
+        })) drawEdgeLabel(label.box, label.lines, false, g.edges[label.index].label === UNKNOWN_RELATION);
+      }
+      if (edge && active !== undefined) {
+        ctx.strokeStyle = th.accent;
+        if (m === "shapes") {
+          const [a, b] = shapeEnds(g, active).map((pt) => worldToScreen(v, size, pt));
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        } else {
+          ctx.save();
+          ctx.translate(size.w / 2 - v.s * v.cx, size.h / 2 - v.s * v.cy);
+          ctx.scale(v.s, v.s);
+          ctx.lineWidth = 2 / v.s;
+          ctx.stroke(new Path2D(g.pathD(active, m === "cards" ? "edge" : "centre", compactLevel(v.s).bend)));
+          ctx.restore();
+        }
+        if (focusBox) drawEdgeLabel(focusBox, [focusWord], true, edge.label === UNKNOWN_RELATION);
+      }
     };
     const scheduleLabels = (moving: boolean) => {
-      if (modeRef.current !== "shapes") return;
       if (moving && live.current.big) {
         // A very large graph: no labels while the view moves, all of them when it comes to rest.
         clearLabels();
@@ -579,6 +651,7 @@ export default function GraphView(p: GraphViewProps) {
         labelTimer = setTimeout(drawLabels, 90);
         return;
       }
+      clearTimeout(labelTimer);
       if (!labelRaf) labelRaf = requestAnimationFrame(drawLabels);
     };
 
@@ -646,6 +719,7 @@ export default function GraphView(p: GraphViewProps) {
         }
       }
       minimap.current?.draw(v, size);
+      if (relationshipHint.current) relationshipHint.current.dataset.zoomedOut = String(v.s < MIN_RELATIONSHIP_SCALE);
       scheduleLabels(true);
     };
 
@@ -796,12 +870,34 @@ export default function GraphView(p: GraphViewProps) {
     let pinch: { dist: number; centre: P } | null = null;
     let hoverRaf = 0;
     let hoverAt: P | null = null;
+    let hoverTarget: EventTarget | null = null;
     // The box of the canvas is read when it can have changed (a size change, a press), not at every move.
     const rel = (e: { clientX: number; clientY: number }): P => ({ x: e.clientX - stageRect.left, y: e.clientY - stageRect.top });
     const onFurniture = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.(".graph-ui, .legend, .graph-note");
+    const shapeUnder = (pt: P) => {
+      const v = viewRef.current;
+      const w = screenToWorld(v, sizeRef.current, pt);
+      const { geo, shown } = live.current;
+      const n = geo.nodeAt(w.x, w.y, HIT_PX / Math.max(v.s, 0.02));
+      return n >= 0 && shown(n) ? geo.ids[n] : null;
+    };
+    const edgeUnder = (target: EventTarget | null, pt: P) => {
+      if (onFurniture(target)) return null;
+      if (modeRef.current !== "shapes") return (target as Element | null)?.getAttribute?.("data-relationship-id") ?? null;
+      const v = viewRef.current;
+      const { geo, shown } = live.current;
+      const i = shapeEdgeAt(geo, shown, screenToWorld(v, sizeRef.current, pt), v.s);
+      return i < 0 ? null : geo.edges[i].id;
+    };
+    const setLineHover = (id: string | null, point?: P) => {
+      if (id === (hoverEdge.current?.id ?? null)) return;
+      hoverEdge.current = id && point ? { id, point } : null;
+      scheduleLabels(false);
+    };
     const mark = () => {
       userMoved.current = true;
       stopAnim();
+      setLineHover(null);
     };
     const onDown = (e: PointerEvent) => {
       if (onFurniture(e.target) || (e.pointerType === "mouse" && e.button !== 0)) return;
@@ -847,17 +943,17 @@ export default function GraphView(p: GraphViewProps) {
         drag.last = pt;
         return;
       }
-      if (e.pointerType === "mouse" && modeRef.current === "shapes" && !onFurniture(e.target)) {
+      if (e.pointerType === "mouse") {
         hoverAt = pt;
+        hoverTarget = e.target;
         if (!hoverRaf) {
           hoverRaf = requestAnimationFrame(() => {
             hoverRaf = 0;
             if (!hoverAt) return;
-            const v = viewRef.current;
-            const w = screenToWorld(v, sizeRef.current, hoverAt);
-            const i = live.current.geo.nodeAt(w.x, w.y, HIT_PX / Math.max(v.s, 0.02));
-            const id = i >= 0 && live.current.shown(i) ? live.current.geo.ids[i] : null;
-            st.style.cursor = id ? "pointer" : "";
+            const id = modeRef.current === "shapes" && !onFurniture(hoverTarget) ? shapeUnder(hoverAt) : null;
+            const line = id === null ? edgeUnder(hoverTarget, hoverAt) : null;
+            setLineHover(line, hoverAt);
+            st.style.cursor = id || line ? "pointer" : "";
             if (id !== state.current.hovered) {
               state.current.hovered = id;
               setHovered(id);
@@ -889,27 +985,28 @@ export default function GraphView(p: GraphViewProps) {
       apply(zoomAt(viewRef.current, sizeRef.current, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), rel(e)));
     };
     const onDouble = (e: MouseEvent) => {
-      if ((e.target as HTMLElement).closest?.(".gcard, .graph-ui, .legend, .graph-note")) return;
+      if ((e.target as HTMLElement).closest?.(".gcard, .graph-ui, .legend, .graph-note, .relationship-hit")) return;
       mark();
       animateTo(zoomAt(viewRef.current, sizeRef.current, 1.8, rel(e)), 160);
     };
     const onClick = (e: MouseEvent) => {
       if (suppressClick.current) return;
       if ((e.target as HTMLElement).closest?.(".gcard, .graph-ui, .legend, .graph-note")) return;
-      if (modeRef.current === "shapes") {
-        const v = viewRef.current;
-        const w = screenToWorld(v, sizeRef.current, rel(e));
-        const i = live.current.geo.nodeAt(w.x, w.y, HIT_PX / Math.max(v.s, 0.02));
-        if (i >= 0 && live.current.shown(i)) {
-          fromGraph.current = live.current.geo.ids[i];
-          onSelect.current(live.current.geo.ids[i], { open: true });
-          return;
-        }
+      const pt = rel(e);
+      const node = modeRef.current === "shapes" ? shapeUnder(pt) : null;
+      if (node !== null) {
+        fromGraph.current = node;
+        onSelect.current(node, { open: true });
+        return;
       }
+      const edge = edgeUnder(e.target, pt);
+      if (edge !== null) { inspectEdge(edge); return; }
       fromGraph.current = null;
       onSelect.current(null, { open: false });
     };
     const onLeave = () => {
+      hoverAt = null;
+      setLineHover(null);
       if (state.current.hovered !== null) {
         state.current.hovered = null;
         setHovered(null);
@@ -1024,7 +1121,7 @@ export default function GraphView(p: GraphViewProps) {
   useEffect(() => {
     const r = sigma.current;
     if (!r) return;
-    const g = new Graph({ type: "directed", multi: false });
+    const g = new Graph({ type: "directed", multi: true });
     for (const n of model.nodes) {
       const i = geo.index.get(n.id);
       if (i === undefined) continue;
@@ -1071,6 +1168,13 @@ export default function GraphView(p: GraphViewProps) {
     ctl.current?.wake();
     ctl.current?.labels();
   }, [selectedId, related, relatedEdges, timeDim, matches, query, filters, fresh, mask, hovered, theme]);
+  useEffect(() => {
+    ctl.current?.labels();
+  }, [p.labelsOn, p.selectedRelationshipId, edgeFocus, cards.edges, geo]);
+  useEffect(() => {
+    setEdgeFocus(null);
+    hoverEdge.current = null;
+  }, [geo, filters, mode]);
 
   // A selection made outside the graph moves the view to the node.
   useEffect(() => {
@@ -1167,8 +1271,23 @@ export default function GraphView(p: GraphViewProps) {
     const t = e.target as HTMLElement;
     if (t.closest(".graph-ui, .legend")) return;
     const keys: Record<string, Dir> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
-    if (keys[e.key]) {
+    if (e.key === "[" || e.key === "]") {
       e.preventDefault();
+      const edges = mode === "shapes" ? visibleEdges(geo, visibleRect(viewRef.current, sizeRef.current), shown, Infinity) : cards.edges;
+      if (edges.length === 0) return;
+      const at = edgeFocus === null ? -1 : edges.indexOf(edgeIndex.get(edgeFocus) ?? -1);
+      const step = e.key === "]" ? 1 : -1;
+      const next = at < 0 ? (step === 1 ? 0 : edges.length - 1) : (at + step + edges.length) % edges.length;
+      setEdgeFocus(geo.edges[edges[next]]?.id ?? null);
+    } else if (e.key === "Enter" && edgeFocus !== null) {
+      e.preventDefault();
+      inspectEdge(edgeFocus);
+    } else if (e.key === "Escape" && edgeFocus !== null && p.selectedRelationshipId === undefined) {
+      e.preventDefault();
+      setEdgeFocus(null);
+    } else if (keys[e.key]) {
+      e.preventDefault();
+      setEdgeFocus(null);
       move(keys[e.key], !!t.closest(".gcard"));
     } else if ((e.key === "Backspace" || e.key === "Delete") && activity && t.closest(".gcard.group")) {
       // Close what was opened of the group.
@@ -1217,6 +1336,7 @@ export default function GraphView(p: GraphViewProps) {
     return c;
   }, [model]);
   const selected = selectedId ? model.byId.get(selectedId) : undefined;
+  const focusedRelationship = edgeFocus === null ? undefined : describeEdge(edgeFocus);
   // Empty: nothing but the case and the endpoints that are enrolled. The note says how to start.
   const empty = !p.loading && model.nodes.every((n) => n.kind === "case" || n.kind === "endpoint");
   const viewKinds = VIEW_KINDS[p.view];
@@ -1351,6 +1471,7 @@ export default function GraphView(p: GraphViewProps) {
         )}
         <span className="grow" />
         <div ref={toolsEnd} className="graph-tools-end">
+          <RelationshipToggle labelsOn={p.labelsOn} toggleLabels={p.toggleLabels} />
           {p.canFold && (
             <button type="button" className="btn small" onClick={p.onFold}>
               <Icon name="group" size={14} /> Fold groups
@@ -1373,14 +1494,16 @@ export default function GraphView(p: GraphViewProps) {
         />
       )}
 
-      <div ref={stage} className="graph-stage" onKeyDown={onKeyDown}>
+      <div ref={stage} className="graph-stage" onKeyDownCapture={onKeyDown} onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setEdgeFocus(null);
+      }}>
         <div ref={gridEl} className="graph-grid" aria-hidden="true" />
         <div
           ref={host}
           className="graph-host"
           tabIndex={mode === "shapes" ? 0 : -1}
           role="group"
-          aria-label="Case graph. Arrow keys move along connections. Enter opens the inspector. F fits the view. Plus and minus zoom."
+          aria-label="Case graph. Bracket keys focus relationships. Arrow keys move along connections. Enter opens the inspector."
         />
         <canvas ref={labelsEl} className="graph-labels" aria-hidden="true" />
         <CardLayer
@@ -1451,7 +1574,9 @@ export default function GraphView(p: GraphViewProps) {
         )}
         {legend && <Legend onClose={() => setLegend(false)} />}
         <div className="sr" aria-live="polite">
-          {selected ? `Selected ${selected.kind} ${selected.label}.` : ""}
+          {focusedRelationship
+            ? `${focusedRelationship.source} — ${focusedRelationship.label} — ${focusedRelationship.target}.`
+            : selected ? `Selected ${selected.kind} ${selected.label}.` : ""}
         </div>
       </div>
       {/* The dock: the zoom buttons at the left and the map at the right have a strip of their own under the canvas, so that neither is ever over a card. */}
@@ -1462,6 +1587,9 @@ export default function GraphView(p: GraphViewProps) {
           <IconButton icon="fit" label="Fit the whole graph in view (f)" onClick={fit} />
           <IconButton icon="legend" label="Legend: shapes and tones" pressed={legend} onClick={() => setLegend((v) => !v)} />
         </div>
+        {model.edges.length > 0 && <span ref={relationshipHint} className="relationship-hint muted small" data-labels-on={p.labelsOn}>
+          <span className="relationship-zoom">Zoom in to see relationship labels. </span>Hover a line or use [ and ] in the graph.
+        </span>}
         {theme && <Minimap geo={geo} model={model} theme={theme} shown={shown} narrow={narrow} footprint={footprint} register={registerMinimap} onMove={onMinimap} />}
       </div>
       <span className="sr">{showText("The graph and the tables show the same items.")}</span>

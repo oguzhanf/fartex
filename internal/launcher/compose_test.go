@@ -21,8 +21,9 @@ func TestComposeUsesFartexProjectAndStateFiles(t *testing.T) {
 		"--file", filepath.Join(home, "kit.yaml"), "--env-file", filepath.Join(home, "compose.env"),
 		"--env-file", filepath.Join(home, "secrets.env"), "up", "-d",
 	}
-	if !reflect.DeepEqual(runner.calls[0], want) {
-		t.Fatalf("compose command = %v, want %v", runner.calls[0], want)
+	actual := runner.calls[len(runner.calls)-1]
+	if !reflect.DeepEqual(actual, want) {
+		t.Fatalf("compose command = %v, want %v", actual, want)
 	}
 }
 

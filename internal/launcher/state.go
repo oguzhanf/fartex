@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,8 +35,13 @@ const (
 	endpointFile = "endpoint.yaml"
 	// modelFile is the compose overlay of a configured model provider. It exists in
 	// the state directory only while a provider is configured.
-	modelFile   = "model.yaml"
-	passwordKey = "FARTEX_DB_PASSWORD="
+	modelFile = "model.yaml"
+	// podmanFile is the compose overlay for Podman (deploy/compose/podman.yaml). It is written
+	// next to kit.yaml for every install, and the Compose command uses it only with Podman.
+	podmanFile      = "podman.yaml"
+	passwordKey     = "FARTEX_DB_PASSWORD="
+	ownershipFile   = "ownership.yaml"
+	legacyOwnerFile = "legacy-owner"
 )
 
 var validImageTag = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
@@ -59,6 +66,17 @@ type savedState struct {
 	// The endpoint port is published on exactly that address. Empty means no
 	// endpoint port is published.
 	EndpointAddress string `json:"endpointAddress,omitempty"`
+	// LocalImages says that the third-party images were loaded from an offline
+	// bundle, so the kit file names them by tag and not by digest. Docker before
+	// version 29 cannot find a loaded image by its digest.
+	LocalImages bool `json:"localImages,omitempty"`
+	// Runtime keeps later commands on the same engine. Older Docker installs left it empty.
+	Runtime     string `json:"runtime,omitempty"`
+	RuntimePath string `json:"runtimePath,omitempty"`
+	// Engines can identify a release image by its configuration or manifest.
+	ImageConfigs   [5]string `json:"imageConfigs,omitzero"`
+	ImageManifests [5]string `json:"imageManifests,omitzero"`
+	InstallID      string    `json:"installId,omitempty"`
 }
 
 type installation struct {
@@ -68,18 +86,140 @@ type installation struct {
 	// versions accepted names and published the port on every address. It is not
 	// used any more; the user is told, and the next save removes it.
 	droppedAddress string
+	// useLocalImages, when set, changes the LocalImages choice of the saved state.
+	useLocalImages *bool
+	// useRuntime is set when saving the engine selected for a start.
+	useRuntime containerRuntime
+	imagePins  *imagePins
 	// roleSecrets holds the passwords of the four service accounts of the ledger (and the key of the gateway),
 	// by file name (db_api, db_collector, db_detect, db_agents, gateway_key). Empty before the first start
 	// that has database roles.
 	roleSecrets map[string]string
 }
 
-func stateHome() (string, error) {
+func stateHomePath() (string, error) {
 	home := os.Getenv("FARTEX_HOME")
-	if home == "" {
-		home = ".fartex"
+	if home != "" {
+		return filepath.Abs(home)
 	}
-	return filepath.Abs(home)
+	// Keep the existing Windows dev stack for the repository launcher.
+	if runtime.GOOS == "windows" {
+		if wd, err := os.Getwd(); err == nil {
+			if exe, err := os.Executable(); err == nil && legacyDevHome(wd, exe) {
+				return filepath.Join(wd, ".fartex"), nil
+			}
+		}
+	}
+	root, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, ".fartex"), nil
+}
+
+func legacyDevHome(wd, exe string) bool {
+	if !strings.EqualFold(exe, filepath.Join(wd, "dist", "fartex-windows-amd64.exe")) {
+		return false
+	}
+	home := filepath.Join(wd, ".fartex")
+	if err := validateStateHome(home); err != nil {
+		// Keep the repository launcher pointed at the dev folder so it can
+		// report a permission refusal instead of selecting another install.
+		var access *stateAccessError
+		return errors.As(err, &access)
+	}
+	inst, err := loadInstallation(home)
+	return err == nil && inst.state != nil && inst.state.Images.API == apiImage+"dev"
+}
+
+func stateHome() (string, error) {
+	home, err := stateHomePath()
+	if err != nil {
+		return "", err
+	}
+	return home, validateStateHome(home)
+}
+
+func validateStateHome(home string) error {
+	info, err := os.Lstat(home)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("the state folder must be a real directory")
+	}
+	if err := checkStateOwner(home, info, false); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if runtime.GOOS == "windows" {
+			name = strings.ToLower(name)
+		}
+		if entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 &&
+			(slices.Contains(stateNames, name) || slices.Contains(dataFiles, name) ||
+				slices.Contains([]string{".lock", "known_hosts", "remote.json", "update-prev", restoreMarkerName, legacyOwnerFile, installJournalName, updateJournalName}, name)) {
+			return errors.New("the state folder contains a linked control file")
+		}
+	}
+	return nil
+}
+
+func ensureStateHome(home string) error {
+	if _, err := os.Lstat(home); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(home), 0o700); err != nil {
+			return err
+		}
+		if err := os.Mkdir(home, 0o700); err == nil {
+			if err := protectStateHome(home); err != nil {
+				_ = os.Remove(home)
+				return err
+			}
+			if err := recordStateCreation(home); err != nil {
+				_ = os.Remove(filepath.Join(home, stateCreationFile))
+				_ = os.Remove(home)
+				return err
+			}
+		} else if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	return validateStateHome(home)
+}
+
+// journalPath accepts a child of home, including a missing child of an
+// existing directory. Existing symlinks are resolved before comparing paths.
+func journalPath(home, candidate string) bool {
+	rel, err := filepath.Rel(home, candidate)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return false
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil || !filepath.IsAbs(candidate) {
+		return false
+	}
+	candidate = filepath.Clean(candidate)
+	for p := candidate; ; p = filepath.Dir(p) {
+		resolved, err := filepath.EvalSymlinks(p)
+		if err == nil {
+			tail, err := filepath.Rel(p, candidate)
+			if err != nil {
+				return false
+			}
+			rel, err := filepath.Rel(home, filepath.Join(resolved, tail))
+			return err == nil && rel != "." && filepath.IsLocal(rel)
+		}
+		if !errors.Is(err, os.ErrNotExist) || p == filepath.Dir(p) {
+			return false
+		}
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			return false // Includes a dangling link.
+		}
+	}
 }
 
 func loadInstallation(home string) (installation, error) {
@@ -98,7 +238,7 @@ func loadInstallation(home string) (installation, error) {
 		}
 		if !validPort(state.Port) || state.CreatedAt.IsZero() || (state.Images.Ledger != ledgerImage && state.Images.Ledger != legacyLedgerImage) ||
 			!hasImage || !validImageTag.MatchString(release) || !validCollectorTag(state.Images.Collector) || !validDetectTag(state.Images.Detect) || !validOptionalTag(state.Images.Gateway, gatewayImage) || !validOptionalTag(state.Images.Agents, agentsImage) ||
-			(state.EndpointAddress != "" && !validEndpointAddress(state.EndpointAddress)) {
+			(state.EndpointAddress != "" && !validEndpointAddress(state.EndpointAddress)) || (state.InstallID != "" && !installIDPattern.MatchString(state.InstallID)) {
 			return inst, errors.New("invalid installation state")
 		}
 		inst.state = &state
@@ -182,6 +322,26 @@ func saveInstallation(home string, inst installation, port int, release string, 
 		if state.Images.Agents == "" {
 			state.Images.Agents = agentsImage + release
 		}
+	} else {
+		state.InstallID = recordedStateCreationID(home)
+		if state.InstallID == "" {
+			id, err := newInstallID()
+			if err != nil {
+				return inst, err
+			}
+			state.InstallID = id
+		}
+	}
+	if inst.useLocalImages != nil {
+		state.LocalImages = *inst.useLocalImages
+	}
+	if validRuntime(inst.useRuntime.executable) && filepath.IsAbs(inst.useRuntime.path) {
+		state.Runtime = inst.useRuntime.executable
+		state.RuntimePath = inst.useRuntime.path
+	}
+	if inst.imagePins != nil {
+		state.ImageConfigs = inst.imagePins.configs
+		state.ImageManifests = inst.imagePins.manifests
 	}
 	switch {
 	case endpoint.clear:
@@ -208,8 +368,16 @@ func saveInstallation(home string, inst installation, port int, release string, 
 	if err := ensureSecretFiles(home, &inst); err != nil {
 		return inst, err
 	}
-	if err := writeStateFile(home, "kit.yaml", []byte(kit.Kit), false); err != nil {
+	if err := writeStateFile(home, "kit.yaml", []byte(kitText(state.LocalImages)), false); err != nil {
 		return inst, err
+	}
+	if err := writeStateFile(home, podmanFile, []byte(kit.Podman), false); err != nil {
+		return inst, err
+	}
+	if state.InstallID != "" {
+		if err := writeStateFile(home, ownershipFile, []byte(ownershipOverlay(state.InstallID)), false); err != nil {
+			return inst, err
+		}
 	}
 	// The folders of the model files exist before Compose starts, so that Docker does
 	// not make them as root. They hold no secret.
@@ -220,7 +388,7 @@ func saveInstallation(home string, inst installation, port int, release string, 
 	}
 	// The model overlay exists only while a model is configured.
 	if modelConfigured(home) {
-		if err := writeStateFile(home, modelFile, []byte(kit.Model), false); err != nil {
+		if err := writeStateFile(home, modelFile, []byte(modelComposeText(state.InstallID)), false); err != nil {
 			return inst, err
 		}
 	} else if err := os.Remove(filepath.Join(home, modelFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -253,6 +421,17 @@ func saveInstallation(home string, inst installation, port int, release string, 
 	return inst, nil
 }
 
+// kitText is the kit file. With local images the third-party image lines lose
+// their digest pins: the bundle checksum and the image ID check pin them instead.
+func kitText(local bool) string {
+	if !local {
+		return kit.Kit
+	}
+	return digestPin.ReplaceAllString(kit.Kit, "${1}")
+}
+
+var digestPin = regexp.MustCompile(`(image:[ \t]*\S+?)@sha256:[0-9a-f]{64}`)
+
 func writeStateFile(home, name string, data []byte, secret bool) error {
 	file, err := os.CreateTemp(home, "."+name+"-*")
 	if err != nil {
@@ -274,10 +453,17 @@ func writeStateFile(home, name string, data []byte, secret bool) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(home, name))
+	return moveStateFile(file.Name(), filepath.Join(home, name))
 }
 
 func lockInstallation(home string) (*os.File, error) {
+	return lockState(home, false)
+}
+
+func lockState(home string, forUpdate bool) (*os.File, error) {
+	if err := validateStateHome(home); err != nil {
+		return nil, err
+	}
 	file, err := os.OpenFile(filepath.Join(home, ".lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -285,6 +471,10 @@ func lockInstallation(home string) (*os.File, error) {
 	if err := lockFile(file); err != nil {
 		file.Close()
 		return nil, err
+	}
+	if !forUpdate && pendingRestore(home) {
+		file.Close()
+		return nil, errors.New("an update has a pending restore")
 	}
 	return file, nil
 }

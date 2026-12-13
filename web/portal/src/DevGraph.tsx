@@ -3,6 +3,7 @@ import { allFilters, type Filters } from "./graph/filter";
 import { layoutSlots } from "./graph/layout";
 import { buildModel, type GraphView as ViewName, type WorkView } from "./graph/model";
 import { syntheticCase } from "./graph/synthetic";
+import { RelationshipInspector, useRelationshipLabels, type RelationshipDetail } from "./graph/RelationshipTools";
 import { Mark } from "./Icons";
 
 const GraphView = lazy(() => import("./graph/GraphView"));
@@ -20,6 +21,8 @@ export default function DevGraph({ n, open = false }: { n: number; open?: boolea
     return { model, slots, ms: Math.round(performance.now() - t0) };
   }, [n, open]);
   const [sel, setSel] = useState<string | null>(null);
+  const [relationship, setRelationship] = useState<RelationshipDetail | null>(null);
+  const relationshipLabels = useRelationshipLabels();
   const [view, setView] = useState<ViewName>("trail");
   const onView = useCallback((v: WorkView) => setView(v === "hosts" ? "trail" : v), []);
   const select = useCallback((id: string | null) => setSel(id), []);
@@ -39,8 +42,10 @@ export default function DevGraph({ n, open = false }: { n: number; open?: boolea
       </header>
       <div className="dev-body">
         <Suspense fallback={<div className="graph-note quiet">Loading the graph...</div>}>
-          <GraphView model={built.model} slots={built.slots} selectedId={sel} fresh={fresh} loading={false} onSelectNode={select} onSeen={noop} canFold={false} onFold={noop} view={view} onView={onView} filters={filters} onFilters={setFilters} maximised={false} onToggleMaximise={noop} />
+          <GraphView {...relationshipLabels} selectedRelationshipId={relationship?.id} onInspectRelationship={setRelationship}
+            model={built.model} slots={built.slots} selectedId={sel} fresh={fresh} loading={false} onSelectNode={select} onSeen={noop} canFold={false} onFold={noop} view={view} onView={onView} filters={filters} onFilters={setFilters} maximised={false} onToggleMaximise={noop} />
         </Suspense>
+        {relationship && <RelationshipInspector detail={relationship} onClose={() => setRelationship(null)} />}
       </div>
     </div>
   );

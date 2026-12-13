@@ -88,6 +88,15 @@ export interface HostLink {
   /** `inferred` when any edge that makes the link is inferred. */
   certainty: "observed" | "inferred";
 }
+/** Host links are undirected and are derived from shared entities in the log edges. */
+export function hostLinkLabel(link: HostLink): string {
+  const account = link.via.some((v) => v.kind === "account");
+  const address = link.via.some((v) => v.kind === "address");
+  if (!account && !address) return "unknown relation";
+  const via = account && address ? "account and address" : account ? "account" : "address";
+  return `shares ${via} (${link.certainty === "inferred" ? "inferred" : "log"})`;
+}
+
 export interface WideEntity {
   id: string;
   kind: "account" | "address";

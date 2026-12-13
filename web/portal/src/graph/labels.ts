@@ -22,6 +22,9 @@ export interface LabelCandidate {
   r: number;
   /** The width of the text, measured. */
   w: number;
+  /** Relationship labels are centred on their line and can wrap in a narrow gutter. */
+  centred?: boolean;
+  height?: number;
   priority: number;
 }
 
@@ -59,7 +62,9 @@ export function labelPriority(n: PriorityInput): number {
 }
 
 export function labelBox(c: LabelCandidate, side: "right" | "left" = "right"): LabelBox {
-  const y0 = c.y - HEIGHT / 2;
+  const h = c.height ?? HEIGHT;
+  const y0 = c.y - h / 2;
+  if (c.centred) return { x0: c.x - c.w / 2 - PAD, y0, x1: c.x + c.w / 2 + PAD, y1: y0 + h };
   if (side === "right") {
     const x0 = c.x + c.r + GAP - PAD;
     return { x0, y0, x1: x0 + c.w + 2 * PAD, y1: y0 + HEIGHT };
@@ -80,7 +85,7 @@ export interface Placed {
  * The labels to draw, in order of priority, and where. A label is on the right of its node, or on
  * the left when the right is outside the canvas. A tie goes to the candidate that comes first.
  */
-export function placeLabelsAt(cands: readonly LabelCandidate[], view: { w: number; h: number }, opts: { max?: number } = {}): Placed[] {
+export function placeLabelsAt(cands: readonly LabelCandidate[], view: { w: number; h: number }, opts: { max?: number; occupied?: readonly LabelBox[] } = {}): Placed[] {
   const max = opts.max ?? 120;
   const order = cands.map((c, i) => ({ c, i })).sort((a, b) => b.c.priority - a.c.priority || a.i - b.i);
   const cells = new Map<number, LabelBox[]>();
@@ -105,6 +110,7 @@ export function placeLabelsAt(cands: readonly LabelCandidate[], view: { w: numbe
       }
     }
   };
+  for (const box of opts.occupied ?? []) add(box);
   const out: Placed[] = [];
   for (const { c } of order) {
     if (out.length >= max) break;

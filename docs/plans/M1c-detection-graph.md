@@ -357,3 +357,35 @@ The portal was checked against the real dev stack (cases C-0016 and C-0017) in a
 5. **Casing break fixed.** `src/graph/minimap.ts` and `Minimap.ts` differed only by case (build error TS1149 on Windows and macOS); the math moved to `minimapMath.ts`.
 6. **Dev only.** `vite.config.ts` proxies `/api` with the Host and Origin the gateway accepts (127.0.0.1 or localhost, same origin); `FARTEX_DEV_MOCK=1` adds a made-up case at `#/cases/mock-huge` (`devmock.ts`). Neither is in the production build.
 7. **Verified on mocks only.** `host_mismatch`, host-to-host links and `time_as_claimed`: the real cases have none. The "740 item" mock is 30 hosts, 60 accounts, 250 processes, 200 files, 160 addresses and 40 findings.
+
+## Relationship labels (owner requirement, 2026-12-13)
+
+> please make sure when this graph is created there are no lines connecting things together without a label such as runs as or is member of or connects to and similar. Have a button that controls relationship labels on and off for the analyst
+
+The graph document already provides the edge kind, endpoints, and where applicable, the role and certainty. The API, ledger and schema are unchanged. In the evidence trail and Activity (including host focus), phrases read from the source toward the arrowhead. Compact cards show direction with an arrow in the label. Folded cards keep the relationship of their underlying records. Activity labels add `(log)` for event-reported relations or `(inferred)` when the ledger marks them inferred. Merged Activity edges also give the number of relationships represented.
+
+| View and edge kind | Direction and label | Data source |
+| --- | --- | --- |
+| Trail · `collected_from` | Endpoint → collection · **is source for** | `collections.endpoint_id` in the graph document |
+| Trail · `produced` | Collection → evidence or its group · **produced** | `collection_files.evidence_id` in the graph document |
+| Trail · `supports` | Evidence or its group → finding · **supports** | `finding_evidence` in the graph document |
+| Trail · case evidence | Case → evidence or its group · **holds** | Evidence in the case-scoped document without a collection link |
+| Trail · case finding | Case → finding · **records** | Finding in the case-scoped document without a drawable evidence link |
+| Activity · `involves` | Finding → entity · **involves** or **involves the [role]** | `finding_entities`, including its role |
+| Activity · `logged_on_to` | Account → host · **logged on to** | Ledger event edge |
+| Activity · `ran_on` | Process → host · **ran on** | Ledger event edge |
+| Activity · `started` | Parent → child process · **started** | Ledger event edge |
+| Activity · `ran_as` | Process → account · **ran as** | Ledger event edge |
+| Activity · `wrote` | Process → file · **wrote** | Ledger event edge |
+| Activity · `connected_to` | Process → address · **connected to** | Ledger event edge |
+| Activity · `connected_from` | Address → host or process · **was source of connection to** | Ledger event edge |
+| Hosts · row arcs and circular map chords | Undirected · **shares account**, **shares address**, or **shares account and address**, with **(log)** or **(inferred)** | A shared typed `logged_on_to` or `connected_from` edge, or a typed address edge joined through a process's `ran_on` edge |
+| Unrecognized or missing kind | **unknown relation**, with a warning-coloured stroke | Edge endpoints are available and the kind has no recognized label |
+
+The synthetic/demo trail uses its fixture's case membership, collection endpoint ID, matching collection flow ID and finding evidence references for the same provenance labels. The minimap shows node marks and the viewport rectangle. Timeline tracks and graph grid lines are guides. Entity details list neighbours as text.
+
+**Relationship labels** defaults to on and saves the display preference in localStorage when available. Press **l** or use the toolbar button, which has a tooltip and a pressed state. Turning the labels off preserves the lines. Hover a line to read it. In the trail or Activity, use **[** and **]** with graph focus to move through the visible relationships, then **Enter** to inspect one. In Hosts, Tab focuses the curves and Enter or Space inspects them. Clicking a line also opens the relationship inspector, which gives the label and its endpoints.
+
+Persistent graph labels are omitted below scale 0.25, with a zoom hint. Placement skips labels that overlap node or relationship labels and accepts up to 36 per graph canvas. Narrow card gutters wrap the text and suppress labels that cannot fit. Large layouts defer automatic labels until the view comes to rest. Host curves use the same collision rule and a cap of 30 labels per drawing. Hover and keyboard focus still show the active label.
+
+Verification used portal tests and CPU-side timing on the 60-host, 740-finding, 6,000-item preview fixture. Actual browser rendering and interaction, dark and light appearance at 1440 and 1920 pixels, and end-to-end frame and view-switch timing remain unverified. No browser was started and no screenshots were taken for this change.

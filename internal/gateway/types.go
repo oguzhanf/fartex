@@ -107,6 +107,17 @@ type TurnResult struct {
 	StopReason        StopReason `json:"stop_reason"`
 	Usage             Usage      `json:"usage"`
 	ProviderRequestID string     `json:"provider_request_id,omitempty"`
+	// ModelFamily and ModelID name the model that answered this turn, as the
+	// provider's identity states them (the same plain strings as GET /v1/status).
+	// The server sets them on every turn from the provider that served it, and
+	// replaces any value a provider put there. They are empty for a provider that
+	// has no identity. A caller compares them from turn to turn: a gateway that
+	// is restarted with another provider or model between two turns of a run shows
+	// at once.
+	ModelFamily string `json:"model_family,omitempty"`
+	ModelID     string `json:"model_id,omitempty"`
+	// ModelFingerprint is populated by the caller from the gateway response header.
+	ModelFingerprint string `json:"-"`
 }
 
 // Provider implementations must observe context cancellation.

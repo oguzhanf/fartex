@@ -5,9 +5,10 @@ import { StatusPill } from "../StatusPill";
 import { showText } from "../text";
 import { severityTone, type ToneInfo } from "../tone";
 import { Safe } from "../ui";
-import { formatSpan, MAX_PAIR_HOSTS, SEV_ORDER, SEV_TONE, type HostLink, type HostOverview, type HostRow, type NoHostRow, type SevKey } from "./hosts";
+import { formatSpan, hostLinkLabel, MAX_PAIR_HOSTS, SEV_ORDER, SEV_TONE, type HostLink, type HostOverview, type HostRow, type NoHostRow, type SevKey } from "./hosts";
 import type { WorkView } from "./model";
 import { HostsMap } from "./HostsMap";
+import { HostRelationship, hostLabelWidth, hostRelationshipId, placeHostLabels, RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
 import { ViewSwitch } from "./ViewSwitch";
 
 /** The height of a row, in pixels. The arcs are placed by it, so a row never grows: a long title is cut at two lines (the full text is in its title). */
@@ -17,7 +18,7 @@ const SEV_WORD: Record<SevKey, string> = { critical: "Critical", high: "High", m
 
 const countPill = (k: SevKey, n: number): ToneInfo => ({ ...severityTone(k === "unrated" ? null : k), label: `${n} ${SEV_WORD[k]}` });
 
-interface Props {
+interface Props extends RelationshipControls {
   overview: HostOverview;
   loading: boolean;
   /** The plain id of the host that is selected, when one is. */
@@ -79,6 +80,17 @@ export function HostsOverviewView(p: Props) {
         .filter((x) => x.i >= 0 && x.j >= 0 && x.i !== x.j),
     [o.links, index],
   );
+  const drawnArcs = useMemo(() => arcs.slice(0, 120).map(({ l, i, j }) => {
+    const y1 = i * ROW_H + ROW_H / 2;
+    const y2 = j * ROW_H + ROW_H / 2;
+    const dx = Math.min(ARC_W - 10, 14 + 5 * Math.abs(j - i));
+    const label = hostLinkLabel(l);
+    return { l, label, id: hostRelationshipId(l), x: Math.min(0.5 + 0.75 * dx, ARC_W - 4 - hostLabelWidth(label) / 2),
+      y: (y1 + y2) / 2, d: `M2 ${y1} C ${dx} ${y1}, ${dx} ${y2}, 2 ${y2}` };
+  }), [arcs]);
+  // The curve gutter may borrow the last part of a host row for long labels.
+  const arcLabels = useMemo(() => p.labelsOn ? placeHostLabels(drawnArcs.map((arc) => ({ ...arc, x: arc.x + 190 })),
+    { w: ARC_W + 190, h: o.rows.length * ROW_H }) : null, [p.labelsOn, drawnArcs, o.rows.length]);
   // The hosts that the hovered or selected host is linked to: their rows are marked, so a link can be followed with the eye.
   const partners = useMemo(() => {
     const s = new Set<string>();
@@ -92,8 +104,6 @@ export function HostsOverviewView(p: Props) {
   const hostLabel = (id: string) => o.rows[index.get(id) ?? 0]?.label ?? "";
   const viaWords = (l: HostLink) => l.via.map((v) => `${v.kind} ${v.label}${v.certainty === "inferred" ? " (inferred)" : ""}`).join(", ");
 
-  /** The words of a link for the tooltip of its arc: plain text, made safe here (an SVG title cannot hold elements). */
-  const arcTip = (l: HostLink) => showText(`${hostLabel(l.a)} and ${hostLabel(l.b)}: ${viaWords(l)}`, 300);
   const onKey = (e: ReactKeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const btns = Array.from(list.current?.querySelectorAll<HTMLButtonElement>("button.host-row") ?? []);
@@ -110,6 +120,7 @@ export function HostsOverviewView(p: Props) {
     <div className="graph hosts" data-mode="hosts">
       <div className="graph-tools" role="toolbar" aria-label="Hosts overview tools">
         <ViewSwitch view={p.view} onView={p.onView} />
+        <RelationshipToggle labelsOn={p.labelsOn} toggleLabels={p.toggleLabels} />
         <p className="hosts-summary" role="status">
           <span className="mono">{o.totals.hosts}</span> {o.totals.hosts === 1 ? "host" : "hosts"}
           {o.totals.hosts > 0 && (
@@ -185,17 +196,13 @@ export function HostsOverviewView(p: Props) {
             ))}
           </ul>
           {arcs.length > 0 && (
-            <svg className="host-arcs" width={ARC_W} height={o.rows.length * ROW_H} aria-hidden="true" focusable="false">
-              {arcs.slice(0, 120).map(({ l, i, j }) => {
-                const y1 = i * ROW_H + ROW_H / 2;
-                const y2 = j * ROW_H + ROW_H / 2;
-                const dx = Math.min(ARC_W - 10, 14 + 5 * (j - i));
+            <svg className="host-arcs" width={ARC_W} height={o.rows.length * ROW_H} role="group" aria-label="Links between hosts">
+              {drawnArcs.map(({ l, id, x, y, d }) => {
                 const on = active !== null && (l.a === active || l.b === active);
                 const cls = ["host-arc", l.certainty === "inferred" ? "inferred" : "", on ? "on" : active !== null ? "off" : ""].filter(Boolean).join(" ");
                 return (
-                  <path key={`${l.a}|${l.b}`} className={cls} d={`M2 ${y1} C ${dx} ${y1}, ${dx} ${y2}, 2 ${y2}`}>
-                    <title>{arcTip(l)}</title>
-                  </path>
+                  <HostRelationship key={id} link={l} source={hostLabel(l.a)} target={hostLabel(l.b)}
+                    d={d} x={x} y={y} className={cls} show={arcLabels?.has(id) === true} controls={p} />
                 );
               })}
               {o.rows.map((r, i) => (r.links > 0 ? <circle key={r.id} className={`host-dot${active === r.id ? " on" : ""}`} cx={2} cy={i * ROW_H + ROW_H / 2} r={3} /> : null))}
@@ -204,7 +211,8 @@ export function HostsOverviewView(p: Props) {
         </div>
         {o.noHost && <NoHost row={o.noHost} onOpen={p.onOpenNoHost} />}
 
-        {o.rows.length > 0 && <HostsMap rows={o.rows} links={o.links} selectedHostId={p.selectedHostId} onOpenHost={p.onOpenHost} />}
+        {o.rows.length > 0 && <HostsMap rows={o.rows} links={o.links} selectedHostId={p.selectedHostId} onOpenHost={p.onOpenHost}
+          labelsOn={p.labelsOn} toggleLabels={p.toggleLabels} onInspectRelationship={p.onInspectRelationship} selectedRelationshipId={p.selectedRelationshipId} />}
 
         <section className="hosts-links" aria-label="Links between hosts">
           <h3>Links between hosts{o.linkTotal > 0 ? ` (${o.linkTotal})` : ""}</h3>
@@ -224,8 +232,7 @@ export function HostsOverviewView(p: Props) {
                 </button>
                 <span className="muted small">
                   {" "}
-                  via <Safe text={viaWords(l)} max={200} />
-                  {l.certainty === "inferred" ? "" : ""}
+                  {hostLinkLabel(l)} · <Safe text={viaWords(l)} max={200} />
                 </span>
               </li>
             ))}

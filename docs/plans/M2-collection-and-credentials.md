@@ -1,0 +1,234 @@
+# M2 Collection and Credentials Implementation Plan
+
+> **For implementation:** Use superpowers:subagent-driven-development after owner review. Write the listed tests first. Run each task's container command before and after the change. A missing fixture or skipped required test leaves that check unverified.
+
+From one case screen, an analyst can request, approve, stop and review a bounded collection. The investigator can propose a collection from a registered source. A dedicated collection executor performs approved reads with a brokered credential. It sends evidence to the existing store and custody ledger.
+
+The plan uses Go, PostgreSQL, React, Compose and the pinned headless Velociraptor integration. The broker backend and initial cloud or SaaS source need owner decisions.
+
+Apply the [owner requirements](../owner-requirements.md), [design goals](../design-goals.md) and [implementation plan](../implementation-plan.md) in that order. Use the [M1d plan](M1d-model-gateway-and-investigator.md) and [M1e plan](M1e-install-and-deploy.md) for the baseline. Owner numbers below refer to the numbered requirements.
+
+## Exit test
+
+> Evidence is collected from each Windows version in the lab, from the directory, from a Linux test host and from a kind cluster, using brokered credentials that never appear in logs, the portal or model context.
+
+Owner 19 also requires the live ARTEX exercise in the isolated lab. Wait for the S1 isolation decision and owner authorization for the exercise. Verify isolation before each run. State the expected model spend before an exercise using a model. Check the M1 Windows path from observed activity to preserved records, findings and the graph against independently recorded expectations. Synthetic fixtures and timestamp-preserving replay qualify the defender workflow before the exercise. Record native macOS and the chosen cloud or SaaS adapter separately because they are M2 deliverables outside the quoted exit list. Mark missing access and untested versions explicitly.
+
+## Scope and rules
+
+- M2 covers collection only. The catalogue contains fixed defensive reads and bounded import operations. The M6 containment executor, mutation credentials and containment approval tiers stay in M6. Full memory or disk imaging, privileged Kubernetes acquisition, broad mailbox export, packet capture and custom artifact authoring need separate scope and qualification.
+- Use the PostgreSQL case ledger and the existing evidence store as the record of authority and custody. Keep originals, manifests and custody receipts beyond the lifetime of workers. Keep upstream tools private. Every required analyst step, including handling a blocked or partial job, happens in the case portal.
+- Prefer independent off-host exports and previously enrolled endpoints. Offer a small live triage profile for records at risk of disappearing. Plan for rolling log retention, short-lived process state and disappearing workloads. Record expected collection effects such as source audit entries, temporary files or load, and explain what stopping can still prevent.
+- A collection grant authorizes acquisition alone. Case access, local processing, model processing, download and release each require their own permission. Apply source restrictions before any preview, count, event, export or model view. Apply the source owner's retention and holds to originals, copies and the keys needed to read them.
+- The investigator proposes work through a typed tool. The policy, broker and executor enforce scope regardless of who requests it or which provider is used. Local collection, evidence inspection and stopping must work with the model unavailable. Owner 5 selects the owner's Claude access and owner 26 requires provider choice. Keep M1d's gateway as the only route.
+- M2 ships only dependencies that pass the licence gate for the exact artifact and use. Record version, licence, notices and source obligations in `docs/decisions/S4-licence-register.md` before adoption. Existing source APIs and customer-provided exports may supply evidence. Keep the default usable without paid-only features.
+- Use a separate database login for each service that needs one. Runtime logins own no tables and have neither superuser nor predefined `pg_*` roles. Keep `custody_events`, `case_events` and `audit_log` append-only. Apply migrations through `ledger-init`. Keep source secrets off the database connection and out of job payloads.
+- Preserve the one-step installer, generated defaults, named preflight remedies and rollback. Measure DG-1 at 15 minutes cold and 2 minutes warm. Keep the first-run wizard at five questions or fewer. Prove installation from the offline bundle. Qualify collection targets and deployment hosts separately.
+
+## M1 baseline
+
+| Area | What M2 can reuse | What remains unverified |
+|---|---|---|
+| Enrolled collection | The collector drives pinned Velociraptor v0.77.4 headlessly with fixed Windows and Linux profiles and bounded transfers. Its reader and transfer identities have the same effective rights at that pin. Enrollment is inventory input. | The M1b record covers a disposable Linux endpoint. It leaves live Windows artifact results and flow recovery after a Velociraptor restart open. Independently verify an enrolled identity before it becomes eligible for M2. |
+| Evidence and cases | The ledger already has jobs, hashed evidence, custody, audit, case events and scoped investigator queries. Chainsaw consumes preserved Windows event logs. Reuse evidence IDs for findings and the graph. | Native sources outside the Windows path need acquisition and lineage in M2. Broader normalization and analysis belong to M3. The live Windows chain is still open. |
+| Investigator | M1d has typed tools, a provider-neutral gateway, bounded turns, run identity checks and a fake-provider stack result. Preserve the existing provider interface, run attribution, stop behavior and wrapped data format. | A real provider was outside that result. Existing evidence and collection tools include source-supplied fields. Verify all model projections that can expose M2 data. Gateway redaction knows configured provider secrets and is insufficient for evidence or source secrets. |
+| Installer | M1e records local Docker and Podman install, offline bundle, backup and restore, and SSH lanes. Reuse journaled rollback, install ownership, image checks and private secret-file copies. | M1e records a failed full exit run and a later passing Alpine lane rerun with the unsigned release finding still open. Some Podman lanes used test network rules. Clean Windows and macOS installs, arm64 images, release signing and publication remain unverified. |
+
+## Shared contracts
+
+Names are proposed. Task 0 records the owner's decisions on policy and source choices.
+
+- `reach.Scope` binds tenant, case, purpose, target ID and revision, profile ID and revision, policy revision, absolute UTC source window, expiry and limits. Limits cover requests, pages, objects, bytes, deadline and concurrent work. The target revision fixes canonical destination and peer, logical source identity, allowed boundary, credential binding and credential revision. A registered source has an accountable owner, authority record, eligible operations, retention and expected coverage. Treat IDs read from evidence as untrusted hints until checked against the registry.
+- `reach.Request` holds the scope, requester, request revision, optional reason and decision state. A preview uses server-owned fields. `reach.Grant` binds the named approver and recorded authority to a digest of the exact scope and preview revision. A grant creates one collection and one job. Scope or authority changes require a new approval. A bounded recovery attempt can continue the same job inside the same grant if there is a safe checkpoint, current authority and remaining budget.
+- `reach.Execution` binds collection, job, worker identity and current lease generation. The job carries only a collection ID. `broker.Open(ctx, execution) (broker.Connection, error)` loads authoritative scope and creates an authenticated session for the approved destination. The executor gets a restricted client or session with `Close() error`. It cannot serialize or retrieve a credential. Validate peer identity before authentication and verify logical source before accepting results. Check the grant and live lease before opening, resuming, reading further and committing.
+- A connector implements `Collect(ctx, conn broker.Connection, scope reach.Scope, sink reach.Sink) error`. `reach.Sink.Put(ctx, item reach.Item, r io.Reader) error` stages native bytes with stable source identity, object key and version, source time and optional source checksum or signature. `reach.Sink.Checkpoint(ctx, cursor reach.Cursor, coverage reach.Coverage) error` records committed progress under the current lease. Source cursors remain private. Report complete, empty within verified coverage, partial, denied, unsupported, failed and stopped distinctly. Keep an unknown coverage state.
+- A restricted custody channel takes suspected secret-bearing evidence. Seal the unchanged original and expose only an authorized safe receipt. Notify the designated owner to assess and rotate the exposed credential. Discovery never creates a broker binding. When classification is uncertain, keep the material restricted. A digest verifies captured bytes. Coverage comes from source checks and recorded gaps.
+
+## Model context boundary
+
+Keep credential values out of every model request and transcript. This includes passwords, API keys, certificates' private keys, session cookies, bearer or refresh tokens, recovery material and sensitive connection details such as broker references, lease tokens and authenticated URLs. Keep discovered secrets and their sealed evidence out too. Never send raw or unredacted evidence, memory or disk images, sample binaries, full exports, raw connector output, headers or errors. Treat filenames, logs, source messages, request reasons and extracted text as potentially hostile and secret-bearing.
+
+Project M2 data locally to a bounded allowlist of case-approved fields, such as opaque evidence IDs, approved aliases, fixed status codes and coverage summaries. Apply source and processing permission before including an ID or count. Use the M1d wrapped data format for any separately approved, minimized excerpt. Drop uncertain content before it can enter context, provider state, history or traces. Review the existing evidence, collection, finding, occurrence, entity, graph and citation projections as well as the new tools. Keep provider credentials at the gateway and source credentials at the broker and its approved connection boundary. M2 adds no hosted browsing, file upload, MCP or executable tool.
+
+## Future container test setup
+
+These commands are for implementation and qualification. Use only disposable project resources and synthetic secrets for automated tests. Stage a reviewed source snapshot for image builds. Omit private material, live state, credentials and other agents' edits from the build context.
+
+Build the Go runner with `docker build -f build/api.Dockerfile --target dbtest -t fartex-m2-dbtest:dev .`. Use the PostgreSQL 17 setup documented in that Dockerfile on a unique network named by `M2_TEST_NETWORK`. Export `FARTEX_TEST_DB_URL` for that disposable database and check that required database tests ran. Commands below use a POSIX shell on the test host. For browser tests, build the existing `portal` target as `fartex-m2-portaltest:dev` from the same snapshot. Task 6 adds the kind driver and Task 8 adds the full-stack runner. Use the matching M1e engine lanes for installer checks. Each task gets a fresh functional review. The tasks marked below also need an independent security review.
+
+## Tasks
+
+### Task 0. Qualify candidates and record the decisions
+
+**Serves** DG-2, DG-3, DG-10, DG-12. Owner 6, 8, 9, 10, 16–19, 24, 27.
+
+**Files and interfaces.** Create `docs/decisions/S5-secret-store.md`, `docs/decisions/M2-collection-scope.md`, `docs/decisions/M2-endpoint-collection.md`, `docs/decisions/M2-directory-and-log-export.md` and `docs/decisions/M2-kubernetes-collection.md`. Update the S4 register for selected components. Create `deploy/collector/qualification/matrix.json` and `deploy/collector/qualification/matrix_test.go`. Each matrix row records source and supported version, catalogue operation, identity proof, minimum privileges, permitted fields, method effects, fixture provenance and status (fixture, disposable real source, authorized live source, blocked or untested). Keep actual source registration and access records in protected deployment state.
+
+- [ ] `TestM2MatrixListsSourcesAndLimits` requires at least one profile or explicit gap for each M2 source and a permissions and coverage record for each profile.
+- [ ] `TestM2MatrixRejectsUnsupportedClaims` rejects live status from fixtures, missing fixture provenance, an unknown peer identity, and a candidate that requires broader rights than the profile.
+- [ ] Compare OpenBao and embedded storage on bootstrap, unlock, scoped issue, recovery and rollback. Decide whether M2 uses the master plan's proposed OPA evaluator or a small collection-only policy with the same fail-closed contract. Keep grant and job creation transactional in either case. Test candidate endpoint privileges, directory and export entitlements, and Kubernetes audience and scope. Record what was measured and take the matrix and pending decisions to the owner before feature coding.
+
+**Container command.** `docker run --rm fartex-m2-dbtest:dev go test ./deploy/collector/qualification -count=1 -run '^TestM2Matrix'`
+
+**Independent security review required.** Review the proposed authority, policy, secret and execution boundaries before locking the contracts.
+
+### Task 1. Bind each collection to current authority
+
+**Serves** DG-8, DG-10, DG-11, DG-12, DG-14. Owner 4, 6, 8, 9, 11.
+
+**Files and interfaces.** Create `internal/reach/{scope,policy,policy_test}.go` and `internal/ledger/{reach,reach_db_test}.go`. Add the next numbered migration after the current head. Update `internal/ledger/{collections,jobs,roles_db_test,roles_upgrade_db_test}.go`. Reuse job leasing and case event transactions. Add `RequestReach(ctx, scope, actor, reason)`, `ApproveReach(ctx, caseID, requestID, revision, actor)`, `DenyReach` and `RevokeReach` on the ledger. Derive actors from authenticated identity. Issue a grant and queue its job with the audit event in one transaction. Persist policy and target revisions and stamp expiry against the database clock. Authenticate the approval binding for verification by the broker and executor. Fail closed on a tampered binding or unavailable policy or audit store. Restrict the agent role to a pending proposal bound to its active run. Existing enrolled routes retain their contract and cannot access new targets or brokered profiles.
+
+- [ ] `TestM2PolicyRejectsUnboundScope` refuses invented targets, excess bounds, wrong case or tenant, wrong policy, changed peer, profile or credential revision, expired authority and revoked case membership. Missing policy or an invalid approval binding denies execution.
+- [ ] `TestM2ApprovalIsAtomicAndSingleUse` races approvals and requires one grant, job and decision event. It forces a transaction failure and verifies all three writes roll back.
+- [ ] `TestM2RolesAndUpgrade` proves identical restrictions on fresh and upgraded ledgers. Agent, connector and API roles cannot bypass decisions or edit custody or audit. The enrolled route cannot dispatch a brokered operation.
+- [ ] `TestM2StopAndExpiryInvalidateGrant` checks queued and active work, stale lease generations, and the immutable decision record after a stop or expiry.
+
+**Container command.** `docker run --rm --network "$M2_TEST_NETWORK" -e FARTEX_TEST_DB_URL fartex-m2-dbtest:dev go test ./internal/reach ./internal/ledger -count=1 -p 1 -run '^TestM2(Policy|Approval|Roles|Stop)'`
+
+**Independent security review required.** Review policy, case and tenant enforcement, transactions and role grants.
+
+### Task 2. Broker credential use and recovery
+
+**Serves** DG-1 to DG-4, DG-11, DG-12, DG-22. Owner 4, 8, 9, 10, 16, 17, 20, 27.
+
+**Files and interfaces.** Create `cmd/fartex-broker/main.go`, `internal/broker/{broker,backend,broker_test}.go`, the S5 adapter and `build/broker.Dockerfile`. Add `internal/launcher/{credential,credential_test}.go`. Update `internal/launcher/{compose,install,up,backup,restore}.go`, `deploy/compose/{kit,podman}.yaml`, `scripts/release/build.sh` and `cmd/fartex-api/migrate.go` if a login is added. Implement `broker.Open` and `Close`. Add privileged launcher commands to register, rotate and revoke a binding. Read material by hidden prompt, standard input or a protected file. Keep admin, connector and model identities separate. Use protected bootstrap keys and a recovery identity independent of the source identity provider. Use private tmpfs copies where the engine cannot enforce secret mount modes.
+
+Prefer short-lived scoped certificates and federated or audience-bound tokens. Where a static credential is unavoidable, use a dedicated read principal, record an owner and rotation deadline, and reject wider privilege. Bind identity to the peer, resource and audience. Disable ambient credentials, proxies, forwarding and redirects. Use authenticated, encrypted links and enforce approved destinations outside the connector process as well. Give workers no container socket, privileged mounts or route to provider credentials. A sealed or unavailable broker blocks new brokered work with a safe remedy. On case close or revocation, stop new issue, end sessions, revoke upstream leases or grants where supported, and prompt authorized rotation when required. Verify denial at the source. Track the broker lease, provider token and open session independently. Show residual access when upstream denial cannot be verified.
+
+- [ ] `TestM2BrokerBindsPeerAndCaller` opens one approved session. It denies callers from API and investigator, wrong worker or lease, issuer or audience mismatch, an untrusted or changed destination, forwarding, and sealed storage without credential use.
+- [ ] `TestM2BrokerStopsAndVerifiesDenial` tests expiry and revocation at each of the three lifetimes. It reports residual access if provider revocation fails and refuses new issuance.
+- [ ] `TestM2BrokerKeepsCanariesPrivate` checks secret values and encodings against logs, diagnostic output, process arguments and environment, database, events, API, model frames and ordinary backup.
+- [ ] `TestM2CredentialRestoreCannotReopenGrants` restores state from before rotation and revocation. Old grants stay unusable. Test default restore and encrypted recovery if selected. Verify recovery remains available to the designated operator when the source identity provider is down. Recovery requires current bindings and fresh approvals.
+- [ ] `TestM2CredentialInstallRollback` injects a bootstrap failure on each supported engine configuration and checks protected files, safe error, install rollback and unchanged case evidence and foreign resources.
+
+**Container command.** `docker run --rm fartex-m2-dbtest:dev go test ./cmd/fartex-broker ./internal/broker ./internal/launcher -count=1 -run '^TestM2(Broker|Credential)'` Repeat the install and restore checks on the real-engine lanes in Task 8.
+
+**Independent security review required.** Review broker, credential code, service identities, egress, upstream access lifetime and restore.
+
+### Task 3. Run collection in the background and preserve custody
+
+**Serves** DG-8 to DG-11, DG-14, DG-18, DG-22. Owner 4, 6, 7, 8, 9, 10.
+
+**Files and interfaces.** Create `cmd/fartex-connectors/main.go`, `build/connectors.Dockerfile`, `internal/collector/brokered/{worker,custody,worker_test}.go`, `internal/evidence/{acquisition_manifest,acquisition_manifest_test}.go` and `internal/ledger/brokered_collections_db_test.go`. Update `internal/ledger/{collections,jobs,evidence}.go`, `internal/evidence/{store,custody}.go`, `deploy/compose/{kit,podman}.yaml` and the launcher image list in `internal/launcher/compose.go` and bundle inputs in `scripts/release/build.sh`. Use `ClaimJob`, `broker.Open`, and the shared `Collect` and `Sink` contracts. Reuse `PutFileExpecting` to check source checksums when provided. Extend the `AddCollectedFile` transaction to validate the lease, write evidence and attribution, append custody and emit case events. Advance the checkpoint only when its evidence is durable. Keep retries idempotent by source identity, object key and version. Verify ambiguous dispatch or transfer before retrying. Fence storage commits and close the old session before opening a replacement session for the same job. Where closure cannot be established, block the takeover until the old source access expires or is verified denied.
+
+For every attempt, including failure or partial completion, record authority, source and tenant, collector identity and version, exact profile revision and parameters, requested and covered windows, source and receipt times, clock uncertainty, original object versions, provider receipts, verification results and gaps. Record the earliest available record, expected classes, access or query failures and source liveness where known. Verify SHA-256 at receipt and each transfer. Preserve source signatures or digests and record whether they verified, failed or were unavailable. Keep failed verification out of verified evidence. Sign manifests and checkpoint audit receipts with a custody identity separate from the executor. Keep signed records outside the executor's write control and export a portable manifest, trusted verification key reference and receipts. Preserve transfer acknowledgments, access history and links from derived records to the original and its transformation. Restrict originals containing suspected secrets. Run any inspection of hostile bytes with read-only input, bounded resources, no source credentials and no network. Enforce backpressure on actual reads and retain committed evidence when work stops.
+
+- [ ] `TestM2CustodyPreservesNativeEvidence` checks matching bytes, source versions and receipts, hashes and valid manifest signature after transfer. A tampered file, manifest or supplied source signature fails verification.
+- [ ] `TestM2CustodySealsSuspectedSecrets` verifies the unchanged bytes are recoverable only through restricted custody. It checks for an owner rotation task, no broker import, no ordinary download and no unsafe parser access.
+- [ ] `TestM2ExecutorFencesLeaseTakeover` pauses a worker mid-read and expires its lease. It checks source session closure before takeover and rejects late reads, writes or success. An unconfirmed old session blocks replacement.
+- [ ] `TestM2ExecutorResumesWithoutLosingAttribution` cuts a transfer between commit and checkpoint. Resume preserves one item per source version and retains both source links when distinct sources return identical bytes.
+- [ ] `TestM2ExecutorEnforcesBoundsAndCoverage` rejects unsafe paths, over-budget and cut streams, stale grants and post-stop operations. It distinguishes empty, denied, partial and unknown coverage. It tests that worker rights exclude other job kinds and unrestricted filesystem writes.
+
+**Container command.** `docker run --rm --network "$M2_TEST_NETWORK" -e FARTEX_TEST_DB_URL fartex-m2-dbtest:dev go test ./internal/collector/brokered ./internal/evidence ./internal/ledger -count=1 -p 1 -run '^TestM2(Custody|Executor)'`
+
+**Independent security review required.** Review the collection executor, lease takeover, credential boundary, parser and custody permissions.
+
+### Task 4. Collect from Windows, Linux and macOS
+
+**Serves** DG-5, DG-9 to DG-12, DG-14. Owner 6, 8, 9, 10, 11, 16, 19.
+
+**Files and interfaces.** Create `internal/collector/brokered/winrm` and `internal/collector/brokered/ssh` with `connector.go` and `connector_test.go` in each. Add fixed profiles under `deploy/collector/brokered-profiles/`. Update `internal/collector/{profile,profile_test}.go` and `internal/collector/vr/` only where needed for enrolled-profile compatibility. Use the shared `Collect` contract and the existing `collector.LoadProfiles` and `Velociraptor` interface. Preserve enrolled Windows and Linux paths. Add a native logical macOS profile. Select its enrolled or SSH acquisition details in Task 0.
+
+Target native Windows event logs and light triage, Linux journal and audit records and selected live state, and macOS unified log and supported logical artifacts. Use constrained WinRM/JEA with verified transport and trusted-domain Kerberos only where qualified. Keep credential delegation and arbitrary PowerShell out of the connector. Use a verified SSH host identity and a dedicated restricted account or certificate with fixed reads. Disable interactive shell, forwarding and arbitrary commands. Use fixed paths and filters. Report missing channel, audit configuration, retention or macOS privacy permissions as gaps. Record the native mode and tested OS versions. M2 cannot claim macOS qualification until a real Mac is tested.
+
+- [ ] `TestM2EndpointCapturesNativeArtifacts` proves each fixed profile against synthetic protocol fixtures. Preserved Windows event logs feed the existing detector with evidence links. Other artifacts appear as collected evidence.
+- [ ] `TestM2EndpointRefusesUnsafeExecution` rejects wrong identity, swapped endpoint, OS or profile mismatch, injected parameters, shell or forwarding attempts, delegation, and insufficient privileges. It checks permitted reads still succeed on the restricted account.
+- [ ] `TestM2EndpointReportsUnavailableArtifacts` distinguishes missing data, denied channels and incomplete results. The matrix must keep fixture-only Windows or macOS versions unverified.
+
+**Container command.** `docker run --rm fartex-m2-dbtest:dev go test ./internal/collector/... -count=1 -run '^TestM2Endpoint'` Run native and disposable target checks through Task 8.
+
+**Independent security review required.** Review WinRM and SSH privilege, target binding, secrets and execution restrictions.
+
+### Task 5. Read directory and cloud or SaaS evidence
+
+**Serves** DG-5, DG-9 to DG-12, DG-14, DG-18. Owner 6, 8, 9, 10, 11, 16, 19.
+
+**Files and interfaces.** Create `internal/collector/brokered/{directory,logexport,importexport}/` with `connector.go` and `connector_test.go` in each. Add these profiles and fixture schemas under `deploy/collector/brokered-profiles/`. Use `Collect`, `Sink.Put` and `Sink.Checkpoint`. The AD profile reads approved directory objects, attributes and group relationships from a named directory and base. Use delegated reads over verified transport with no cross-directory referrals, replication rights, credential attributes or writes. Acquire directory audit events via the approved Windows log profile where available. The API profile reads native logs from a selected stream or off-host export location. Bind credentials and reads to the approved account or tenant, source, region and log classes. Provide a bounded local import of approved native exports using the same custody path, without a provider login. Bind the staged upload and declared source to the approval. Accept neither arbitrary file paths nor remote URLs from the request. Record provenance and fixture rights. A source that cannot enforce an acceptable role is blocked.
+
+Record provider request IDs, source object versions and native digests or signatures when available. Record retention, enabled event classes, entitlement, delayed arrivals and gaps. For CloudTrail, if selected, preserve associated signed digest material when available and report its verification separately. Use bounded overlapping windows for late records. Deduplicate by stable provider record identity within its authority. Reconcile cursors and limit retry, rate, total pages and bytes. Preserve successful pages on a later failure. Keep AWS, Azure, Google Cloud and each SaaS audit source distinct in the matrix. Additional real adapters depend on the owner's selection and access.
+
+- [ ] `TestM2DirectoryBindsLogicalSource` returns the approved base and attributes with delegated rights. It rejects a different directory behind trusted transport, referrals, extra attributes and denied reads.
+- [ ] `TestM2LogExportPagesAndResumes` verifies a multi-page export with throttling, overlap and delayed records. A cut or denied tail preserves verified pages and cannot advance an uncommitted checkpoint.
+- [ ] `TestM2LogExportRejectsScopeAndIntegrityFailures` rejects wrong account, region or stream, redirects, repeated cursors, malformed or out-of-window records, and invalid supplied digests. It reports unavailable validation or missing entitlements without claiming full coverage.
+- [ ] `TestM2ExportImportPreservesProvenance` imports an approved fixture with its source receipt, version and native bytes. Wrong scope, traversal, oversized payloads and secret-bearing artifacts cannot reach ordinary evidence or the model.
+
+**Container command.** `docker run --rm fartex-m2-dbtest:dev go test ./internal/collector/brokered/directory ./internal/collector/brokered/logexport ./internal/collector/brokered/importexport -count=1 -run '^TestM2(Directory|LogExport|ExportImport)'`
+
+**Independent security review required.** Review directory and API rights, credential use, logical source checks and import isolation.
+
+### Task 6. Collect from Kubernetes and prove the permissions in kind
+
+**Serves** DG-5, DG-9 to DG-12, DG-14. Owner 6, 8, 9, 10, 11, 19.
+
+**Files and interfaces.** Create `internal/collector/brokered/kubernetes/{connector,connector_test,kind_test}.go`, a fixed profile under `deploy/collector/brokered-profiles/`, and `scripts/test/m2/kind/{Dockerfile,run.sh,rbac.yaml,fixture.yaml}`. Implement `Collect` using the API server's verified identity and a short-lived token for its audience. Collect namespaced events, selected workload logs and allowed workload metadata. Record cluster and namespace identity, object UID, container or image identity if available, and requested and covered windows. Treat Kubernetes control-plane audit as a separate source. Use Task 5's approved import for available off-cluster audit exports and show the gap when absent. Keep evidence and compute on a trusted installation outside the source cluster.
+
+- [ ] `TestM2KubernetesRejectsUnapprovedAPI` refuses Secrets, neighboring namespaces, cluster-wide reads, exec, port-forward, debug and mutations. It rejects an ambient kubeconfig, fallback token and unverified API peer.
+- [ ] `TestM2KindCollectsWithReadOnlyRole` gets expected events and logs with the bound token. It proves prohibited requests are denied with the same role and wrong audience or expiry blocks a new session.
+- [ ] `TestM2KindPermissionLossReportsGap` removes permission mid-collection. It requires a partial or denied outcome, preserved verified data and accurate coverage. It checks that ordinary events and workload logs cannot count as control-plane audit.
+
+**Container commands.** `docker run --rm fartex-m2-dbtest:dev go test ./internal/collector/brokered/kubernetes -count=1 -run '^TestM2Kubernetes'`. Build `scripts/test/m2/kind/Dockerfile` as `fartex-m2-kindtest:dev`. Run `docker run --rm --privileged fartex-m2-kindtest:dev sh scripts/test/m2/kind/run.sh` on a disposable test engine. The runner starts a private nested engine and a pinned kind cluster, runs the `TestM2Kind` tests inside the driver and removes its resources. It uses no host engine socket.
+
+**Independent security review required.** Review RBAC, token binding, least privilege and actual reach.
+
+### Task 7. Put the decision, progress and evidence in the case
+
+**Serves** DG-5 to DG-12, DG-14, DG-15, DG-18, DG-22, DG-23, DG-24. Owner 3–6, 8, 9, 11, 12, 21, 26.
+
+**Files and interfaces.** Create `internal/api/{reach,reach_test}.go`, `internal/agents/{reach,reach_test}.go`, `internal/ledger/agent_projection_db_test.go` and `web/portal/src/workspace/{GuidedCollection,ReachApproval}.tsx` with matching test files. Update `internal/api/{session,events,evidence}.go`, `internal/agents/{tools,store,loop}.go`, `internal/ledger/agents_read.go`, `web/portal/src/{api,collections}.ts` and `web/portal/src/workspace/{CaseWorkspace.tsx,refreshPlan.ts}`. Use the existing session, request header and case event stream. Add `GET /api/v1/cases/{id}/collection-targets` and `GET|POST /api/v1/cases/{id}/reach-requests`, with `POST .../{request}/approve`, `/deny` and `/revoke`. Render the server's scope and require its revision on approval. Emit `reach.updated` with safe IDs and state. Authorize each case, target, resource and decision on the server, including stream replay and continued access. Bind the stream to current access and clear withdrawn items. Kit operator sign-in alone does not grant use of every source.
+
+Add `list_collection_targets` for case-approved opaque target and profile choices and `request_collection_scope` for a target, profile and bounded window. Accept an optional reason on the human form. Show the investigator's proposal with server-derived run attribution. Derive case, actor and run on the server. Return only the request ID and pending state to the model. Approval, revocation and broker use are absent from the agent tool schema. Keep `gateway.Provider.GenerateTurn` unchanged. Apply the model context boundary to every existing tool and turn path that could surface M2 data, including stored results and replay. Use fixed error codes and approved safe labels.
+
+Show the next pending decision in the case header and provide a keyboard route to the panel and back to the evidence. The panel shows the exact approved target and operation, window, expiry, limits, impact, stop behavior, requester and reason. Approval takes one deliberate action. A revision change invalidates the open preview. Show source health, progress, verified items, retained evidence after stop, and gaps with the next safe step. Show the source window and all displayed times with a timezone. Keep browsing and human decisions available during collection and model outages. Render source and actor text inertly. Preserve the existing distinction between rule observations and the model's reading.
+
+- [ ] `TestM2ReachAPIEnforcesAuthority` requests a collection as an authorized human and denies missing session or header, spoofed actor, cross-case and cross-tenant requests, revoked stream access, and stale preview. Verify the old cursor exposes no withdrawn records.
+- [ ] `TestM2ReachToolCanOnlyPropose` uses the fake provider to propose an allowed request. Unknown IDs, extra fields, forged targets and approval attempts fail. Assert no connector contact, grant or job before approval, including with hostile input.
+- [ ] `TestM2AgentProjectionKeepsRestrictedDataOut` seeds synthetic secrets and hostile text into source credentials, labels, evidence, derived findings and connector errors. Check serialized fake-provider frames, follow-up turns, replay, traces and legacy tool results. Restricted items are absent from counts, lookups and citations. Allowed summaries stay bounded and linked.
+- [ ] `M2 guided collection works without a model` uses the keyboard to request and approve a fixture collection, leave and return to the case, inspect progress and evidence, and stop remaining work. No upstream console opens.
+- [ ] `M2 stale preview requires a new decision` changes target binding in a second session while the first reconnects. A click or key press on the old panel creates no job. A fresh preview requires a new action.
+- [ ] `M2 renders source text safely and clears revoked access` checks hostile labels and reasons, blocks active content or remote loads, and clears withdrawn data on reconnect. It distinguishes empty, partial and denied results.
+
+**Container commands.**
+
+```sh
+docker run --rm --network "$M2_TEST_NETWORK" -e FARTEX_TEST_DB_URL fartex-m2-dbtest:dev go test -tags fartex_fake ./internal/api ./internal/agents ./internal/ledger -count=1 -p 1 -run '^TestM2(Reach|AgentProjection)'
+docker run --rm fartex-m2-portaltest:dev npm test -- src/workspace/GuidedCollection.test.tsx src/workspace/ReachApproval.test.tsx
+```
+
+**Independent security review required.** Review policy enforcement, browser and stream authorization, agent privileges and the model boundary. Review any gateway change independently.
+
+### Task 8. Qualify the stack and record the exit result
+
+**Serves** DG-1 to DG-5, DG-8 to DG-12, DG-14, DG-15, DG-18, DG-22. Owner 6–11, 19–24, 27.
+
+**Files and interfaces.** Create `scripts/test/m2-exit.sh` and `scripts/test/m2/{Dockerfile,compose.yaml,browser.mjs,canaries.sh}`. Extend `docs/drafts/quick-start.md` for qualified collection workflows. Add `site/src/content/docs/collect-evidence.mdx` when release status allows. Append results to this plan. The runner uses the installer, M1 APIs, M2 request and evidence APIs, real disposable sources and fixture services, and the M1d fake model. It reports the source, version and test environment, requested and covered windows, custody checks and leakage result. Use approved synthetic identifiers in published output. Keep target and credential details in protected records.
+
+- [ ] `m2-install-and-upgrade` proves cold and warm portal readiness, offline install, protected state, clear preflight failures and rollback. Upgrade an M1 ledger and verify enrolled collection, findings and custody. Test each claimed engine and label the network test conditions.
+- [ ] `m2-source-matrix` requires a positive collection and a denial or outage for each source. Run real disposable Linux and kind. Record Windows, AD, macOS and the chosen API as fixture-only until their named real checks run. Check retention gaps and source access logs for unauthorized calls and mutations.
+- [ ] `m2-secret-canaries-and-outages` scans synthetic output, traces, diagnostics, backups and gateway traffic for canaries and expected encodings. Withdraw access mid-session and exhaust a budget. Check broker outage blocks brokered work and model outage leaves human collection usable. Include audit failure and verify that work requiring an audit receipt stops safely.
+- [ ] `m2-custody-restore` ends disposable workers and restores a case independently from its preserved originals, signed manifest and receipts. Verify digests and reproduce a linked Windows finding. An altered artifact or missing key is a failure. Verify restored grants remain invalid and hold-protected evidence remains readable.
+- [ ] `m2-analyst-walkthrough` records upstream console visits, decision accuracy, time to first verified artifact, collection-to-visible time, approval time and handoff quality. Exercise cancel, partial reads and a stale preview. The walkthrough must require zero upstream-console visits.
+- [ ] `m2-authorized-live-exit` verifies each Windows version and AD with brokered credentials during the gated exercise. Confirm scope and isolation before proceeding. Compare evidence, findings and graph links to the recorded observations. Carry over the brokered Linux and kind results only for the same candidate build and profiles. Keep separate real-source results for macOS and cloud or SaaS.
+
+**Container command.** Build `scripts/test/m2/Dockerfile` as `fartex-m2-exit:dev`. Run `docker run --rm --privileged fartex-m2-exit:dev sh scripts/test/m2-exit.sh --lane disposable` on a disposable engine. The driver owns its nested engine, starts the browser, database and source fixtures there, and cleans up its own resources. It uses no host engine socket. The same runner accepts `--lane authorized-live` only inside a separately approved test environment with a protected scenario record and verified isolation. It uses authorized connector checks and records defender results. Native macOS and the selected real API need their own authorized source lanes. Record passed, failed and unverified checks with counts. A fixture pass cannot close a live gate.
+
+**Security review gate.** Close the independent review findings from Tasks 0–7 before live qualification. Require zero unauthorized mutations or disclosures across the tested cases. Report what was exercised and the limits of that result.
+
+## Order
+
+Complete Task 0 and obtain the owner's decisions before coding. Tasks 1 and 2 establish policy and credential use. Task 3 fixes the execution and custody contract. Tasks 4–6 can then run in parallel. Task 7 can start against the ledger contract and fixtures and integrate after Task 3. Task 8 qualifies the candidate across the named sources. A disconnected install, fixture tests and model-free collection can be verified without any live source approval.
+
+## Owner decisions needed
+
+Each row is open. Recommendations are for review. Record decisions and qualification limits before relying on them.
+
+| Decision | Recommendation and reason | Unknown or costly to reverse |
+|---|---|---|
+| Secret store, unlock and recovery | Prefer OpenBao if S5 proves one-step setup, constrained leases and safe offline recovery. Re-enter source credentials after normal restore. Compare an embedded backend if OpenBao cannot meet the installer goals. Start with independent operator-held recovery material. | Unlock and engine behavior are unverified. Changing backends after rollout requires rotating or re-entering secrets, invalidating grants and requalifying recovery. |
+| First cloud or SaaS source | Start with a scoped CloudTrail export from a dedicated log location if it matches the owner's priority. It tests native object custody, delayed delivery and signed digest handling without requiring write access to a workload. Choose a scoped SaaS audit export first if that is the higher-priority source. Confirm whether both families need a qualified connector in M2. | Real access, event classes, retention, digest availability, cost and permissions are unknown. Switching affects scopes, fixtures and cursor semantics. Evidence and custody must survive the change. |
+| Approval model | Use one named human's approval per bounded collection, with a short expiry and no reusable standing grant for brokered work. Require a new preview after scope changes. Confirm approver roles, self-approval, off-hours cover, and when sensitive acquisition needs a second person. This gives clear authority and an auditable stop point. | Role ownership, the policy evaluator and acceptable expiry are open. Standing authority would change policy, ledger transitions, credential lifetime and the portal. Confirm how already enrolled M1 workflows are governed. |
+| Access to real sources | Approve the isolated Windows and AD exercise after the disposable checks. Provide a real Mac and a separately authorized cloud or SaaS test source. Use disposable Linux and kind for their qualification. This establishes native privileges and coverage without using unrelated systems. | Exact supported Windows versions, AD delegated reads, available Mac and privacy settings, and provider entitlements are unknown. Missing access leaves those lanes unverified. |
+| Case and tenant isolation, recovery identity | Start Kit with a single tenant and explicit case permissions. Require a separate deployment where sources cannot enforce the approved isolation. Design inputs with stable tenant and case IDs from the start. Keep local recovery identity independent of normal production sign-in. | Confirm identity and after-hours ownership, trust boundary and deployment profiles. Changing isolation after data accumulates can require moving evidence, reissuing identity and requalifying all views. |
+| Evidence custody, signing and retention | Name a custodian. Keep signed manifests, originals and key recovery outside temporary workers. Set handling and retention by evidence class and preserve holds and their keys. Decide which exports may include sealed evidence. This keeps a restored case independently verifiable. | Storage, signing key, hold ownership and retention are open. Changes after acquisition can require recopying evidence, migrating keys and verifying the full archive. |
+| Model data route and allowed fields | Keep model processing off for M2 evidence until an approved field list and provider route exist. Continue to support human collection. Approve an exact workspace, data classes, retention, geography and access before sending any minimized excerpts. | The provider route and permitted data are unknown. Data already sent cannot be recalled by changing a setting. |
+| Native collector distribution and qualification | Reuse the pinned endpoint path where the minimal profile works. Qualify a reviewed native macOS logical path. Decide whether signed native packaging or one-shot field distribution is required for M2, using existing installer work and actual platform requirements. | Signed packages and Mac privacy permissions are unverified. Native packages and their trust roots have ongoing signing and update costs. Full stack native service hosting is a separate deployment choice. |
+| Limits and pass thresholds | Set per-source windows and budgets, test load and recovery targets, plus required coverage and accepted gaps before the exit exercise. Review decision and handoff measures alongside time. This keeps qualification tied to analyst work. | Real source volume, burst rate, retention and case concurrency are unknown. Limits that become part of approval and custody need requalification when they change. |

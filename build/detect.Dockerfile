@@ -134,6 +134,9 @@ COPY --from=fetch /out/app/chainsaw /app/chainsaw/chainsaw
 COPY --from=fetch /out/app/mappings /app/chainsaw/mappings
 COPY --from=fetch /out/app/rules /app/rules
 COPY --from=fetch /out/licenses /licenses
+COPY LICENSE NOTICE /licenses/
+COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
 COPY deploy/detect/SOURCE-OFFER.txt deploy/detect/ruleset.json /app/
 # The scratch folder is created here and owned by the runtime user. In use it is
 # a size-limited tmpfs that the compose file mounts over it.

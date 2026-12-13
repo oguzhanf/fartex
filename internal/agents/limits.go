@@ -93,6 +93,8 @@ const (
 	ReasonBadRequest       = "bad_request"
 	ReasonBadResponse      = "bad_response"
 	ReasonInternal         = "internal"
+	// ReasonModelChanged: a turn was answered by another model than the one the run began with.
+	ReasonModelChanged = "model_changed"
 )
 
 // The messages an analyst reads. They hold no text from evidence and none from the model.
@@ -108,6 +110,7 @@ const (
 	msgFiltered         = "The model provider's content filter stopped the answer, so the investigation stopped. The notes written so far are kept."
 	msgOperatorStop     = "An operator stopped the investigation. The notes written so far are kept."
 	msgInterrupted      = "The investigation service stopped while this investigation was running, so it was ended. The notes written so far are kept. Start a new investigation."
+	msgModelChanged     = "The model behind the gateway changed while this investigation ran, so it was stopped. The notes written so far are kept. Start a new investigation to use the new model."
 	msgNoModel          = "No model is connected. Connect a model with the launcher (fartex model set), then start the investigation again."
 	msgAuth             = "The model provider did not accept the credentials of the connected model, or the investigator is not allowed to use the model gateway. Check the model with the launcher (fartex model status)."
 	msgRateLimited      = "The model provider is limiting requests. The investigation stopped after it tried again. Try again later."

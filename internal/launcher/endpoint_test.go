@@ -248,7 +248,10 @@ func TestUpRefusesTheCollectionVolumesOfAnotherProject(t *testing.T) {
 }
 
 func TestVolumesOfThisProjectDoNotStopUp(t *testing.T) {
-	app, runner, output, _ := testLauncher(t)
+	app, runner, output, home := testLauncher(t)
+	if _, err := saveInstallation(home, installation{}, defaultPort, "dev", endpointRequest{}); err != nil {
+		t.Fatal(err)
+	}
 	runner.volumeOut = "fartex-vr-config\tfartex\nfartex-vr-data\tfartex\nfartex-collector-keys\tfartex\nfartex-vr-client\tfartex\n"
 	if code := app.Execute(context.Background(), []string{"up", "--no-open"}); code != 0 {
 		t.Fatalf("up returned %d: %s", code, output)
@@ -428,7 +431,10 @@ func TestUpRefusesADetectNetworkOfAnotherProject(t *testing.T) {
 		t.Errorf("missing owner message: %s", output)
 	}
 	// The network of this project does not stop up.
-	app2, runner2, output2, _ := testLauncher(t)
+	app2, runner2, output2, home2 := testLauncher(t)
+	if _, err := saveInstallation(home2, installation{}, defaultPort, "dev", endpointRequest{}); err != nil {
+		t.Fatal(err)
+	}
 	runner2.networkOut = "fartex_detect\tfartex\nfartex_default\tfartex\n"
 	if code := app2.Execute(context.Background(), []string{"up", "--no-open"}); code != 0 {
 		t.Fatalf("up returned %d: %s", code, output2)

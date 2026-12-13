@@ -6,7 +6,7 @@
  */
 import type { CaseItem, Collection, Endpoint, EvidenceItem, Finding, GraphDoc, GraphDocNode } from "../api";
 import { collectionForEvidence, shortProgress, shortStatus } from "../collections";
-import { analysisShortInfo, edgeWord } from "../detect";
+import { analysisShortInfo, relationshipLabel, UNKNOWN_RELATION } from "../detect";
 import type { IconName } from "../Icons";
 import { formatBytes, showText, type TextPart } from "../text";
 import type { ActivityView, Focus } from "./activityView";
@@ -211,11 +211,11 @@ export function buildModel(input: GraphInput, opts: ModelOptions = {}): GraphMod
     byId.set(node.id, node);
     return node;
   };
-  const link = (source: string, target: string, label: string) => {
+  const link = (source: string, target: string, kind: string) => {
     const id = `${source}>${target}`;
     if (edgeIds.has(id)) return;
     edgeIds.add(id);
-    edges.push({ id, source, target, label, from: source, to: target, reversed: false });
+    edges.push({ id, source, target, kind, label: relationshipLabel(kind), from: source, to: target, reversed: false });
   };
 
   // The case.
@@ -297,7 +297,7 @@ export function buildModel(input: GraphInput, opts: ModelOptions = {}): GraphMod
       attention: ring !== null,
       name: `${c.profile} ${c.endpoint_hostname ?? ""} ${tone.label}`.toLowerCase(),
     });
-    link(nodeId("endpoint", c.endpoint_id), id, "collected from");
+    link(nodeId("endpoint", c.endpoint_id), id, "collected_from");
   }
 
   // Evidence, folded when a parent has many.
@@ -327,11 +327,11 @@ export function buildModel(input: GraphInput, opts: ModelOptions = {}): GraphMod
   for (const parent of [caseNode, ...collections.map((c) => nodeId("collection", c.id))]) {
     const list = children.get(parent);
     if (!list) continue;
-    const edgeLabel = parent === caseNode ? "holds" : "produced";
+    const edgeKind = parent === caseNode ? "holds" : "produced";
     if (list.length <= threshold) {
       for (const ev of list) {
         evidenceNode(ev);
-        link(parent, nodeId("evidence", ev.id), edgeLabel);
+        link(parent, nodeId("evidence", ev.id), edgeKind);
       }
       continue;
     }
@@ -339,7 +339,7 @@ export function buildModel(input: GraphInput, opts: ModelOptions = {}): GraphMod
     if (expanded.has(gid)) {
       list.forEach((ev, i) => {
         evidenceNode(ev, { groupId: gid, anchors: i === 0 ? [gid] : [] });
-        link(parent, nodeId("evidence", ev.id), edgeLabel);
+        link(parent, nodeId("evidence", ev.id), edgeKind);
       });
       continue;
     }
@@ -358,7 +358,7 @@ export function buildModel(input: GraphInput, opts: ModelOptions = {}): GraphMod
       name: `${list.length} evidence items`,
     });
     for (const m of members) foldedInto.set(m, gid);
-    link(parent, gid, edgeLabel);
+    link(parent, gid, edgeKind);
   }
 
   // Findings.
@@ -426,7 +426,6 @@ const ACTIVITY_COLUMNS: ColumnInfo[] = [
   { col: 4, title: "Addresses", icon: "address" },
   { col: 5, title: "Findings", icon: "finding" },
 ];
-const ACTIVITY_EDGES = new Set(["logged_on_to", "ran_on", "started", "ran_as", "wrote", "connected_to", "connected_from", "involves"]);
 const ENTITY_WORD: Record<EntityKind, string> = { host: "Host", account: "Account", process: "Process", file: "File", address: "Address" };
 
 /** The last part of a path, whichever slash it uses. */
@@ -533,16 +532,16 @@ export function buildDocModel(input: DocInput, opts: DocOptions): GraphModel {
     return node;
   };
   const pairs = new Set<string>();
-  const link = (source: string, target: string, label: string, kind?: string) => {
+  const link = (source: string, target: string, kind: string, role?: string, certainty?: string | null) => {
     const a = byId.get(source);
     const b = byId.get(target);
     if (!a || !b || source === target) return;
-    // One edge for each ordered pair: the renderer holds a simple graph.
-    const key = `${source}>${target}`;
+    // Combine only identical relationship types between the same ordered pair.
+    const key = `${kind}:${source}>${target}:${role ?? ""}`;
     if (pairs.has(key)) return;
     pairs.add(key);
     const back = b.column < a.column;
-    edges.push({ id: kind ? `${kind}:${key}` : key, source, target, label, kind, from: back ? target : source, to: back ? source : target, reversed: back });
+    edges.push({ id: key, source, target, label: relationshipLabel(kind, role, certainty), kind, inferred: certainty === "inferred", from: back ? target : source, to: back ? source : target, reversed: back });
   };
 
   const findingNode = (f: GraphDocNode) => add(findingGNode(f, view === "trail" ? 3 : 5));
@@ -672,25 +671,28 @@ export function buildDocModel(input: DocInput, opts: DocOptions): GraphModel {
     }
     for (const f of dn.filter((n) => n.kind === "finding").sort(byNode)) findingNode(f);
     // Edges, now that every node exists.
-    for (const e of de) if (e.kind === "collected_from") link(e.source, e.target, edgeWord(e.kind), e.kind);
-    for (const [p, c, w] of holds) link(p, c, w, w === "produced" ? "produced" : "holds");
+    for (const e of de) if (e.kind === "collected_from") link(e.source, e.target, e.kind, e.role, e.certainty);
+    for (const [parent, child, kind] of holds) link(parent, child, kind);
     const supported = new Set<string>();
     for (const e of de) {
       if (e.kind !== "supports") continue;
       const source = byId.has(e.source) ? e.source : foldedInto.get(e.source);
       if (source && byId.has(e.target)) {
-        link(source, e.target, edgeWord(e.kind), e.kind);
+        link(source, e.target, e.kind, e.role, e.certainty);
         supported.add(e.target);
       }
     }
-    for (const f of dn.filter((n) => n.kind === "finding")) if (!supported.has(f.id)) link(caseNode, f.id, "records", "records");
+    for (const f of dn.filter((n) => n.kind === "finding")) if (!supported.has(f.id)) link(caseNode, f.id, "records");
+    for (const e of de) {
+      if (relationshipLabel(e.kind) === UNKNOWN_RELATION) link(foldedInto.get(e.source) ?? e.source, foldedInto.get(e.target) ?? e.target, e.kind);
+    }
   } else {
     const ents = dn.filter((n) => n.kind === "entity" && n.entity_kind !== undefined && isEntityKind(n.entity_kind));
     for (const kind of ENTITY_KINDS) {
       for (const e of ents.filter((n) => n.entity_kind === kind).sort(byLabel)) add(entityGNode(e, kind));
     }
     for (const f of dn.filter((n) => n.kind === "finding").sort(byNode)) findingNode(f);
-    for (const e of de) if (ACTIVITY_EDGES.has(e.kind)) link(e.source, e.target, edgeWord(e.kind), e.kind);
+    for (const e of de) link(e.source, e.target, e.kind, e.role, e.certainty);
   }
 
   const notice =

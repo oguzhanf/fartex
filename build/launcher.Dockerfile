@@ -4,17 +4,24 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/fartex ./cmd/fartex
 COPY internal/launcher ./internal/launcher
+COPY internal/release ./internal/release
 COPY internal/version ./internal/version
 COPY deploy ./deploy
 # The tests read the Dockerfiles to check that the base images are pinned.
 COPY build ./build
 
 FROM source AS test
-RUN go vet ./cmd/fartex/... ./internal/launcher/... ./deploy/...
-RUN go test ./cmd/fartex/... ./internal/launcher/... ./deploy/...
+RUN go vet ./cmd/fartex/... ./internal/launcher/... ./internal/release/... ./deploy/...
+RUN go test ./cmd/fartex/... ./internal/launcher/... ./internal/release/... ./deploy/...
 
+# The five launchers. For a release, the image digests, the registry and the
+# checksums of the offline bundles are compiled in. The build is repeatable:
+# the same sources and the same arguments give the same bytes.
 FROM source AS build
 ARG FARTEX_VERSION=dev
+ARG FARTEX_REGISTRY=
+ARG FARTEX_IMAGE_DIGESTS=
+ARG FARTEX_BUNDLE_SUMS=
 ENV CGO_ENABLED=0
 RUN set -eu; \
     mkdir -p /out; \
@@ -23,10 +30,33 @@ RUN set -eu; \
       arch="${target#*/}"; \
       output="/out/fartex-${os}-${arch}"; \
       if [ "$os" = windows ]; then output="${output}.exe"; fi; \
-      GOOS="$os" GOARCH="$arch" go build -trimpath \
-        -ldflags "-X github.com/oguzhanf/fartex/internal/version.Version=${FARTEX_VERSION}" \
+      GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false \
+        -ldflags "-s -w -buildid= \
+          -X github.com/oguzhanf/fartex/internal/version.Version=${FARTEX_VERSION} \
+          -X github.com/oguzhanf/fartex/internal/version.Registry=${FARTEX_REGISTRY} \
+          -X github.com/oguzhanf/fartex/internal/version.ImageDigests=${FARTEX_IMAGE_DIGESTS} \
+          -X github.com/oguzhanf/fartex/internal/version.BundleSums=${FARTEX_BUNDLE_SUMS}" \
         -o "$output" ./cmd/fartex; \
     done
 
+# A launcher that has the test hooks of the install journal. It is for failure
+# tests only and is never part of a release.
+FROM source AS testbin
+ARG FARTEX_VERSION=dev
+ARG FARTEX_REGISTRY=
+ARG FARTEX_IMAGE_DIGESTS=
+ARG FARTEX_BUNDLE_SUMS=
+ENV CGO_ENABLED=0
+RUN mkdir -p /out && GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -tags fartextest \
+    -ldflags "-s -w -buildid= \
+      -X github.com/oguzhanf/fartex/internal/version.Version=${FARTEX_VERSION} \
+      -X github.com/oguzhanf/fartex/internal/version.Registry=${FARTEX_REGISTRY} \
+      -X github.com/oguzhanf/fartex/internal/version.ImageDigests=${FARTEX_IMAGE_DIGESTS} \
+      -X github.com/oguzhanf/fartex/internal/version.BundleSums=${FARTEX_BUNDLE_SUMS}" \
+    -o /out/fartex-linux-amd64-fartextest ./cmd/fartex
+
 FROM scratch AS export
 COPY --from=build /out/ /
+
+FROM scratch AS exporttest
+COPY --from=testbin /out/ /

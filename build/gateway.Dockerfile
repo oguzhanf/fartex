@@ -4,7 +4,7 @@
 #   docker build -f build/gateway.Dockerfile --target runtime -t fartex-gateway:dev .
 #
 # The runtime image holds the fartex-gateway program and the CA certificates it
-# needs to reach a model provider over https. It has no shell and no other file.
+# needs to reach a model provider over https, along with its licences.
 #
 # The release image is built WITHOUT any build tag. The fake provider that tests
 # and the exit check use is linked in only with the tag fartex_fake:
@@ -38,5 +38,8 @@ FROM scratch AS runtime
 WORKDIR /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/fartex-gateway /app/fartex-gateway
+COPY LICENSE NOTICE /licenses/
+COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
 USER 65532:65532
 ENTRYPOINT ["/app/fartex-gateway"]

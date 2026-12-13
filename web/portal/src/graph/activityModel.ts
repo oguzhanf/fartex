@@ -3,7 +3,7 @@
  * card and edge. It holds no positions: see `activityLayout.ts`. Every string that comes from evidence goes through the text module.
  */
 import type { CaseItem, GraphDoc } from "../api";
-import { edgeWord } from "../detect";
+import { relationshipLabel, UNKNOWN_RELATION } from "../detect";
 import { concatParts, showParts, showText, type TextPart } from "../text";
 import { severityTone } from "../tone";
 import { ITEM_KINDS, rankOf, FOLD_PAGE, type ActivityIndex, type ActivityView, type ItemKind, type ViewGroup } from "./activityView";
@@ -95,13 +95,13 @@ export function buildActivityModel(input: { kase: CaseItem | null; doc: GraphDoc
     const b = byId.get(e.target);
     if (!a || !b) continue;
     const inferred = e.certainty === "inferred";
-    const word = edgeWord(e.kind, e.role) + (inferred ? " (inferred)" : "");
+    const word = relationshipLabel(e.kind, e.role, e.certainty);
     const back = b.column < a.column;
     edges.push({
       id: e.id,
       source: e.source,
       target: e.target,
-      label: e.members > 1 ? `${word} ×${e.members}` : word,
+      label: e.members > 1 && word !== UNKNOWN_RELATION ? `${word} ×${e.members}` : word,
       kind: e.kind,
       inferred: inferred || undefined,
       from: back ? e.target : e.source,

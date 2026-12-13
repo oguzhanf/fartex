@@ -1,0 +1,60 @@
+# The Podman overlay. The launcher writes this file next to kit.yaml and adds it to
+# the Compose command only when the container engine is Podman. Docker never reads it.
+#
+# It makes two changes. Both are about tmpfs mounts, and nothing else.
+#
+# 1. The owner of the private scratch folders. kit.yaml gives the private scratch
+#    folders of three services to the service user with the tmpfs options uid=65532
+#    and gid=65532 (and mode 0700). Podman refuses those two options ("unknown mount
+#    option": Podman 4.9, 5.4 and 6.2 were all tried). Podman has its own option for
+#    the same thing: U. A tmpfs with U is owned by the user and group of the
+#    container (65532:65532 for these services), and the mode stays 0700. So the
+#    folder has the same owner and the same mode as on Docker.
+#
+# 2. A tmpfs at /run/secrets for every service that has a secret. Fedora, RHEL and
+#    their relatives ship /usr/share/containers/mounts.conf, which makes Podman mount
+#    a host folder at /run/secrets in every container. With a read-only root, crun
+#    then cannot put the secret files below it ("open .../run/secrets/NAME: No such
+#    file or directory", seen on Fedora with Podman 6.2.1 and crun 1.31). A small
+#    tmpfs at /run/secrets (mode 0555, no write for the service user, noexec, nosuid,
+#    nodev, 64 KiB) gives the secret files a place to be mounted. The secret files
+#    keep their own owner and mode. On other systems the tmpfs is harmless.
+#
+# Every size, mode and flag of the other mounts is copied from kit.yaml, and a unit
+# test keeps the two files equal. Compose merges tmpfs lists by mount path, so each
+# line below replaces the line of the same path in kit.yaml (tested with Compose 2.26,
+# 2.40 and 5.8). It cannot add a capability, a network, a port or a writable path of
+# the root file system.
+#
+# The one difference that remains for change 1: Docker names the owner (65532) in the
+# file. Podman takes it from the user of the container. Both services run as 65532 (the
+# user: line of kit.yaml or the USER of the image), so the result is the same; the test
+# lanes check it.
+services:
+  ledger:
+    tmpfs:
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+  ledger-init:
+    tmpfs:
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+  api:
+    tmpfs:
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+  collector:
+    tmpfs:
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+  detect:
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+      - /scratch:size=1152m,U,mode=0700,noexec,nosuid,nodev
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+  gateway:
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+      - /run/private:size=1m,U,mode=0700,noexec,nosuid,nodev
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+  agents:
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+      - /run/private:size=1m,U,mode=0700,noexec,nosuid,nodev
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev

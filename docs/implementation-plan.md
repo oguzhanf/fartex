@@ -53,7 +53,7 @@ The requirements cover several independent subsystems, so this plan is a sequenc
 | Ledger | Cases, tasks, findings, graph assertions, approvals, briefs, audit, job queue | PostgreSQL. Gigabytes, not terabytes. |
 | Evidence store | Originals with hashes, manifests and custody records; Parquet event files | Filesystem driver on one machine, S3-compatible driver (SeaweedFS or cloud) at scale. |
 | Query | SQL over Parquet | DuckDB embedded; ClickHouse and OpenSearch as optional profiles. |
-| Workers | Parsers and analyzers (Hayabusa, Chainsaw, YARA-X, Plaso, Volatility 3, Dissect, Zeek, Suricata) | Pull jobs from the ledger queue. No container-socket access. |
+| Workers | Parsers and analyzers (Chainsaw v2.18.1 with pinned SigmaHQ rules, YARA-X, Plaso, Volatility 3, Dissect, Zeek, Suricata) | Pull jobs from the ledger queue. No container-socket access. |
 | Collection | Velociraptor run headless, one-shot collectors, cloud and SaaS log export | Behind adapters; its console is never shown to the analyst. |
 | Agent runtime | Lead investigator and defender sub-agents | Self-hosted, provider-neutral tool loop; durable tasks in the ledger. |
 | Model gateway | The only route to any model provider | One adapter per provider, a role-to-model mapping, model allowlist, data minimization, budgets, refusal handling, fallback between providers, audit. |
@@ -90,7 +90,7 @@ Each milestone ends with an exit test. From M1 on, the exit test includes a live
 | # | Milestone | Delivers | Design goals | Requirements |
 |---|---|---|---|---|
 | M0 | Foundations | Decision records from the research spikes; lab runbook; licence register; repository skeleton with container builds; launcher with preflight and `up` that opens an empty portal; site skeleton published | DG-1 to DG-3 | 16, 17, 19, 20, 22, 24 |
-| M1 | Thin slice, end to end | One Windows lab host: collect triage through headless Velociraptor, parse with Hayabusa, store evidence with custody, write findings to the ledger, show them on the case screen and as a first live graph. A minimal read-only lead investigator narrates what it sees | DG-5, DG-9, DG-10, DG-13, DG-17 | 2, 6, 7, 11, 12, 19 |
+| M1 | Thin slice, end to end | One Windows lab host: collect triage through headless Velociraptor, parse with Chainsaw v2.18.1 using pinned SigmaHQ rules, store evidence with custody, write findings to the ledger, show them on the case screen and as a first live graph. A minimal read-only lead investigator narrates what it sees. See the [M1 detection decision](decisions/M1-decisions.md) and [version pins](decisions/M1c-chainsaw-contract.md#versions-and-pins). | DG-5, DG-9, DG-10, DG-13, DG-17 | 2, 6, 7, 11, 12, 19 |
 | M2 | Collection and credentials | Collectors for Windows, Linux and macOS; Active Directory and cloud or SaaS log export; credential broker; connection types (WinRM, SSH, API, Kubernetes); guided collection in the portal; scoped "extend reach" requests | DG-11, DG-12, DG-14 | 6, 8, 9, 10 |
 | M3 | Analysis and the event lake | Worker fleet and job queue; Parquet and DuckDB; normalization to OCSF; Sigma and YARA detection; search and timeline views; inert rendering of hostile text; backpressure | DG-13, DG-14, DG-16, DG-18 | 6, 7 |
 | M4 | Graph and portal depth | Assertion model with observed, inferred and possible; entity resolution; stable live layout; replay; "needs you now" queue; command palette; handoff view; table equivalent of the graph | DG-6 to DG-8, DG-15, DG-17, DG-19, DG-23 | 11, 12 |
@@ -137,7 +137,7 @@ Default model roles for the Claude provider, to be confirmed in S3 and measured 
 
 - **Planning.** At the start of a milestone the orchestrator writes `docs/plans/M<n>-<name>.md`: files, interfaces, tests and steps, with each task tied to its design goals.
 - **Coding.** Each task goes to `codex-delegate` first. If Codex fails or cannot do it, the task goes to a Claude `worker`. The orchestrator says so once per cause.
-- **Known blocker.** On this machine Codex can search the web but cannot run commands or write files, because its sandbox helper fails at startup. Until that is repaired, coding tasks will fall back to Claude agents. Diagnosing it is the first M0 task; repairing it may need the owner.
+- **Known blocker.** As of 2026-12-13, Codex CLI 0.177.3 reads and edits files and runs commands in this repo. Its workspace-write sandbox cannot reach Docker on Windows. By owner decision, Docker tasks run with the sandbox off for that run.
 - **Review.** A fresh agent reviews each task against the plan. The gateway, broker, executor and policy code get an independent security review.
 - **Tests.** Tests are written first and run in containers, by an agent, on this machine.
 - **Commits.** One body of work per commit, pushed once per milestone.

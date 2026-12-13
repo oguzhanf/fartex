@@ -30,7 +30,8 @@ func TestAgentRunsHaveNullableModelColumnsThatOnlyTheInvestigatorSetsOnce(t *tes
 	set := `UPDATE agent_runs SET model_family = $2, model_id = $3 WHERE id = $1`
 
 	// No other role may set it. The api has no right on the columns, the others none on the table.
-	refused(t, w.roles.API, "api sets the model", set, run.ID, "anthropic", "claude-x")
+	// (The rule of the trigger for the api is tested in TestTheApiBranchOfTheGuardRefusesAModelChangeEvenWithTheColumnRight.)
+	refused(t, w.roles.API, "api sets the model (no column right)", set, run.ID, "anthropic", "claude-x")
 	refused(t, w.roles.Collector, "collector sets the model", set, run.ID, "anthropic", "claude-x")
 	refused(t, w.roles.Detect, "detect sets the model", set, run.ID, "anthropic", "claude-x")
 
@@ -123,8 +124,9 @@ func TestAgentNotesTakeTheModelOfTheirRunInTheDatabase(t *testing.T) {
 func TestServiceHealthIsWrittenOnlyByTheInvestigatorRoleAndOnlyForTheGateway(t *testing.T) {
 	w := seedAgentWorld(t)
 	ctx := context.Background()
-	upsert := `INSERT INTO service_health (service, state, checked_at, detail) VALUES ($1, $2, now(), $3)
-		ON CONFLICT (service) DO UPDATE SET state = EXCLUDED.state, checked_at = EXCLUDED.checked_at, detail = EXCLUDED.detail`
+	// The time of the heartbeat is not named: the database clock sets it (0014).
+	upsert := `INSERT INTO service_health (service, state, detail) VALUES ($1, $2, $3)
+		ON CONFLICT (service) DO UPDATE SET state = EXCLUDED.state, detail = EXCLUDED.detail`
 
 	if _, err := w.roles.Agents.Exec(ctx, upsert, "gateway", "reachable", ""); err != nil {
 		t.Fatalf("the investigator could not write the heartbeat of the gateway: %v", err)
@@ -138,7 +140,9 @@ func TestServiceHealthIsWrittenOnlyByTheInvestigatorRoleAndOnlyForTheGateway(t *
 
 	// Only the row of the gateway.
 	refusedWith(t, w.roles.Agents, "write the row of another service", "42501", upsert, "api", "reachable", "")
-	refusedWith(t, w.roles.Agents, "rename the gateway row", "42501", `UPDATE service_health SET service = 'api'`)
+	// A rename is refused for want of a column right. The rule of the trigger itself is
+	// tested in TestTheInvestigatorCannotRenameTheGatewayRowEvenWithTheColumnRight.
+	refusedWith(t, w.roles.Agents, "rename the gateway row (no column right)", "42501", `UPDATE service_health SET service = 'api'`)
 	refused(t, w.roles.Agents, "delete the row", `DELETE FROM service_health`)
 	refused(t, w.roles.Agents, "truncate the table", `TRUNCATE service_health`)
 	refusedWith(t, w.roles.Agents, "a state that is not one", "23514", upsert, "gateway", "fine", "")

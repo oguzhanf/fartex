@@ -98,7 +98,7 @@ const CASES: MockCase[] = [
   makeCase("mock-huge", "C-9999", "Mock: 60 hosts, 740 findings, 6,000 timeline items (made-up data)", SPEC_BIG, 6000, false),
   makeCase("mock-ai", "C-9998", "Mock: lateral movement, with an AI investigation (made-up data)", { hosts: 2, accounts: 5, processes: 10, files: 6, addresses: 4, findings: 4, evidence: 3, seed: 5 }, 40, true),
 ];
-const caseOf = (id: string) => CASES.find((c) => c.id === id);
+export const caseOf = (id: string) => CASES.find((c) => c.id === id);
 const findingOwner = (fid: string) => CASES.find((c) => c.byId.has(`finding:${fid}`));
 const entityOwner = (eid: string) => CASES.find((c) => c.byId.has(`entity:${eid}`));
 

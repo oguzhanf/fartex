@@ -127,7 +127,7 @@ func TestRequestsMayCarryCredentialShapedEvidence(t *testing.T) {
 			quoted, _ := json.Marshal(evidence)
 			// Provider state must be one the gateway signed for this run.
 			inner := json.RawMessage(`{"quote":` + string(quoted) + `}`)
-			sealed := server.sealProviderState("run-1", providerBinding(provider), inner)
+			sealed := server.sealProviderState("run-1", providerBinding(provider.Name(), ""), inner)
 			body := `{"run_id":"run-1","system":` + string(quoted) + `,"max_output_tokens":64,` +
 				`"tools":[{"name":"look","description":` + string(quoted) + `,"schema":{"type":"object","description":` + string(quoted) + `}}],` +
 				`"messages":[` +

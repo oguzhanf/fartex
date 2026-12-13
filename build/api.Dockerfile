@@ -36,6 +36,15 @@ COPY web/portal/package.json web/portal/package-lock.json ./
 RUN npm ci
 COPY web/portal/ ./
 RUN npm test && npm run build
+# Include licences for the portal's production dependencies from the same npm install.
+RUN set -eu; \
+    packages="$(node -p 'Object.entries(require("./package-lock.json").packages) \
+      .filter(([path, pkg]) => path && !pkg.dev).map(([path]) => path).join("\n")')"; \
+    for package in $packages; do \
+      destination="/out/portal-licenses/${package#node_modules/}"; \
+      mkdir -p "$destination"; \
+      cp "$package"/LICENSE* "$destination/"; \
+    done
 
 # Built from the sources alone, not from the test stage: a release image is not a
 # by-product of a test run. Run the test stage when you want the tests.
@@ -51,6 +60,10 @@ WORKDIR /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/fartex-api /app/fartex-api
 COPY --from=portal /src/web/portal/dist/ /app/portal/
+COPY LICENSE NOTICE /licenses/
+COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
+COPY --from=portal /out/portal-licenses/ /licenses/portal/
 # The evidence directory is created here and owned by the runtime user. Docker
 # copies this ownership into a new named volume on first use, so the non-root
 # user can write to a fresh /data/evidence volume.

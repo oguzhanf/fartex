@@ -61,14 +61,14 @@ func TestModelStatusRouteUsesTheSameLabelAsPublicStatus(t *testing.T) {
 
 	local := strings.Replace(modelStatusFixture, `"local":false`, `"local":true`, 1)
 	local = strings.Replace(local, "models.example:8443", "[::1]:11434", 1)
-	local = strings.Replace(local, `"qualification":null`, `"qualification":{"status":"qualified_with_limits","limits":["budget"],"reasons":["Text\u202ehere"],"inconclusive":false,"checked_at":"2026-12-12T08:01:00Z"}`, 1)
+	local = strings.Replace(local, `"qualification":null`, `"qualification":{"status":"qualified_with_limits","limits":["می\u200cروم"],"reasons":["Text\u202ehere 👩\u200d💻"],"inconclusive":false,"checked_at":"2026-12-12T08:01:00Z"}`, 1)
 	putModelStatus(t, dir, local)
 	checked := read("demo/model (qualified with limits)")
 	if !checked.StaysOnNetwork || checked.DataNotice != "Case data stays on this network ([::1]:11434)." ||
 		checked.Qualification.State != "qualified_with_limits" || checked.Qualification.Label != "qualified with limits" ||
 		checked.Qualification.CheckedAt == nil || *checked.Qualification.CheckedAt != "2026-12-12T08:01:00Z" ||
 		len(checked.Qualification.Limits) != 1 || len(checked.Qualification.Reasons) != 1 ||
-		checked.Qualification.Reasons[0] != `Text\u202ehere` {
+		checked.Qualification.Limits[0] != "می\u200cروم" || checked.Qualification.Reasons[0] != "Text\\u202ehere 👩\u200d💻" {
 		t.Fatalf("qualified model = %+v", checked)
 	}
 	putModelStatus(t, dir, strings.ReplaceAll(strings.ReplaceAll(local, "qualified_with_limits", "not_qualified"), `"inconclusive":false`, `"inconclusive":true`))

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -264,14 +265,16 @@ func ErrorForStatus(status int, retryAfter time.Duration, detail string, secrets
 }
 
 // CleanDetail makes a provider message safe to place in an error: patterns and
-// exact secrets are redacted first, then control characters go and the length
-// is bounded.
+// exact secrets are redacted first, then controls and Unicode format characters
+// become spaces and the length is bounded. The zero-width non-joiner and joiner
+// stay because they shape letters and join emoji in diagnostic prose.
 func CleanDetail(detail string, secrets []string) string {
 	detail = Redact(detail, secrets...)
 	var out strings.Builder
 	runes := 0
 	for _, r := range detail {
-		if r == utf8.RuneError || r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+		if r == utf8.RuneError || unicode.IsControl(r) ||
+			(unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d') {
 			r = ' '
 		}
 		if runes == maxErrorDetailRunes {

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/safetext"
 )
 
 const (
@@ -149,10 +150,10 @@ func readModelStatus(dir string) modelView {
 			state, qualificationLabel = "inconclusive", "inconclusive"
 		}
 		for i, limit := range check.Limits {
-			check.Limits[i] = showText(limit)
+			check.Limits[i] = showQualificationProse(limit)
 		}
 		for i, reason := range check.Reasons {
-			check.Reasons[i] = showText(reason)
+			check.Reasons[i] = showQualificationProse(reason)
 		}
 		view.Qualification = modelQualificationView{
 			State: state, Label: qualificationLabel, Limits: check.Limits, Reasons: check.Reasons,
@@ -168,6 +169,10 @@ func readModelStatus(dir string) modelView {
 		view.DataNotice = "Case data stays on this network (" + host + ")."
 	}
 	return view
+}
+
+func showQualificationProse(s string) string {
+	return safetext.EscapeProse(safetext.Clean(s, maxModelStatusBytes))
 }
 
 func modelStatusBytes(dir string) []byte {

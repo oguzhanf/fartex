@@ -1,0 +1,436 @@
+package launcher
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const restoreUsage = "Usage: fartex restore FILE [--yes] [--verify-only] [--passphrase-file FILE] [--secrets-to DIR] [--allow-unauthenticated]"
+
+func (l *Launcher) cmdRestore(ctx context.Context, args []string) int {
+	// The file name may come before or after the flags.
+	var file string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case strings.HasPrefix(a, "-") && (a == "--secrets-to" || a == "--passphrase-file") && i+1 < len(args):
+			rest = append(rest, a, args[i+1])
+			i++
+		case strings.HasPrefix(a, "-"):
+			rest = append(rest, a)
+		case file == "":
+			file = a
+		default:
+			fmt.Fprintln(l.out, restoreUsage)
+			return 2
+		}
+	}
+	var o backupOptions
+	var secretsTo string
+	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.BoolVar(&o.yes, "yes", false, "")
+	flags.BoolVar(&o.verifyOnly, "verify-only", false, "")
+	flags.BoolVar(&o.allowUnauthenticated, "allow-unauthenticated", false, "")
+	flags.StringVar(&secretsTo, "secrets-to", "", "")
+	flags.StringVar(&o.passphraseFile, "passphrase-file", "", "")
+	if file == "" || flags.Parse(rest) != nil || flags.NArg() != 0 {
+		fmt.Fprintln(l.out, restoreUsage)
+		return 2
+	}
+	home, err := stateHome()
+	if err != nil {
+		fmt.Fprintln(l.out, "The Fartex state directory could not be located. Set FARTEX_HOME to a valid directory.")
+		return 1
+	}
+	if o.verifyOnly || secretsTo != "" {
+		return l.verifyBackupCommand(home, file, secretsTo, o)
+	}
+	home, inst, ok := l.installedHome(ctx)
+	if !ok {
+		return 1
+	}
+	lock, err := lockInstallation(home)
+	if err != nil {
+		return l.lockError()
+	}
+	defer lock.Close()
+	inst, err = loadInstallation(home)
+	if err != nil || inst.state == nil {
+		return l.stateError()
+	}
+	work, err := os.MkdirTemp(home, "restore-")
+	if err != nil {
+		fmt.Fprintln(l.out, "A temporary folder cannot be created in the state folder.")
+		return 1
+	}
+	defer os.RemoveAll(work)
+	parts := filepath.Join(work, "parts")
+	meta, err := readBackup(file, parts)
+	if err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
+		return 1
+	}
+	_, authenticated, err := l.authenticateBackup(home, meta, o)
+	if err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
+		return 1
+	}
+	if err := validateEvidenceFile(filepath.Join(parts, partEvidence)); err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
+		return 1
+	}
+	installed := strings.TrimPrefix(inst.state.Images.API, apiImage)
+	if meta.Version != installed {
+		fmt.Fprintf(l.out, "The backup is from Fartex %s, but Fartex %s is installed here. A backup can be restored only into the same version. Install that version (or restore, then update). Nothing was changed.\n", meta.Version, installed)
+		return 1
+	}
+	fmt.Fprintf(l.out, "The backup is valid. It was made %s by Fartex %s.\n", meta.Created.Format(time.RFC3339), meta.Version)
+	fmt.Fprintln(l.out, "Restoring replaces the database and the evidence of this installation with the backup. Fartex first saves the current data to a backup of its own.")
+	if !o.yes {
+		if !l.stdinTTY() {
+			fmt.Fprintln(l.out, "There is no terminal to ask you. Run again with --yes. Nothing was changed.")
+			return 1
+		}
+		if !l.confirm(installOptions{}, "Replace the current data?", false) {
+			fmt.Fprintln(l.out, "Nothing was changed.")
+			return 1
+		}
+	}
+	safety := filepath.Join(home, "backups", "pre-restore-"+time.Now().UTC().Format("20060102T150405Z")+backupExtension)
+	if err := l.createBackup(ctx, home, inst, safety, ""); err != nil {
+		fmt.Fprintf(l.out, "Fartex could not save the current data first (%s), so it did not restore. Nothing was changed.\n", redact(err.Error(), inst.secrets()...))
+		return 1
+	}
+	fmt.Fprintf(l.out, "The current data is saved in %s.\n", safety)
+	if err := l.restoreData(ctx, home, inst, parts, false, !authenticated); err != nil {
+		fmt.Fprintf(l.out, "The restore failed: %s. The data may be incomplete. To go back, run: fartex restore %s --yes\n", redact(err.Error(), inst.secrets()...), safety)
+		return 1
+	}
+	fmt.Fprintln(l.out, "The data is restored and Fartex is running again.")
+	return 0
+}
+
+// verifyBackupCommand checks a backup without an installation, and can decrypt
+// its secrets into a folder for recovery.
+func (l *Launcher) verifyBackupCommand(home, file, secretsTo string, options backupOptions) int {
+	parent := os.TempDir()
+	if stateParent, err := stateHome(); err == nil {
+		if dirExists(stateParent) {
+			parent = stateParent
+		}
+	}
+	work, err := os.MkdirTemp(parent, ".fartex-verify-")
+	if err != nil {
+		fmt.Fprintln(l.out, "A temporary folder cannot be created.")
+		return 1
+	}
+	defer os.RemoveAll(work)
+	parts := filepath.Join(work, "parts")
+	meta, err := readBackup(file, parts)
+	if err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s.\n", err)
+		return 1
+	}
+	passphrase, _, err := l.authenticateBackup(home, meta, options)
+	if err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s.\n", err)
+		return 1
+	}
+	if err := validateEvidenceFile(filepath.Join(parts, partEvidence)); err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s.\n", err)
+		return 1
+	}
+	fmt.Fprintf(l.out, "The backup is valid. It was made %s by Fartex %s, and holds %d parts.\n", meta.Created.Format(time.RFC3339), meta.Version, len(meta.Parts))
+	if secretsTo == "" {
+		return 0
+	}
+	if !meta.Secrets {
+		fmt.Fprintln(l.out, "This backup has no secrets (it was made without --with-secrets).")
+		return 1
+	}
+	data, err := os.ReadFile(filepath.Join(parts, partSecrets))
+	if err != nil {
+		return 1
+	}
+	plain, err := decryptSecrets(data, passphrase)
+	if err != nil {
+		fmt.Fprintln(l.out, err.Error()+".")
+		return 1
+	}
+	if _, err := os.Stat(secretsTo); err == nil {
+		fmt.Fprintln(l.out, "The folder "+secretsTo+" exists already. Choose a new folder, so no file is overwritten.")
+		return 1
+	}
+	if err := extractSecrets(plain, secretsTo); err != nil {
+		fmt.Fprintf(l.out, "The secrets could not be written: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(l.out, "The secrets are in %s (private to you). To use them with the data volumes of the old installation, set FARTEX_HOME to that folder.\n", secretsTo)
+	return 0
+}
+
+func extractSecrets(plain []byte, dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tr := tar.NewReader(bytes.NewReader(plain))
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		clean := filepath.Clean(filepath.FromSlash(header.Name))
+		if header.Typeflag != tar.TypeReg || !filepath.IsLocal(clean) || clean == "." || header.Size > 1<<20 {
+			return errors.New("the secrets part holds a name that is not allowed")
+		}
+		target := filepath.Join(dir, clean)
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, 1<<20))
+		if err != nil {
+			return err
+		}
+		file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		err = protectSecret(file)
+		if err == nil {
+			_, err = file.Write(data)
+		}
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// restoreData puts the database (and, unless dbOnly, the evidence) of a verified
+// backup into the running installation, then starts everything.
+func (l *Launcher) restoreData(ctx context.Context, home string, inst installation, parts string, dbOnly, limited bool) error {
+	if !dbOnly {
+		if err := validateEvidenceFile(filepath.Join(parts, partEvidence)); err != nil {
+			return err
+		}
+	}
+	secrets := inst.secrets()
+	run := func(args ...string) error {
+		r := l.compose(ctx, home, args...)
+		if !r.ok() {
+			return fmt.Errorf("%s failed: %s", strings.Join(args[:min(len(args), 2)], " "), firstLine(redact(r.stderr, secrets...)))
+		}
+		return nil
+	}
+	if err := run("up", "-d", "ledger"); err != nil {
+		return err
+	}
+	if err := l.waitForService(ctx, home, "ledger"); err != nil {
+		return err
+	}
+	dump, err := os.Open(filepath.Join(parts, partLedger))
+	if err != nil {
+		return err
+	}
+	defer dump.Close()
+	var list bytes.Buffer
+	result := l.streamCommand(ctx, dump, &list, l.composeArgs(home, "exec", "-T", "ledger", "pg_restore", "--list")...)
+	if !result.ok() {
+		return errors.New("the database archive could not be listed")
+	}
+	if err := validateDumpList(list.String()); err != nil {
+		return err
+	}
+	if _, err := dump.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err := run("stop", "api", "collector", "detect", "gateway", "agents", "velociraptor"); err != nil {
+		return err
+	}
+	user := "fartex"
+	if limited {
+		// Connect as the restricted user itself. SET ROLE in a superuser
+		// session could be reversed by SQL from the archive.
+		user = "fartex_restore_" + randomSuffix()
+		if err := l.restoreSQL(ctx, home, "postgres", "CREATE ROLE "+user+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"); err != nil {
+			return err
+		}
+	}
+	cleanupUser := func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
+		defer cancel()
+		if err := l.restoreSQL(ctx, home, "fartex", "REASSIGN OWNED BY "+user+" TO fartex", "DROP OWNED BY "+user); err != nil {
+			return err
+		}
+		return l.restoreSQL(ctx, home, "postgres", "DROP ROLE "+user)
+	}
+	if limited {
+		defer func() {
+			if user != "fartex" {
+				_ = cleanupUser()
+			}
+		}()
+	}
+	if err := l.restoreSQL(ctx, home, "postgres", "DROP DATABASE IF EXISTS fartex WITH (FORCE)", "CREATE DATABASE fartex OWNER "+user); err != nil {
+		return err
+	}
+	r := l.streamCommand(ctx, dump, io.Discard, l.composeArgs(home, "exec", "-T", "ledger", "pg_restore", "-U", user, "-d", "fartex",
+		"--no-password", "--no-owner", "--exit-on-error")...)
+	dump.Close()
+	if !r.ok() {
+		return fmt.Errorf("the database could not be restored: %s", firstLine(redact(r.stderr, secrets...)))
+	}
+	if limited {
+		if err := cleanupUser(); err != nil {
+			return err
+		}
+		user = "fartex"
+	}
+	if !dbOnly {
+		ev, err := os.Open(filepath.Join(parts, partEvidence))
+		if err != nil {
+			return err
+		}
+		r := l.streamCommand(ctx, ev, io.Discard, evidenceToolArgs(inst, false, "sh", "-c", "find /data/evidence -mindepth 1 -delete && tar --no-same-owner --no-same-permissions -xf - -C /data/evidence")...)
+		ev.Close()
+		if !r.ok() {
+			return fmt.Errorf("the evidence could not be restored: %s", firstLine(redact(r.stderr, secrets...)))
+		}
+	}
+	port := inst.port()
+	if err := run("up", "-d"); err != nil {
+		return err
+	}
+	startup, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	if ready, failed := l.waitReady(startup, home, portalURL(port), port); !ready {
+		return fmt.Errorf("the %s service did not become ready after the restore", failed)
+	}
+	return nil
+}
+
+func (l *Launcher) restoreSQL(ctx context.Context, home, database string, statements ...string) error {
+	args := []string{"exec", "-T", "ledger", "psql", "-w", "-U", "fartex", "-d", database, "-v", "ON_ERROR_STOP=1"}
+	for _, statement := range statements {
+		args = append(args, "-c", statement)
+	}
+	if r := l.compose(ctx, home, args...); !r.ok() {
+		return errors.New("the database could not be prepared or its ownership could not be restored")
+	}
+	return nil
+}
+
+const maxEvidenceBytes = 64 << 30
+
+func validateEvidenceFile(file string) error {
+	data, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	tr := tar.NewReader(data)
+	var size int64
+	seen := make(map[string]bool)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errors.New("the evidence archive is damaged")
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		if h.Typeflag != tar.TypeReg || h.Linkname != "" || name == "." || !filepath.IsLocal(filepath.FromSlash(name)) ||
+			path.Clean(name) != name || strings.ContainsAny(name, "\\:") || hasControl(name) || seen[name] ||
+			h.Size < 0 || h.Size > maxEvidenceBytes-size || len(seen) >= 1_000_000 {
+			return errors.New("the evidence archive contains an unsafe file name, type or size")
+		}
+		for key := range h.PAXRecords {
+			switch key {
+			case "path", "size", "mtime", "atime", "ctime":
+			default:
+				return errors.New("the evidence archive contains unsupported file metadata")
+			}
+		}
+		seen[name] = true
+		size += h.Size
+	}
+}
+
+var dumpEntry = regexp.MustCompile(`^\d+;\s+\d+\s+\d+\s+(.+)$`)
+
+func validateDumpList(list string) error {
+	for _, line := range strings.Split(list, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, ";") {
+			continue
+		}
+		match := dumpEntry.FindStringSubmatch(line)
+		if len(match) != 2 || !allowedDumpObject(match[1]) {
+			return errors.New("the database archive contains an object outside the Fartex backup format")
+		}
+	}
+	return nil
+}
+
+func allowedDumpObject(object string) bool {
+	if object == "SCHEMA - public pg_database_owner" || object == "COMMENT - SCHEMA public pg_database_owner" || object == "ACL - SCHEMA public pg_database_owner" {
+		return true
+	}
+	fields := strings.Fields(object)
+	if len(fields) < 4 || fields[len(fields)-1] != "fartex" {
+		return false
+	}
+	for _, kind := range []string{"TABLE DATA", "SEQUENCE OWNED BY", "SEQUENCE SET", "FK CONSTRAINT", "CHECK CONSTRAINT",
+		"DEFAULT ACL", "TABLE", "SEQUENCE", "DEFAULT", "CONSTRAINT", "INDEX", "TRIGGER", "ACL"} {
+		if strings.HasPrefix(object, kind+" public ") {
+			return true
+		}
+	}
+	if len(fields) != 4 || fields[0] != "FUNCTION" || fields[1] != "public" {
+		return false
+	}
+	switch fields[2] {
+	case "fartex_refuse_change()", "fartex_protect_evidence()", "fartex_protect_findings()", "fartex_agents_event_types()",
+		"fartex_collector_job_deletes()", "fartex_agents_job_updates()", "fartex_agent_runs_guard()", "fartex_agent_notes_citations()",
+		"fartex_agent_notes_model()", "fartex_service_health_writes()":
+		return true
+	default:
+		return false
+	}
+}
+
+// waitForService waits until one service is healthy.
+func (l *Launcher) waitForService(ctx context.Context, home, service string) error {
+	stopProbes := l.watchPodmanHealth(ctx, home)
+	defer stopProbes()
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if services, ok := l.services(ctx, home); ok && services[service].healthy() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(pollInterval):
+		}
+	}
+	return fmt.Errorf("the %s service did not become healthy", service)
+}

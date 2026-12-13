@@ -3,7 +3,7 @@
  * With links between hosts: the hosts on a circle and a chord for each link. With none: a small timeline for each host,
  * one dot for each finding at the time it was first seen. Pure, so that it can be tested; the view draws the result.
  */
-import { RANK_OF, type HostLink, type HostRow, type SevKey } from "./hosts";
+import { hostLinkLabel, RANK_OF, type HostLink, type HostRow, type SevKey } from "./hosts";
 
 /** The most hosts on the circle: with more, labels would lie over each other. The most linked hosts are kept. */
 export const MAP_MAX_HOSTS = 18;
@@ -29,6 +29,9 @@ export interface MapChord {
   certainty: "observed" | "inferred";
   /** How many accounts and addresses make the link. */
   n: number;
+  label: string;
+  x: number;
+  y: number;
   /** An SVG path. */
   d: string;
 }
@@ -67,7 +70,7 @@ export function linkMap(rows: readonly HostRow[], links: readonly HostLink[], si
     // The curve bends towards the middle of the circle, so that two chords of different hosts do not run along each other.
     const qx = cx + ((a.x + b.x) / 2 - cx) * 0.25;
     const qy = cy + ((a.y + b.y) / 2 - cy) * 0.25;
-    chords.push({ a: l.a, b: l.b, certainty: l.certainty, n: l.via.length, d: `M${a.x.toFixed(1)} ${a.y.toFixed(1)} Q${qx.toFixed(1)} ${qy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}` });
+    chords.push({ a: l.a, b: l.b, certainty: l.certainty, n: l.via.length, label: hostLinkLabel(l), x: (a.x + 2 * qx + b.x) / 4, y: (a.y + 2 * qy + b.y) / 4, d: `M${a.x.toFixed(1)} ${a.y.toFixed(1)} Q${qx.toFixed(1)} ${qy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}` });
   }
   return { nodes, chords, hidden: linked.length - shown.length, centre: { x: cx, y: cy, rx, ry } };
 }

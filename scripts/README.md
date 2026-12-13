@@ -176,3 +176,13 @@ bash scripts/test/run.sh clean    # also remove the fxinst-* images
 - `windows` runs `install.ps1` under `powershell.exe` (5.1) and `pwsh.exe` if present, against the fake server published on `127.0.0.1`, with `FARTEX_INSTALL_DIR` in a temporary folder and `-NoRun -NoPath`. It compares the user PATH, the registry `Path` value, the execution policies, `%LOCALAPPDATA%\Programs` and the temp folders before and after, and deletes its temporary folder. It never runs the real launcher. Add `-ProcessBypass` to the underlying script only if your execution policy blocks the local test script; that applies to the child process only.
 - `install.ps1` refuses to run its main flow on non-Windows systems, so the Linux container tests its functions through dot-sourcing (`. .\install.ps1` loads the functions only) and checks that the main flow exits with code 2.
 - Not covered: macOS (no macOS container exists; `shasum -a 256` and BSD `mktemp`/`mv` are used by reading, not by running), a real TLS download from GitHub, real `minisign` (a stand-in checks the command line), and the PATH update and launcher run of `install.ps1`.
+
+## Release build, install tests on real engines, and the M1e exit test
+
+These are for the people who build and test Fartex, not for users. Everything runs in containers; every resource they create is named `fxie-*` (set `M1E_PREFIX` to use another prefix).
+
+- `scripts/release/build.sh VERSION OUT_DIR` builds a release from a clean checkout in containers: five launchers with the image digests compiled in, the amd64 service images (OCI archives, built reproducibly), the offline bundle, `SHA256SUMS`, `release.json`, an SBOM of every launcher and image binary, and the licence bundle. It prints what it did not build (arm64 images, the signature). `RELEASE_TEST_BINARY=1` also writes a launcher with the kill hook for the tests.
+- `scripts/release/sign.sh DIR` calls `minisign` on `SHA256SUMS`. It needs `FARTEX_MINISIGN_KEY` (the path of the owner's key) and never makes a key.
+- `scripts/release/packages.sh DIR` builds the `.deb`, `.rpm`, winget and Homebrew files. See `scripts/release/README-packages.md`.
+- `scripts/test/m1e/run-lane.sh DISTRO RUNTIME [CASE...]` runs the real launcher against a real container engine inside a privileged container (Debian, Ubuntu, Fedora, Alpine; Docker or Podman), with a local registry that has byte-identical copies of the release images. The cases are in `lane-cases.sh`.
+- `scripts/test/m1e-exit.sh` runs the whole M1e exit test: unit tests, shellcheck, a reproducible release build, every lane, and a fixed list of what cannot run on this machine. Its verdict is PASS only if every item ran and passed.

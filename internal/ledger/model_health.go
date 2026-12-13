@@ -12,8 +12,9 @@ import (
 // ---- the model of a run ----
 
 // Plain-text rules for the family and the model id of a run. The database holds the
-// same rules (migration 0013); the code checks first so that a value that the
-// gateway should never send gives a plain error and not a constraint failure.
+// same rules (0013 for the family, 0014 for the model id; a test holds the model id
+// rule of the database to the one here). The code checks first, so that a value that
+// the gateway should never send gives a plain error and not a constraint failure.
 var (
 	modelFamilyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 	modelIDPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
@@ -97,8 +98,11 @@ const heartbeatClockSkew = 5 * time.Second
 
 // RecordServiceHealth writes the heartbeat of a service: its state, a short fixed
 // code in detail (never the text of an error: it would hold an address) and the
-// time, which is the database clock. There is one row for each service. The
-// database lets the investigator role write the row of the gateway only.
+// time, which is the database clock. The statement names now(), and for the
+// investigator role the trigger of migration 0014 sets the time again whatever the
+// statement says: the role has no right to update the column, so the upsert leaves
+// it out. There is one row for each service. The database lets the investigator role
+// write the row of the gateway only.
 func (db *DB) RecordServiceHealth(ctx context.Context, service, state, detail string) error {
 	switch state {
 	case HealthReachable, HealthUnreachable:
@@ -107,7 +111,7 @@ func (db *DB) RecordServiceHealth(ctx context.Context, service, state, detail st
 	}
 	_, err := db.Exec(ctx,
 		`INSERT INTO service_health (service, state, checked_at, detail) VALUES ($1, $2, now(), $3)
-		 ON CONFLICT (service) DO UPDATE SET state = EXCLUDED.state, checked_at = EXCLUDED.checked_at, detail = EXCLUDED.detail`,
+		 ON CONFLICT (service) DO UPDATE SET state = EXCLUDED.state, detail = EXCLUDED.detail`,
 		service, state, scrub(detail, 200))
 	return err
 }

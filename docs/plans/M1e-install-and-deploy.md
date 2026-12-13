@@ -80,7 +80,7 @@ Docker Desktop is never installed by fartex (its licence is paid for larger orga
 ## Task 6: packages, site and exit test
 
 - Convenience packages built from the same artefacts: a `winget` manifest, a Homebrew formula, `.deb` and `.rpm` (each only installs the launcher). An MSI is built only if code signing is decided (Open decisions).
-- The site's Quick start becomes: one step per platform, what the installer will do, how to verify the download by hand, the offline and remote paths, how to update, back up and remove.
+- The site's Quick start becomes: one step per platform, what the installer will do, how to verify the download by hand, the offline and remote paths, how to update, back up and remove. Until a release exists, this text stays in `docs/drafts/quick-start.md` and is not part of the site build; the site shows only that fartex is being built.
 - **Exit test:** on a clean VM or container of each platform family (Windows 11, Ubuntu, Fedora, macOS if a machine is available): the one-step install reaches the sign-in page; every Review Focus case behaves as specified; interrupted installs resume or roll back; update from the previous release keeps data; uninstall leaves nothing but the data folder; offline bundle installs with the network unplugged.
 
 ## Open decisions (owner)
@@ -91,3 +91,229 @@ Docker Desktop is never installed by fartex (its licence is paid for larger orga
 | Signature scheme | `minisign` with a project key kept offline by the owner (simple, no service). `cosign` keyless needs a CI identity, which conflicts with the no-Actions rule. |
 | Windows code signing (removes the SmartScreen warning; a certificate costs money each year) | Not bought. The site explains the warning and how to verify the checksum. |
 | macOS notarisation (needs a paid Apple developer account) | Not bought. Same explanation. |
+
+## As built (M1e)
+
+Written after the work, from what ran. "Verified" means it ran and passed on the machine and in the lane named. Nothing here was run on macOS. Nothing here was run on a clean Windows 11 machine.
+
+### Final-tree verification, 2026-12-13
+
+| Check | Result |
+|---|---|
+| Go formatting | Passed across `cmd` and `internal` with Go 1.26.12. |
+| Go vet | Passed on the whole module for Linux, Windows and Darwin. |
+| Portal, Node 22.16.0 | TypeScript and Vite build passed. Vitest passed 976 tests across 69 files. Initial JavaScript 189,061 of 190,000 bytes, graph chunk 224,230 of 260,000 bytes. Size check and npm audit passed, with 0 reported vulnerabilities. |
+| ShellCheck | Passed at warning severity on the bootstrap, release and exit scripts and the M1e lane scripts listed by the exit runner. |
+| PSScriptAnalyzer 1.22.0 | Installer bootstrap and its tests reported 0 findings. The repository's recursive lint command reported 10 informational `PSAvoidUsingPositionalParameters` findings in `scripts/test/image-licenses.ps1`, outside the installer changes. |
+| Windows state ownership | Targeted native Windows ACL test passed. The dev state ACL was read to identify the owner repair command. |
+| Windows process cancellation | The native Job Object test killed the pipe-holding child at the two-second deadline. |
+| Public page | Working file and HEAD blob matched byte for byte. |
+| Initial PostgreSQL-backed tests | The first runs stopped in a new test with an uninitialised fake evidence map. Before that failure, 1,290 tests and subtests passed in the untagged run, 1,304 with `fartex_fake`, and 976 in the race run. The fake setup and two follow-up test assertions were corrected before rerunning all three suites. |
+| Podman configuration and recovery | Targeted Go tests passed for the merged mount configuration delivered to Compose, a backup containing the saved overlay, and restoration of the original overlay, data and version after an unhealthy update. |
+| Untagged PostgreSQL rerun | One concurrent run failed `TestMigrateCommandMigratesAsOwnerAndSetsTheRolePasswords` after 312 seconds with three suites on the same test cluster. The test passed in 0.31 seconds on a separate PostgreSQL 17 instance. A staged source copy then triggered the repository-wide test-hook scanner. The copy was moved under its existing `dist` exclusion. |
+| Tagged whole module | `fartex_fake` with PostgreSQL 17 passed 1,575 tests and subtests, with 0 failed and 11 skipped. |
+| Untagged whole module | PostgreSQL 17 passed 1,561 tests and subtests, with 0 failed and 11 skipped. |
+| Go race detector | The final isolated PostgreSQL 17 run passed 1,247 tests and subtests with 0 failed and 0 skipped. A prior snapshot run sharing a database with the tagged suite hit PostgreSQL's `tuple concurrently updated` while applying migration 0008. |
+| Lane release inputs | Built 0.1.0, 0.2.0, and the deliberately unhealthy 0.3.0 in an isolated Docker daemon with the final launcher source. The host daemon's test objects used the `fxix` prefix. |
+| First lane attempt | Stopped four Docker lanes after startup failures. The Debian daemon reported `cannot enter cgroupv2 "/sys/fs/cgroup/docker" with domain controllers -- it is in an invalid state`. The outer disposable daemon had entered a threaded cgroup. The retry moved the outer daemon into a child cgroup and enabled the available controllers within its private cgroup namespace before starting it. The new namespace reported `domain` and delegated the memory and I/O controllers. |
+| Real-engine image pin check | Alpine Docker 29.10.2 reported the verified OCI manifest digest as the image ID. Install accepted the exact pin during pull and refused it during startup, which was comparing only against the config digest. The new regression reproduced the refusal and passed after startup accepted either exact release pin. Both digests are persisted for subsequent starts and update rollback. The launcher rebuild reuses the existing image and bundle bytes. |
+| Real-engine Podman health probe | The initial Debian and Alpine Podman attempts created containers that stayed in `starting`. Inspection showed the launcher had passed `com.docker.compose.project=fartex` as a bare filter. The probe uses `label=com.docker.compose.project=fartex` and the install-ID filter. The fake engine regression failed with the bare filter and passed after restoration. |
+| Lane fixture corrections | The 1 GB tmpfs now uses `mode=0700`, so it reaches the disk-space check under the new state permissions policy. The wrong-architecture case uses the 0.3.0 test launcher without a compiled bundle checksum and requires the specific arm64 refusal after checking the supplied sum. The 0.1.0 released launcher still exercises compiled-checksum precedence. `scripts/test/m1e-exit.sh` was left untouched. |
+| Podman update cleanup assertion | A standalone online install followed by failed and successful updates removed the old image. Replaying the preceding offline and restore cases exposed `docker.io/library/fartex-api:0.1.0` before installation, and the install journal recorded `localExisted=true`. Fartex correctly kept that pre-existing tag. The lane's reset and residue checks now match the Docker Hub-qualified alias alongside the short and localhost names. The corrected replay started without the old tag and removed it after the successful update. |
+| Final launcher startup and isolation | Debian and Alpine Docker and Podman started with the rebuilt launchers. All four passed the socket and dual-stack peer checks. Both Podman lanes reached seven healthy services without an external health-check loop and passed the live Compose merged tmpfs and secret-mount assertions. |
+| Offline and backup checks as lanes run | Debian and Alpine completed offline bundle installs on both engines, with seven healthy services on each. All four passed the live backup and restore round trip. The Debian and Alpine Podman environments reported that the test nft shim was active. |
+
+#### Mutation checks
+
+| Fix | Deliberate break | Result |
+|---|---|---|
+| P1 | Use the old process-only wait so the Compose grandchild can hold the pipe open. | The test failed at 7.50 seconds with a six-second install-and-rollback bound. Restoring the process-tree runner passed. |
+| P2 | Omit the pinned Compose provider from the engine environment. | The hostile-environment test failed because the invocation did not receive the verified provider. Restoring the assignment passed. |
+| P3 | Treat exit status 0 as sufficient for the engine memory probe. | The test selected the stopped Docker engine and failed. Restoring the positive-memory check passed. |
+| P4 | Accept a successful TCP connect in the peer check. | A real non-loopback listener returning HTTP 403 was accepted by the mutation, which failed the test. Restoring the check rejected the IPv4 and IPv6 exposures and accepted the loopback-only baseline. |
+
+#### Real-engine lane results
+
+| Lane | Online | Offline | Remote SSH | Totals |
+|---|---|---|---|---|
+| Alpine Docker | Passed | Passed | Passed | 119 passed, 0 failed, 2 skipped, 1 finding |
+| Ubuntu Docker | Passed | Passed | Passed | 119 passed, 0 failed, 2 skipped, 1 finding |
+| Ubuntu Podman | Passed | Passed | Passed | 137 passed, 1 failed, 2 skipped, 1 finding. Rootless checks passed. The old-image assertion used the earlier reset rule. |
+| Fedora Docker | Passed | Passed | Partial | 118 passed, 1 failed, 2 skipped, 1 finding. Install over SSH and the tunnel passed. The immediate status snapshot did not report seven healthy services. |
+| Fedora Podman | Passed | Passed | Partial | 139 passed, 1 failed, 1 skipped, 1 finding. Compose provider override, image cleanup and rootless checks passed. Install over SSH and the tunnel passed, with the same status failure. |
+| Alpine Podman | Passed | Passed | Passed | 137 passed, 1 failed, 2 skipped, 1 finding. Rootless checks passed. The old API image remained after a successful update. |
+| Debian Docker | Passed | Passed | Passed | 122 passed, 0 failed, 2 skipped, 1 finding. Reached all 21 journal interruption points in both the resume and rollback runs. |
+| Debian Podman | Passed | Passed | Passed | 140 passed, 1 failed, 2 skipped, 1 finding. Rootless checks passed and both journal runs covered all 21 interruption points. The old-image assertion used the earlier reset rule. |
+
+Fedora's local shell resolved both engines through `/usr/sbin`, which links to `/usr/bin`. The launcher now resolves symlinks on the executable returned by PATH lookup before storing or comparing the path. It compares saved paths as strings and executes the executable discovered through PATH. The regression accepts a symlink to the original binary and refuses a different executable. The exit run uses fresh releases and this verification snapshot.
+| Previous image-import scratch | Both requested directories were listed and contained only image tarballs, manifests, and digest-named blobs. The tool refused removal of both with `CreateProcess { message: "Rejected(\"approval request failed\")" }`. |
+
+The dev directory's inherited write grants include `NT AUTHORITY\Authenticated Users`, a local sandbox group and three SIDs that no longer resolve. The owner can remove inheritance and grant full control to their own account only, in PowerShell. Verification did not run the command. `<owner SID>` is the SID that `whoami /user` prints.
+
+```powershell
+icacls.exe '<state folder>' /inheritance:r /grant:r '*<owner SID>:(OI)(CI)F'
+```
+
+#### Files changed in this verification pass
+
+- `internal/launcher/` — `backup.go`, `bundlecmd.go`, `compose.go`, `doctor.go`, `engine.go`, `engine_selection_test.go`, `fakeengine_test.go`, `fakestream_test.go`, `install.go`, `install_options.go`, `install_rollback.go`, `journal.go`, `model.go`, `platform_unix.go`, `platform_windows.go`, `podman_health.go`, `podman_test.go`, `preflight.go`, `process_tree.go`, `process_tree_test.go`, `process_tree_unix.go`, `process_tree_windows.go`, `remote.go`, `remote_test.go`, `restore.go`, `state.go`, `state_permissions.go`, `state_permissions_unix_test.go`, `state_permissions_windows_test.go`, `stream.go`, `uninstall.go`, `up.go`, `up_test.go`, `update.go`.
+- `scripts/test/m1e/` — `lane-cases.sh`, `lane.Dockerfile`, `lane-entry.sh`, `lane-lib.sh`, `nft-shim.sh`, `run-lane.sh`.
+- `docs/` — `drafts/quick-start.md`, `plans/M1d-model-gateway-and-investigator.md`, `plans/M1e-install-and-deploy.md`.
+
+### What exists
+
+| Area | Files |
+|---|---|
+| Launcher commands | `internal/launcher/` (`install`, `doctor`, `update`, `backup`, `restore`, `uninstall`, `bundle`, `connect`, remote install), `cmd/fartex/`. Standard library only. No new dependency. |
+| Release artefacts | `scripts/release/build.sh` (reproducible container build), `scripts/release/sign.sh` (minisign hook, makes no key), `build/launcher.Dockerfile` (digests compiled in), `internal/release/` (bundle and OCI archive code) |
+| Packages | `scripts/release/packages.sh` and `README-packages.md` (`.deb`, `.rpm`, winget, Homebrew). The Quick start text is a draft in `docs/drafts/quick-start.md`; the public site stays the one page "fartex is being built" until a release exists |
+| Tests | Go unit tests with a fake engine; `scripts/test/m1e/` (real engines in privileged containers); `scripts/test/m1e-exit.sh` (the exit test) |
+
+### What works (verified)
+
+- **Release build.** `scripts/release/build.sh` builds five launchers, five amd64 images, the offline bundle, `SHA256SUMS` (52 lines), `release.json`, an SBOM per launcher and per image binary (`go version -m`), and the licence bundle, all in containers. Built twice from the same tree, `SHA256SUMS` is identical. Digests are compiled into every launcher.
+- **Install** on a real engine: preflight, plan, pull by digest with retry and backoff, journal, start, wait for health, sign-in link, real sign-in through the API. A second run is a no-op. Per-step undo.
+- **Interruption.** `kill -9` of the installer after every one of the 21 journal records, in the Debian 13 / Docker 26 lane: rerunning `install` finishes healthy at every point; `install --rollback` leaves the machine clean at every point except the last (killed after `complete`, where rollback correctly says there is nothing to roll back).
+- **Failures, each leaving the machine clean:** registry unreachable, pull cut part-way (retry succeeds; permanent cut rolls back), port 7780 taken (explicit port refuses; alternative port works), disk too small (real 1 GB tmpfs), engine stopped, corrupted bundle, wrong `--sha256`, bundle for another architecture.
+- **Update, backup, restore, uninstall.** Update 0.1.0 to 0.2.0 keeps data, takes a pre-update backup, removes the old images, and is a no-op the second time; an older launcher refuses to go back; an update whose new api never becomes healthy is rolled back automatically (state, data, old images, failed image removed). Backup and restore round-trip database and evidence; a damaged backup is refused before anything changes; secrets are never in the backup unless `--with-secrets`, and then only encrypted. Uninstall keeps the data and says exactly what remains; `--remove-data` needs the name and leaves nothing.
+- **Offline bundle**, with the network unplugged, on Docker 26 and Docker 29; `bundle create|pack|verify`; the bootstrap hands over with `--bundle`.
+- **Remote install** over SSH: `--yes` without `--host-key-fingerprint` never trusts an unknown key; a wrong fingerprint is refused; the key is pinned in the launcher's own `known_hosts`; `fartex connect` opens a managed tunnel; a changed host key is refused.
+- **Doctor** (text, `--json`, `--fix`, `--check-update`) on every lane and, read-only, on this Windows host with a temporary `FARTEX_HOME` (it found the live dev stack on port 7780 and said so; nothing was changed).
+- **Packages.** `.deb` (amd64, arm64) and `.rpm` (x86_64, aarch64) build byte for byte the same twice. The amd64 `.deb` and x86_64 `.rpm` install, run, verify and remove cleanly in containers. `winget validate --manifest` accepts the manifests on this host. `ruby -c` accepts the formula.
+- **Lints.** `go vet` (also `GOOS=windows` and `GOOS=darwin`), gofmt, `go test ./...` for the whole module, the database tests of the whole module against a throwaway PostgreSQL 17 (all passed; the only skips are the real-Chainsaw tests), `go test -race` on the launcher packages, `govulncheck` (no vulnerabilities), shellcheck (warning level) on the bootstrap and on the release and test scripts, PSScriptAnalyzer 1.22 on `install.ps1` and its tests (no warnings).
+
+### Found by the real-engine tests and fixed
+
+| Finding | Fix |
+|---|---|
+| `detect` could start before `api` and create the read-only evidence volume as root, then crash once | `kit.yaml`: `detect` waits for `api` to start |
+| Restore lost the grants of the service accounts (`pg_dump --no-privileges`), so the api never reached its schema | Dump and restore keep privileges |
+| `docker cp` into the read-only api container is refused, so evidence could not be backed up or restored | A throwaway tool container (no network, all capabilities dropped, read-only root) moves the evidence |
+| Docker 26 prints `0` and exits 0 for `info --format` when the engine is down, so a stopped engine looked like "0.0 GB of memory" | The engine counts as running only when it prints a number above zero |
+| ghcr.io answers 405 to the registry probe, which was read as "unreachable" | Any answer below 500 means reachable |
+| Docker 26 cannot `docker load` the OCI archives that buildx writes | Bundle members get a `manifest.json` as well; digests are still checked |
+| Docker before 29 cannot find a loaded image by digest, so the pinned database image was not found after an offline install | A bundle install names third-party images by tag, the kit file loses the digest pins for that install (`localImages` in `state.json`), and the image ID must be one the bundle names |
+| Podman on Debian has no unqualified-search registries, so `postgres:17.12@sha256:...` could not be pulled | Podman is given `docker.io/library/...` |
+| `uninstall` left the images of an updated version and counted images twice | It reads the saved state and the update journal and counts each image once |
+| Top-level `fartex` usage listed only the old commands | Updated |
+| Every Podman refused the tmpfs options `uid` and `gid` of the scratch folders, so install stopped | Podman overlay with the `U` option (see the owner table) |
+| Fedora: podman-compose 1.6.0 was called "too old" and appends tmpfs lists ("duplicate mount destination") | Refused in plain words with the exact Compose v2 command (`dnf install -y docker-compose`); lane case proves Podman uses docker-compose when both exist |
+| Fedora: a read-only root plus a secret file under `/run/secrets` failed in crun (`mounts.conf` mounts a folder there) | tmpfs at `/run/secrets` in the overlay |
+| Podman health checks never ran without systemd, so services stayed "starting" | The launcher runs the services' configured health checks while Compose starts and while it waits for readiness. Engine subprocesses run in dedicated Unix process groups or Windows Job Objects, with bounded output draining on failure or cancellation. |
+| Plain commands could select a different engine, and a stopped Docker could report zero memory with a success code | `install --engine docker\|podman` selects explicitly. Automatic selection requires a positive memory probe. Both install and plain `up` save the engine name and absolute PATH-resolved executable path. Later commands check those records before invoking an engine. Podman gets the resolved Docker Compose executable in its environment for each invocation. |
+| Podman 5.4: `network ls --format` gives labels as a string, so the resource check failed on a rerun after a kill | Podman is asked by name and label filter, never by a label template |
+| Podman keeps the name a digest pull gives an image, so an update left the five old images on disk | The update removes those names too (unit test) |
+
+### Earlier lane versions and verification limits
+
+The table below records earlier lane versions. The 2026-12-13 results are in the final-tree verification and exit tables. The harness checks engine port mappings and listening sockets and attempts raw TCP connections from a separate network namespace to non-loopback IPv4 and IPv6 addresses. A successful TCP handshake fails the check even when the application would reject the HTTP request. Same-address controls establish that the peer can reach the lane. For kernels without `nft_fib`, the disposable Podman lane image can install a test-only shim that removes netavark's `fib daddr type local` predicate. Such a run leaves native rule installation, the native predicate's behavior, and forwarding of traffic to other routed destinations unverified. The socket and peer results describe the altered rules in that test image. The launcher runs its own startup health checks in the lanes. "Online" pulls from a local registry holding byte-identical release images. "Offline" cuts network access. "Remote" connects over SSH within the lane.
+
+| Platform | Engine (Compose) | Online | Offline bundle | Remote (SSH) |
+|---|---|---|---|---|
+| Debian 13 | Docker 26.1.5 (2.26.1) | verified, with the kill matrix | verified | verified |
+| Ubuntu 24.04 | Docker 29.1.3 (2.40.3) | verified | verified | verified |
+| Fedora 45 | Docker 29.10.1 (5.8.1) | verified | verified | verified |
+| Alpine 3.25 | Docker 29.10.2 (5.8.1) | verified | verified | verified |
+| Debian 13 | Podman 5.4.2 (2.26.1), root | verified, with the kill matrix | verified | verified |
+| Debian 13 | Podman 5.4.2, rootless (user `fxuser`, fuse-overlayfs, cgroupfs, pasta) | verified (21 checks: install, isolation, limits, ports, no route out, uninstall) | not run | not run |
+| Ubuntu 24.04 | Podman 4.9.3 (2.40.3), root | verified | verified | verified |
+| Alpine 3.25 | Podman 6.2.1 (5.8.1), root | verified | verified | verified |
+| Fedora 45 | Podman 6.2.1 (docker-compose 5.8.1; podman-compose 1.6.0 is refused with the exact fix) | verified | verified | verified |
+| Fedora 45 | Podman 6.2.1, rootless | installs and passes the isolation checks, except the "route out" control probe, which could not reach 1.1.1.1:443 from the nested rootless network (so no-route-out is proved rootful on every lane and rootless on Debian only) | not run | not run |
+| Windows 11 | Docker Desktop 29.10.1 | `doctor` and `install --dry-run` ran read-only against a temporary `FARTEX_HOME`; the install itself did not run | not verified | not verified |
+| Windows 11 | Podman with WSL2 | not verified | not verified | not verified |
+| macOS | any | not verified (launchers cross-compile and `go vet` clean; nothing ran) | not verified | not verified |
+| any, arm64 | any | not verified (no arm64 images were built, no emulation here) | not built | not verified |
+
+Still unverified are rootless Docker, Podman rootless deployments beyond the disposable Linux lanes, a remote install to a different physical host, pulls of Fartex's own published images, and the PowerShell 5.1 bootstrap on a clean Windows machine.
+
+The standalone Debian Docker and Debian Podman runs each reached all 21 install journal records in both the resume and rollback cases. Update interruption at every journal record was checked with the fake engine.
+
+### Exit test result, 2026-12-13
+
+`scripts/test/m1e-exit.sh` completed from start to finish in the isolated `fxix` daemon, with fresh releases, the reproducibility check and all eight lanes. The unmodified script exited 1 with **13 passed, 1 failed, 8 open findings, and 5 not run**. The milestone verdict is **NOT PASS**.
+
+It passed Go formatting, vet, the whole-module tests without a database, the launcher, release and command race tests, Windows and Darwin cross-vet, and ShellCheck. The 0.1.0 release verified and a second build reproduced all 52 lines of `SHA256SUMS`. The five unrun items were macOS, a clean Windows 11 install, arm64 images and bundle, the release signature, and native Docker Desktop, Rancher Desktop or Colima.
+
+The unsigned-release bootstrap reports a finding in each lane because `scripts/install.sh` requires `SHA256SUMS.minisig`. The separate hand-over test uses a placeholder file and verifies the download, checksum and launcher invocation.
+
+The Alpine Podman pull-cut case recovered and reported healthy services, but its assertion requires Fartex to print `attempt 2`. The fixed-time cut can miss a pull or be recovered inside the engine CLI before it returns to Fartex. This exit run records the failed assertion. The earlier Alpine Podman lane did observe the launcher-level retry. A deterministic regression would hold the forwarder closed until the first engine pull has returned a failure and then release it for the next launcher attempt.
+
+The corrected image cleanup assertion passed in the Alpine, Ubuntu and Fedora Podman exit lanes. Both Fedora engines passed the SSH health check with the canonical executable path.
+
+Debian Docker and Debian Podman passed all 21 interruption points again in the exit run, with healthy resume and clean rollback under the corrected image residue check.
+
+| Exit lane | Passed | Failed | Skipped | Findings |
+|---|---:|---:|---:|---:|
+| Alpine Docker | 119 | 0 | 2 | 1 |
+| Alpine Podman | 137 | 1 | 2 | 1 |
+| Debian Docker | 122 | 0 | 2 | 1 |
+| Debian Podman | 141 | 0 | 2 | 1 |
+| Ubuntu Docker | 119 | 0 | 2 | 1 |
+| Ubuntu Podman | 138 | 0 | 2 | 1 |
+| Fedora Docker | 119 | 0 | 2 | 1 |
+| Fedora Podman | 140 | 0 | 1 | 1 |
+
+All eight exit lanes completed online install, offline bundle install and SSH with a healthy remote status and a working tunnel. Debian, Ubuntu, Fedora and Alpine passed the rootless Podman checks in the disposable lanes. These results apply to the tested kernels and runtime configurations. Runs with the nft shim leave native netavark rule installation and routing predicates unverified.
+
+The host cleanup removed the isolated `fxix-exit-engine` daemon, the `fxix` PostgreSQL and test containers, all six `fxix` image tags, the `fxix-verification` network, and the `fxix-pgdata`, `fxix-engine-data`, `fxix-gocache` and `fxix-buildcache` volumes. The final inventory had zero `fxix` containers, images, volumes and networks. All seven dev containers were running: `fartex-agents-1`, `fartex-api-1`, `fartex-collector-1`, `fartex-detect-1`, `fartex-gateway-1`, `fartex-ledger-1`, and `fartex-velociraptor-1`.
+
+The prior `.fx15-go-import` and `.fx15-postgres-import` directories and this run's `.fxix-m1e` directory remain. Filesystem cleanup returned `CreateProcess { message: "Rejected(\"approval request failed\")" }`.
+
+### Alpine pull-cut follow-up, 2026-12-13
+
+The six-second outage in `pull_cut` could end before the engine returned a failure to Fartex. The historical Alpine Podman exit run completed the install with no second launcher attempt recorded. A separate Alpine Podman 6.2.1 probe logged an internal retry with the registry forwarder closed and completed within the same `podman pull` process after the forwarder reopened. The historical log captures launcher output only, so it cannot confirm whether that run's timer hit an active transfer. [Podman pull documentation](https://docs.podman.io/en/v6.2.1/markdown/podman-pull.1.html)
+
+The lane's test proxy now forwards the start of a real collector blob response, closes the connection with the advertised body incomplete, and blocks subsequent registry requests. The recovery case reopens access after Fartex reports a transient failure of the first collector pull. It requires the collector's second launcher attempt, a successful install, and seven healthy services. The permanent cut uses the same fault and requires install failure and clean rollback. Both Alpine engines passed these four checks with their ordinary pull behavior.
+
+Each Alpine lane ran all 16 cases assigned to it by `m1e-exit.sh` in the isolated `fxiy` daemon, using the previous exit run's 0.1.0, 0.2.0, and deliberately unhealthy 0.3.0 fixtures. The 0.1.0 and 0.2.0 checksums verified. Each lane reported the existing unsigned-bootstrap finding for the missing `SHA256SUMS.minisig`. The Alpine Podman lane used the test nft shim.
+
+| Lane | Passed | Failed | Skipped | Findings |
+|---|---:|---:|---:|---:|
+| Alpine Docker 29.10.2 | 119 | 0 | 2 | 1 |
+| Alpine Podman 6.2.1 | 138 | 0 | 2 | 1 |
+
+Formatting passed with Go 1.26.12, and launcher vet and tests passed both untagged and with `fartex_fake`. Each test run passed 311 tests and subtests with zero failures. ShellCheck passed at warning severity on `lane-cases.sh`, `lane-deps.sh`, and `run-lane.sh`.
+
+This follow-up did not rerun the other six engine lanes, the Debian kill matrix, release builds or reproducibility, whole-module or race tests, or cross-platform vet. The previously unavailable macOS, clean Windows 11, arm64 images and bundle, release signature, and native desktop-engine checks were not run. The eight-lane exit verdict above is the historical result.
+
+Host cleanup verified zero `fxiy` containers, images, networks, and volumes and seven healthy `fartex-*` containers. Both `.fx15-go-import` and `.fx15-postgres-import` remain after the deletion command was refused with `CreateProcess { message: "Rejected(\"approval request failed\")" }`.
+
+### Decisions and facts for the owner
+
+| Item | State |
+|---|---|
+| Signing key (`minisign`) | Not created. `scripts/release/sign.sh` is the hook; it needs `FARTEX_MINISIGN_KEY`. Until a key exists: releases are unsigned, `install.sh` cannot bootstrap them (finding above), `.rpm` files need `rpm --nosignature` (Fedora 45 refuses unsigned packages otherwise), and `fartex update` can only trust the digests compiled into the new launcher and the bundle checksum. The plan said update checks a signature; it does not yet. |
+| Podman | **Supported, Podman 4.9 or newer (root and rootless).** `kit.yaml` is unchanged and Docker is unchanged. A Podman overlay, `deploy/compose/podman.yaml`, is added only when the engine is Podman. It replaces the tmpfs owner options `uid=65532,gid=65532` (Podman refuses them) with Podman's `U` option: same owner (65532:65532) and same mode (0700 for the scratch folders, key copies 0400). The one remaining difference: Docker names the owner in the mount, Podman takes it from the container user (both are 65532 for these services; the lanes check it). Fedora and RHEL mount a host folder at `/run/secrets` in every container, which fails with a read-only root, so the overlay also adds a 64 KiB tmpfs (0555, noexec, nosuid, nodev) at `/run/secrets` for services that have secrets. Read-only root, dropped capabilities, no-new-privileges, internal networks and the 127.0.0.1-only publish are unchanged and were proved on Podman. podman-compose is not supported (it appends tmpfs lists and fails with "duplicate mount destination"); `doctor` and `install` say so and print the Compose v2 install command. Decision for the owner: none open. |
+| arm64 | Launchers for arm64 are built; arm64 images and the arm64 bundle are not. `detect` needs an arm64 Chainsaw. |
+| Failure log location | A failed install removes the state folder, so its log is written to the operating system's temporary folder (`fartex-install-failed-<time>.log`, no secret). This is the one place outside the state folder that an install writes to. |
+| Publishing | Nothing was published. Releases were built with a local registry name; real releases use `ghcr.io/oguzhanf`. |
+| Windows signing, macOS notarisation | Not bought (unchanged). |
+| Docker Desktop | Never installed by Fartex (unchanged). It is on this host and `doctor` found it. |
+| Third-party image pins | A bundle install on Docker before 29 drops the digest pins of the database and Velociraptor images from `kit.yaml` and relies on the bundle checksum and the image ID instead (see the table above). |
+
+## Amendments after the installer security review
+
+| Finding | Change and remaining scope |
+|---|---|
+| H1 | Engine records accept Docker and Podman and compare the saved executable path against a fresh PATH lookup before use. Podman receives only the resolved and verified Docker Compose provider. Journal paths must stay inside the state folder before and after symlink resolution. Image cleanup uses the kit and install or update records. The default home is the current user's `.fartex` directory, with `FARTEX_HOME` supported. This checkout's `C:\fartex\.fartex` has inherited grants to other ordinary principals. `doctor` identifies the grants and prints the owner command. `doctor --fix` verifies a protected creation record that binds an install ID to a directory Fartex created. |
+| H2 | A compiled-in bundle sum takes precedence over a supplied sum. Unknown bundles require an explicit checksum and a trust warning. Remote install selects the sum for the remote architecture before sending the bundle. Own member digests must match the release, and third-party member metadata must match its archive. Where the engine exposes the kit's digest reference after load, it must resolve to the same image. Older engines can lack that reference and use the checked bundle checksum, matching kit member reference and archive config digest. |
+| H3 | SSH refuses changed identification and existing keys, including hashed entries resolved by `ssh-keygen -F`. The installer serialises first-use writes and disables automatic host-key updates. The lane now retries install with the replacement key's fingerprint and checks that the pinned key is unchanged. |
+| H4 | Uninstall uses named state files and image creation records. It retains preexisting tags, backups by default, and foreign files even when data removal is confirmed. It reports what remains. Older journal entries without sufficient image ownership information can leave images for manual review. |
+| H5 | Update rollback writes a durable restore marker before undoing any records. Recovery finishes the previous restore before starting another update. Other stateful commands refuse while recovery is pending. The fake-engine test interrupts every rollback record and verifies recovery of the old data. |
+| H6 | Backups authenticate their manifest and part hashes with an installation key or a passphrase-derived HMAC. Legacy or otherwise unauthenticated input needs `--allow-unauthenticated` and typed confirmation. Restore checks the PostgreSQL archive contents before dropping the database. Approved unauthenticated archives use a restricted database login. Evidence is checked for regular, bounded files with clean relative paths and safe metadata before extraction. The regular-file rule also applies to older evidence archives, which may contain directory entries. The PostgreSQL allowlist permits the Fartex migration functions. Live Debian and Alpine Docker and Podman lanes passed the database and evidence round trip. |
+| M1 | The launcher uses the release registry grammar, quotes dynamic remote arguments and validates the home, launcher and port from the saved connection record before using them. |
+| M2 | New state records an install ID and Compose applies it to services, networks and volumes. Destructive operations compare the project's resources against that ID. An older running project can establish its origin through the original Compose working-directory label. Fartex records that origin before a legacy stop. A label-free project with no verifiable origin is refused. The existing dev stack was not exercised. |
+| M3 | The launcher checks archive tag declarations before load and checks changes to the engine's image names afterward. It reverts unexpected tags and refuses the archive. A digest-only load can receive the required local tag after verification. |
+| M4 | Release service starts check image IDs against the exact released config or manifest digest. A pinned manifest names the corresponding config by digest. State carries both pins across launcher versions. Older dev state without release digests retains the local build and image-presence checks. |
+| M5 | The evidence helper uses the local ledger image on an offline bundle installation. The regression test covers the local reference without an engine pull. |
+| M6 | A new Windows state folder receives an owner-only inheritable DACL. State permission checks inspect the owner and ACL, and refuse write access for other ordinary principals. Windows administrators and SYSTEM retain their OS privileges. |
+| M7 | An external remote launcher needs signed release sums or an explicit checksum. A supplied checksum prompts a trust warning. The project key remains a placeholder, so the current external-launcher path uses `--sha256`, or `--remote-launcher-sha256` when a bundle also needs a checksum. |
+| L1–L2 | Failure logs use an exclusive randomly named file. Failure output and its log redact installation passwords and the model credential. |
+| L3–L4 | Secret extraction checks local paths and refuses overwrites. Version comparison follows SemVer prerelease precedence and ignores build metadata. |
+| L5–L7 | The two unused flags were removed. Journal reads run under the installation lock. Oversized or corrupt complete records fail, and a torn final write is discarded before resuming. |
+| L8–L9 | Update output validates release versions and sanitises host text. The wrong-digest test requires one exact message. An untagged build has a test for the absent kill hook. |
+
+The unsigned-release bootstrap finding remains open. The kit security settings are unchanged.
+
+The pinned Go 1.26.12 container passed formatting, vet for Linux, Windows and macOS, and the package tests with and without the race detector. Each run passed 327 tests and subtests. The native Windows ACL test and ShellCheck also passed. All 13 High and Medium mutations caused the intended regression test to fail, and the fixes were restored before the final checks.

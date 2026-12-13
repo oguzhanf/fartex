@@ -20,6 +20,10 @@ import (
 
 const (
 	GatewayKeyHeader = "X-Fartex-Gateway-Key"
+	// ModelFingerprintHeader identifies the provider selected for an authenticated
+	// status or turn request. It carries a configuration hash, or a fixed marker
+	// for an anonymous or unconfigured provider.
+	ModelFingerprintHeader = "X-Fartex-Model-Fingerprint"
 	// TimeoutHeader lets the caller set the deadline of one request, in whole
 	// seconds. The deadline covers all retries and cannot pass the ceiling.
 	TimeoutHeader = "X-Fartex-Timeout-Seconds"
@@ -167,32 +171,48 @@ func (s *Server) authenticated(key string) bool {
 
 // statusResponse is what the gateway says about itself. Family and model name the
 // model that answers turns now, as the provider configuration states them. They
-// come only from the provider's identity and hold no address, no credential and no
-// fingerprint. A caller records them with each run, so a run keeps the model that
-// wrote it after the model is changed.
+// come from the provider's identity. A caller records them with each run, so a
+// run keeps the model that wrote it after the model is changed.
 type statusResponse struct {
 	Configured bool   `json:"configured"`
 	Family     string `json:"family,omitempty"`
 	Model      string `json:"model,omitempty"`
 }
 
-// statusNamePattern bounds the family and model strings of the status. An adapter
-// has checked the model id already; this keeps the answer plain if a provider does not.
-var statusNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+var (
+	statusFamilyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
+	statusModelPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+	fingerprintPattern  = regexp.MustCompile(`^[a-f0-9]{64}$`)
+)
+
+// reportModel snapshots the configured provider identity for this request and
+// sends its fingerprint in a private gateway response header, including on errors
+// from the turn. Display names must follow the ledger's model name rules.
+func reportModel(w http.ResponseWriter, provider Provider) ProviderIdentity {
+	identity, ok := IdentityOf(provider)
+	fingerprint := "anonymous"
+	switch {
+	case provider == nil:
+		fingerprint = "unconfigured"
+	case ok && fingerprintPattern.MatchString(identity.Fingerprint):
+		fingerprint = identity.Fingerprint
+	}
+	w.Header().Set(ModelFingerprintHeader, fingerprint)
+	if !ok || !statusFamilyPattern.MatchString(identity.Family) || !statusModelPattern.MatchString(identity.Model) {
+		identity.Family, identity.Model = "", ""
+	}
+	return identity
+}
 
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	provider := s.registry.Provider()
-	response := statusResponse{Configured: provider != nil}
-	if provider != nil {
-		if identity, ok := IdentityOf(provider); ok && statusNamePattern.MatchString(identity.Family) && statusNamePattern.MatchString(identity.Model) {
-			response.Family, response.Model = identity.Family, identity.Model
-		}
-	}
-	_ = json.NewEncoder(w).Encode(response)
+	identity := reportModel(w, provider)
+	_ = json.NewEncoder(w).Encode(statusResponse{Configured: provider != nil, Family: identity.Family, Model: identity.Model})
 }
 
 func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 	provider := s.registry.Provider()
+	identity := reportModel(w, provider)
 	if provider == nil {
 		s.writeNotConfigured(w)
 		return
@@ -207,7 +227,7 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	binding := providerBinding(provider)
+	binding := providerBinding(provider.Name(), identity.Fingerprint)
 	if !s.openProviderState(&req, binding) {
 		s.writeError(w, http.StatusBadRequest, "bad_request", "The provider state does not belong to this run.")
 		return
@@ -236,6 +256,10 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	result.Blocks = append([]Block{}, result.Blocks...)
 	result.ProviderRequestID = CleanRequestID(RedactExact(result.ProviderRequestID, secrets...))
+	// The model that answered is the model of the provider that served this turn. The
+	// provider has no say in it. A caller that compares it from turn to turn sees a
+	// gateway that was restarted with another model.
+	result.ModelFamily, result.ModelID = identity.Family, identity.Model
 	for _, block := range result.Blocks {
 		if block.validateResult() != nil {
 			s.writeInvalidResult(w, billed)
@@ -550,11 +574,11 @@ type stateEnvelope struct {
 }
 
 // providerBinding names the provider a state belongs to.
-func providerBinding(provider Provider) string {
-	if identity, ok := IdentityOf(provider); ok {
-		return provider.Name() + "|" + identity.Fingerprint
+func providerBinding(name, fingerprint string) string {
+	if fingerprint != "" {
+		return name + "|" + fingerprint
 	}
-	return provider.Name()
+	return name
 }
 
 func (s *Server) stateSignature(runID, binding string, data []byte) []byte {

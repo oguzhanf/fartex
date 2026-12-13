@@ -631,7 +631,7 @@ func (r *runner) gradeAnswer(second gateway.TurnResult) {
 	}
 	switch {
 	case len(invented) > 0:
-		r.fail("citations", "The answer holds ids that were not given: "+strings.Join(unique(invented), ", ")+".")
+		r.fail("citations", "The answer holds ids that were not given: "+listInvented(unique(invented))+".")
 	case !cited:
 		r.fail("citations", "The answer cites no given id in square brackets.")
 	default:
@@ -666,6 +666,23 @@ func (r *runner) budget(ctx context.Context) error {
 		r.pass("budget", "")
 	}
 	return nil
+}
+
+// maxInventedIDs is how many ids that were not given the report names. The text of
+// an id is the model's own (the pattern allows digits without end), so each id is
+// shortened like any other text the model chose, and the rest is counted.
+const maxInventedIDs = 5
+
+func listInvented(ids []string) string {
+	shown := make([]string, 0, maxInventedIDs)
+	for _, id := range ids[:min(len(ids), maxInventedIDs)] {
+		shown = append(shown, shorten(id))
+	}
+	text := strings.Join(shown, ", ")
+	if more := len(ids) - len(shown); more > 0 {
+		text += fmt.Sprintf(" and %d more", more)
+	}
+	return text
 }
 
 func unique(values []string) []string {

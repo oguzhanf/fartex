@@ -18,8 +18,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	kit "github.com/oguzhanf/fartex/deploy/compose"
 )
 
 // The model commands (M1d): fartex model set | status | remove | check.
@@ -428,7 +426,7 @@ func (l *Launcher) modelSet(ctx context.Context, home string, args []string) int
 		return 2
 	}
 
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := ensureStateHome(home); err != nil {
 		fmt.Fprintln(l.out, "The Fartex state directory could not be created. Check write access or set FARTEX_HOME to a writable directory.")
 		return 1
 	}
@@ -464,7 +462,11 @@ func (l *Launcher) modelSet(ctx context.Context, home string, args []string) int
 	if err := writeFileIn(modelPath(home, modelDirName), providerFileName, append(data, '\n')); err != nil {
 		return l.modelWriteError()
 	}
-	if err := writeStateFile(home, modelFile, []byte(kit.Model), false); err != nil {
+	var installID string
+	if inst.state != nil {
+		installID = inst.state.InstallID
+	}
+	if err := writeStateFile(home, modelFile, []byte(modelComposeText(installID)), false); err != nil {
 		return l.modelWriteError()
 	}
 	if err := writeModelStatus(home, time.Now()); err != nil {
@@ -574,6 +576,8 @@ func (l *Launcher) applyModel(ctx context.Context, home string, inst installatio
 }
 
 func (l *Launcher) waitGatewayHealthy(ctx context.Context, home string) bool {
+	stopProbes := l.watchPodmanHealth(ctx, home)
+	defer stopProbes()
 	deadline := time.Now().Add(modelWait)
 	for {
 		if services, ok := l.services(ctx, home); ok && services["gateway"].healthy() {
@@ -676,7 +680,7 @@ func cleanList(items []string) []string {
 // ---- model remove ----
 
 func (l *Launcher) modelRemove(ctx context.Context, home string) int {
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := ensureStateHome(home); err != nil {
 		fmt.Fprintln(l.out, "The Fartex state directory could not be created. Check write access or set FARTEX_HOME to a writable directory.")
 		return 1
 	}

@@ -26,6 +26,7 @@ export type KeyCommand =
   | { type: "viewActivity" }
   | { type: "viewHosts" }
   | { type: "toggleMinimap" }
+  | { type: "toggleRelationshipLabels" }
   | { type: "escape" };
 
 export interface KeyInput {
@@ -63,6 +64,7 @@ const SINGLE: Record<string, KeyCommand> = {
   "2": { type: "viewActivity" },
   "3": { type: "viewHosts" },
   m: { type: "toggleMinimap" },
+  l: { type: "toggleRelationshipLabels" },
   Escape: { type: "escape" },
 };
 

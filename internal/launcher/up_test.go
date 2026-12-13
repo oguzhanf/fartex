@@ -53,6 +53,9 @@ type fakeRunner struct {
 const testToken = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-aBcDe"
 
 func (r *fakeRunner) Run(_ context.Context, name string, args ...string) (string, string, int, error) {
+	if filepath.Base(name) == "docker" {
+		name = "docker"
+	}
 	r.calls = append(r.calls, append([]string{name}, args...))
 	if name != "docker" && len(args) > 0 {
 		if r.onOpen != nil {
@@ -71,6 +74,8 @@ func (r *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 		return r.dockerVersion, "", 0, nil
 	case "info":
 		return "17179869184", r.infoStderr, r.dockerInfoExit, nil
+	case "ps":
+		return "", "", 0, nil
 	case "volume":
 		return r.volumeOut, "", 0, nil
 	case "network":
@@ -162,6 +167,13 @@ func testLauncher(t *testing.T) (*Launcher, *fakeRunner, *bytes.Buffer, string) 
 	var output bytes.Buffer
 	runner := &fakeRunner{dockerVersion: "Docker version 28.0.0", startServices: healthyServices, execOut: testToken + "\n"}
 	app := New(runner, &output)
+	app.lookPath = func(name string) (string, error) {
+		if name == "docker" {
+			return filepath.Join(home, name), nil
+		}
+		return "", errors.New("not found")
+	}
+	app.runtime.path = filepath.Join(home, "docker")
 	app.portFree = func(int) bool { return true }
 	app.diskFree = func(string) (uint64, error) { return 30 * gibibyte, nil }
 	app.internet = func(context.Context) bool { return true }
@@ -378,7 +390,7 @@ func TestSecretsNeverPrinted(t *testing.T) {
 		t.Fatalf("failing up returned %d", code)
 	}
 	if code := app.Execute(context.Background(), []string{"doctor"}); code != 0 {
-		t.Fatalf("doctor returned %d", code)
+		t.Fatalf("doctor returned %d: %s", code, output)
 	}
 	if strings.Contains(output.String(), inst.password) || !strings.Contains(output.String(), "[redacted]") {
 		t.Fatal("launcher output did not redact the generated password")
@@ -411,7 +423,7 @@ func TestUpPrintsSignInLink(t *testing.T) {
 	}
 	for _, call := range runner.calls {
 		if len(call) > 1 && call[1] == "compose" && composeAction(call[1:]) == "exec" {
-			if got := strings.Join(call[12:], " "); got != "exec -T api /app/fartex-api login-link" {
+			if got := strings.Join(composeTail(call[1:]), " "); got != "exec -T api /app/fartex-api login-link" {
 				t.Fatalf("exec command = %q", got)
 			}
 		}
@@ -661,7 +673,10 @@ func TestUpRefusesEvidenceVolumeOwnedByAnotherProject(t *testing.T) {
 }
 
 func TestEvidenceVolumeOfThisProjectDoesNotStopUp(t *testing.T) {
-	app, _, output, _ := testLauncher(t)
+	app, _, output, home := testLauncher(t)
+	if _, err := saveInstallation(home, installation{}, defaultPort, "dev", endpointRequest{}); err != nil {
+		t.Fatal(err)
+	}
 	app.runner.(*fakeRunner).volumeOut = "fartex-evidence\tfartex\n"
 	if code := app.Execute(context.Background(), []string{"up", "--no-open"}); code != 0 {
 		t.Fatalf("an existing evidence volume of this project must not stop up: %s", output)

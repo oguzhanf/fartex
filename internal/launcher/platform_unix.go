@@ -4,8 +4,11 @@ package launcher
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 )
 
@@ -19,6 +22,79 @@ func diskFree(path string) (uint64, error) {
 
 func protectSecret(file *os.File) error {
 	return file.Chmod(0600)
+}
+
+func protectStateHome(path string) error { return os.Chmod(path, 0o700) }
+
+func moveStateFile(from, to string) error { return os.Rename(from, to) }
+
+func syncStateDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func openStateHomeForRepair(path string) (*os.File, error) { return os.Open(path) }
+
+func openStateCreationRecord(name string) (*os.File, error) {
+	fd, err := syscall.Open(name, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+func repairStateHome(dir *os.File) error { return dir.Chmod(0o700) }
+
+func stateFileIdentity(file *os.File) (string, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", errors.New("could not identify the state folder")
+	}
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino), nil
+}
+
+func checkStateFileOwner(file *os.File, info os.FileInfo) error {
+	return checkStateOwner(file.Name(), info, true)
+}
+
+func checkStateOwner(path string, info os.FileInfo, private bool) error {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Geteuid() {
+		return errors.New("the state folder is not owned by the current user")
+	}
+	mask := os.FileMode(0o022)
+	if private {
+		mask = 0o077
+	}
+	mode := info.Mode().Perm() & mask
+	var grants []string
+	if mode&0o070 != 0 {
+		right := "access"
+		if mode&0o020 != 0 {
+			right = "write access"
+		}
+		grants = append(grants, fmt.Sprintf("group with GID %d has %s", stat.Gid, right))
+	}
+	if mode&0o007 != 0 {
+		right := "access"
+		if mode&0o002 != 0 {
+			right = "write access"
+		}
+		grants = append(grants, "all other users have "+right)
+	}
+	if len(grants) != 0 {
+		return &stateAccessError{problem: "The state folder grants access beyond the owner. " + strings.Join(grants, "; ") + ".",
+			fix: "Run: chmod 700 '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'"}
+	}
+	return nil
 }
 
 func lockFile(file *os.File) error {

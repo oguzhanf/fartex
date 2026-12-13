@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oguzhanf/fartex/internal/release"
 	"github.com/oguzhanf/fartex/internal/version"
 )
 
@@ -43,20 +46,66 @@ type Launcher struct {
 	in           io.Reader
 	stdinTTY     func() bool
 	hiddenPrompt func(out io.Writer, prompt string) (string, error)
+
+	// The fields below belong to the installer (install.go, doctor.go).
+	goos, goarch string
+	sleep        func(time.Duration)
+	probeHost    func(ctx context.Context, base string) (reachable bool, serverDate time.Time)
+	now          func() time.Time
+	lookPath     func(name string) (string, error)
+	getenv       func(string) string
+	readFile     func(string) ([]byte, error)
+	info         release.Info
+	inReader     *bufio.Reader
+	// journalAfter, when set, runs after each journal record (tests only).
+	journalAfter func(seq int, event string)
+	// selfPath names the running launcher file (os.Executable).
+	selfPath func() (string, error)
 }
 
 func New(runner Runner, out io.Writer) *Launcher {
-	return &Launcher{
+	l := &Launcher{
 		runner: runner, out: out, runtime: dockerRuntime, portFree: canBind,
 		diskFree: freeAtStateHome, internet: registryReachable, ready: portalReady,
 		writePage: writeSignInPage,
 		in:        os.Stdin, stdinTTY: stdinIsTerminal, hiddenPrompt: hiddenPromptTTY,
+		sleep: time.Sleep, probeHost: probeRegistryHost, now: time.Now, lookPath: exec.LookPath,
+		getenv: os.Getenv, readFile: os.ReadFile, selfPath: os.Executable,
 	}
+	l.info, _ = release.ParseInfo(version.Version, version.Registry, version.ImageDigests, version.BundleSums)
+	return l
 }
 
 func (l *Launcher) Execute(ctx context.Context, args []string) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "install", "up", "down", "status", "doctor", "login-link", "preflight", "update", "backup", "restore", "model", "uninstall", "connect":
+			home, err := stateHome()
+			var access *stateAccessError
+			if args[0] != "doctor" && errors.As(err, &access) {
+				return l.statePermissionError(err)
+			}
+			if args[0] != "update" && err == nil && pendingRestore(home) {
+				fmt.Fprintln(l.out, "An update has a pending restore. Run fartex update to put the previous data back first.")
+				return 1
+			}
+		}
+		switch args[0] {
+		case "up", "down", "status", "login-link", "preflight", "update", "backup", "restore", "model":
+			if home, err := stateHome(); err == nil {
+				if inst, err := loadInstallation(home); err == nil {
+					if err := l.chooseRuntime(ctx, home, inst); err != nil {
+						return l.runtimeError(err)
+					}
+				}
+			}
+		}
+	}
 	if len(args) > 0 && args[0] == "model" {
 		return l.modelCommand(ctx, args[1:])
+	}
+	if code, handled := l.installerCommand(ctx, args); handled {
+		return code
 	}
 	if len(args) == 0 || (args[0] != "up" && args[0] != "preflight" && len(args) != 1) {
 		return l.usage()
@@ -65,7 +114,7 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 	case "version":
 		fmt.Fprintln(l.out, version.Version)
 		return 0
-	case "preflight", "up", "down", "status", "doctor", "login-link":
+	case "preflight", "up", "down", "status", "login-link":
 	default:
 		return l.usage()
 	}
@@ -90,7 +139,7 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 	}
 	removeStaleSignInPages(home)
 	inst, err := loadInstallation(home)
-	if err != nil && args[0] != "doctor" {
+	if err != nil {
 		return l.stateError()
 	}
 	switch args[0] {
@@ -107,8 +156,6 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 		}
 		fmt.Fprintln(l.out, "Preflight passed.")
 		return 0
-	case "doctor":
-		return l.doctor(ctx, home, inst, err)
 	case "login-link":
 		return l.loginLink(ctx, home, inst)
 	}
@@ -116,7 +163,14 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 }
 
 func (l *Launcher) usage() int {
-	fmt.Fprintln(l.out, "Usage: fartex preflight [--port N] | up [--port N] [--no-open] [--endpoint-address IP | --clear-endpoint-address] | down | status | doctor | login-link | model set|status|check|remove | version")
+	fmt.Fprintln(l.out, "Usage: fartex <command>\n\n"+
+		"Install and run:\n"+
+		"  install [--yes] [--bundle FILE --sha256 HEX] [--host USER@SERVER]   install Fartex (guided, undoable)\n"+
+		"  doctor [--json] [--fix]                                             check this machine\n"+
+		"  up | down | status | login-link | connect                            start, stop, look at, sign in\n"+
+		"Look after it:\n"+
+		"  update [--check]   backup   restore FILE   uninstall [--remove-data]\n"+
+		"  bundle create|verify   model set|status|check|remove   preflight   version")
 	return 2
 }
 
@@ -207,7 +261,7 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 	if !l.showChecks(l.preflight(ctx, home, options.portFor(inst), inst.state != nil)) {
 		return 1
 	}
-	if err := os.MkdirAll(home, 0700); err != nil {
+	if err := ensureStateHome(home); err != nil {
 		fmt.Fprintln(l.out, "The Fartex state directory could not be created. Check write access or set FARTEX_HOME to a writable directory.")
 		return 1
 	}
@@ -228,6 +282,10 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 	}
 	var services map[string]serviceStatus
 	if inst.state != nil {
+		if err := l.projectOwner(ctx, home, inst, false); err != nil {
+			fmt.Fprintln(l.out, "The existing Fartex project does not belong to this state folder.")
+			return 1
+		}
 		var ok bool
 		services, ok = l.services(ctx, home)
 		if !ok {
@@ -251,9 +309,17 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 	if !l.checkResources(ctx, home, inst) {
 		return 1
 	}
+	if err := l.projectOwner(ctx, home, inst, false); err != nil {
+		fmt.Fprintln(l.out, "The existing Fartex project does not belong to this state folder.")
+		return 1
+	}
 	if !l.checkImage(ctx, inst) {
 		return 1
 	}
+	if inst.state == nil || inst.state.Images.API == apiImage+l.info.Version {
+		inst.imagePins = l.releaseImagePins()
+	}
+	inst.useRuntime = l.runtime
 	inst, err = saveInstallation(home, inst, port, version.Version, endpointRequest{address: options.endpoint, clear: options.clearEndpoint})
 	if err != nil {
 		fmt.Fprintln(l.out, "The Fartex installation files could not be saved. Check that you have write access to the state directory and can protect its files.")
@@ -343,16 +409,58 @@ func (l *Launcher) checkImage(ctx context.Context, inst installation) bool {
 		{agents, "agents"},
 	}
 	ok := true
-	for _, image := range images {
-		inspect, cancel := context.WithTimeout(ctx, commandTimeout)
-		present := l.containerCommand(inspect, "image", "inspect", image.tag).ok()
-		cancel()
+	for i, image := range images {
+		var expected, manifest string
+		if inst.state != nil {
+			expected = inst.state.ImageConfigs[i]
+			manifest = inst.state.ImageManifests[i]
+		}
+		if image.tag == "fartex-"+image.dockerfile+":"+l.info.Version {
+			if pin, exists := l.info.Image(image.dockerfile); exists {
+				expected = pin.Config
+				manifest = pin.Manifest
+			}
+		}
+		var id string
+		var present bool
+		pinned := expected != "" || manifest != ""
+		if !pinned {
+			inspect, cancel := context.WithTimeout(ctx, commandTimeout)
+			present = l.containerCommand(inspect, "image", "inspect", image.tag).ok()
+			cancel()
+		} else {
+			id, present = l.imageID(ctx, image.tag)
+		}
 		if !present {
 			fmt.Fprintf(l.out, "The Fartex image %s is not present on this machine. Build it with: docker build -f build/%s.Dockerfile --target runtime -t %s .\n", image.tag, image.dockerfile, image.tag)
+			ok = false
+			continue
+		}
+		// A pinned OCI manifest also pins its configuration by digest.
+		if pinned && id != expected && id != manifest {
+			fmt.Fprintf(l.out, "The Fartex image %s does not match the expected configuration digest.\n", image.tag)
 			ok = false
 		}
 	}
 	return ok
+}
+
+type imagePins struct {
+	configs   [5]string
+	manifests [5]string
+}
+
+func (l *Launcher) releaseImagePins() *imagePins {
+	if !l.info.HasDigests() {
+		return nil
+	}
+	var pins imagePins
+	for i, service := range release.Services {
+		pin, _ := l.info.Image(service)
+		pins.configs[i] = pin.Config
+		pins.manifests[i] = pin.Manifest
+	}
+	return &pins
 }
 
 func (l *Launcher) checkResources(ctx context.Context, home string, inst installation) bool {
@@ -401,9 +509,14 @@ func (l *Launcher) showComposeError(stderr string, secrets []string) {
 		lines = lines[len(lines)-20:]
 	}
 	fmt.Fprintf(l.out, "Docker Compose reported this error:\n%s\n", strings.Join(lines, "\n"))
+	if l.isPodman() && strings.Contains(text, "unknown mount option") {
+		fmt.Fprintln(l.out, "This Podman does not accept a tmpfs option that Fartex uses for the private scratch folders of its services (Fartex gives them to the service user with the option U). Fartex needs Podman 4.9 or newer: update Podman with your package manager and run Fartex again. Another way: use Docker, or install on another machine with: fartex install --host user@server")
+	}
 }
 
 func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (bool, string) {
+	stopProbes := l.watchPodmanHealth(ctx, home)
+	defer stopProbes()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	var latest map[string]serviceStatus
@@ -682,7 +795,7 @@ func (l *Launcher) openSignIn(ctx context.Context, home, link string, skip bool)
 // writeSignInPage writes the redirect page in the state directory. The file is
 // readable by its owner only, and its name holds no token.
 func writeSignInPage(home, link string) (string, error) {
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := ensureStateHome(home); err != nil {
 		return "", err
 	}
 	var raw [8]byte

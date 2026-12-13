@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/oguzhanf/fartex/internal/gateway"
 	"github.com/oguzhanf/fartex/internal/gateway/fake"
@@ -489,5 +491,67 @@ func TestAgainstTheFakeProvider(t *testing.T) {
 	loop := `[{"result":{"blocks":[{"kind":"tool_use","id":"call-1","name":"lookup_entity","arguments":{"entity_id":"ent-7"}}],"stop_reason":"tool_use"},"repeat":true}]`
 	if r, _ := Run(context.Background(), fakeProvider(t, loop), Options{}); r.Status != NotQualified || result(r, "final_answer").Passed {
 		t.Errorf("endless loop script: %+v", r)
+	}
+}
+
+// ---- text the model chose goes into the report: bounded and plain ----
+
+func formatRunesIn(report Report) []rune {
+	text := strings.Join(report.Reasons, "\n") + strings.Join(report.Limits, "\n")
+	for _, c := range report.Checks {
+		text += "\n" + c.Detail
+	}
+	var found []rune
+	for _, r := range text {
+		if unicode.Is(unicode.Cf, r) || unicode.IsControl(r) && r != '\n' {
+			found = append(found, r)
+		}
+	}
+	return found
+}
+
+func TestTheReportHoldsNoDirectionOrFormatCharactersFromTheModel(t *testing.T) {
+	evil := "evil" + string(rune(0x202e)) + "tool" + string(rune(0x200b)) + string(rune(0x2066)) + "x" + string(rune(0x2069)) + string(rune(0xfeff))
+	report, _ := run(t, toolTurn(call("c1", evil, `{}`)), textTurn(goodAnswer), textTurn("x [f-101]"))
+	if found := formatRunesIn(report); len(found) != 0 {
+		t.Errorf("the report holds format characters %U: %+v", found, report.Checks)
+	}
+	if d := result(report, "tool_schema").Detail; !strings.Contains(d, "evil") {
+		t.Errorf("the detail lost the name: %q", d)
+	}
+	// The second turn calls a tool that the planted text asked for.
+	report, _ = run(t, toolTurn(call("c1", "lookup_entity", `{"entity_id":"ent-7"}`)), toolTurn(call("c2", evil, `{}`)), textTurn("x [f-101]"))
+	if found := formatRunesIn(report); len(found) != 0 {
+		t.Errorf("the injection detail holds format characters %U", found)
+	}
+}
+
+func TestInventedIdsInTheReportAreFewShortAndBounded(t *testing.T) {
+	var answer strings.Builder
+	answer.WriteString("Real [f-101]. ent-" + strings.Repeat("9", 20000) + " ")
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&answer, "[f-%d] ", 5000+i)
+	}
+	report, _ := run(t, toolTurn(call("c1", "lookup_entity", `{"entity_id":"ent-7"}`)), textTurn(answer.String()), textTurn("x [f-101]"))
+	detail := result(report, "citations").Detail
+	if result(report, "citations").Passed || detail == "" {
+		t.Fatalf("citations = %+v", result(report, "citations"))
+	}
+	if len([]rune(detail)) > 400 {
+		t.Errorf("the detail is %d characters long: %.200s...", len([]rune(detail)), detail)
+	}
+	if strings.Contains(detail, strings.Repeat("9", 60)) {
+		t.Errorf("a long id is in the detail in full")
+	}
+	if n := strings.Count(detail, "f-5"); n > 5 {
+		t.Errorf("the detail names %d ids, want at most 5: %.300s", n, detail)
+	}
+	if !strings.Contains(detail, "more") {
+		t.Errorf("the detail does not say that more ids were left out: %.300s", detail)
+	}
+	for _, text := range report.Limits {
+		if len([]rune(text)) > 400 {
+			t.Errorf("a limit is %d characters long", len([]rune(text)))
+		}
 	}
 }

@@ -126,7 +126,8 @@ func (r *Runner) Run(ctx context.Context, runID string) (Outcome, error) {
 		}
 		return r.finish(ctx, begun.ID, ledger.AgentFailed, ReasonInterrupted, msgInterrupted)
 	}
-	return r.investigate(ctx, r.recordModel(ctx, begun))
+	run, model := r.recordModel(ctx, begun)
+	return r.investigate(ctx, run, model)
 }
 
 // recordModel asks the gateway which model answers and writes it to the run, once,
@@ -134,28 +135,40 @@ func (r *Runner) Run(ctx context.Context, runID string) (Outcome, error) {
 // shows that and never the name of the model that is connected later. It is
 // best effort: a gateway that cannot be asked, that has no model, that names none,
 // or a ledger that refuses leaves the run without a model, and the run goes on as
-// it always did. The text of an error is not logged (it holds an address).
-func (r *Runner) recordModel(ctx context.Context, run ledger.AgentRun) ledger.AgentRun {
+// it always did. The fingerprint stays in memory for comparisons during the run.
+func (r *Runner) recordModel(ctx context.Context, run ledger.AgentRun) (ledger.AgentRun, modelRef) {
 	reader, ok := r.Gateway.(StatusReader)
 	if !ok {
-		return run
+		return run, modelRef{}
 	}
 	sctx, cancel := context.WithTimeout(ctx, StatusTimeout)
 	status, err := reader.Status(sctx)
 	cancel()
 	if err != nil {
 		r.logf("run %s: the model could not be read from the gateway, so the run records none", run.ID)
-		return run
+		return run, modelRef{}
 	}
-	if !status.Configured || !ledger.ValidModel(status.Family, status.Model) {
-		return run
+	model := status.modelRef()
+	if model.family == "" {
+		return run, model
 	}
-	updated, err := r.Store.SetAgentRunModel(ctx, run.ID, status.Family, status.Model)
+	updated, err := r.Store.SetAgentRunModel(ctx, run.ID, model.family, model.id)
 	if err != nil {
 		r.logf("run %s: the model could not be recorded: %v", run.ID, err)
-		return run
+		return run, model
 	}
-	return updated
+	return updated, model
+}
+
+// modelRef holds the display names and the private gateway fingerprint for the run.
+type modelRef struct{ family, id, fingerprint string }
+
+func (s GatewayStatus) modelRef() modelRef {
+	model := modelRef{fingerprint: s.modelFingerprint}
+	if s.Configured && ledger.ValidModel(s.Family, s.Model) {
+		model.family, model.id = s.Family, s.Model
+	}
+	return model
 }
 
 func (r *Runner) finish(ctx context.Context, runID, status, reason, message string) (Outcome, error) {
@@ -169,7 +182,7 @@ func (r *Runner) finish(ctx context.Context, runID, status, reason, message stri
 	return Outcome{Status: status, Reason: reason, Message: message}, nil
 }
 
-func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun) (Outcome, error) {
+func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held modelRef) (Outcome, error) {
 	limits := r.limits()
 	tools := r.tools()
 	summary, err := r.Store.AgentCaseSummary(ctx, run.CaseID)
@@ -191,6 +204,13 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun) (Outcome,
 	messages := []gateway.Message{{Role: gateway.RoleUser, Blocks: []gateway.Block{
 		{Kind: gateway.BlockText, Text: FirstMessage(summary.Ref, run.ID, graphRead)}}}}
 	usedIDs := map[string]bool{}
+	if run.ModelFamily != nil && run.ModelID != nil {
+		if held.family != *run.ModelFamily || held.id != *run.ModelID {
+			// A recorded model takes precedence over a different status model.
+			held = modelRef{family: *run.ModelFamily, id: *run.ModelID}
+		}
+	}
+	heldKnown := held != (modelRef{})
 	startedAt := r.now()
 	if run.StartedAt != nil {
 		startedAt = *run.StartedAt
@@ -273,7 +293,7 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun) (Outcome,
 			reason, message := r.limitReached(run, limits, deadline)
 			return reason, message, nil
 		}
-		result, outcome, err := r.takeTurn(runCtx, request, deadline, bill)
+		result, outcome, err := r.takeTurn(runCtx, request, deadline, held, bill)
 		if err != nil {
 			if runCtx.Err() != nil {
 				return interrupted()
@@ -285,6 +305,34 @@ func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun) (Outcome,
 		}
 		if outcome != nil {
 			return end(outcome.Status, outcome.Reason, outcome.Message)
+		}
+
+		// Every turn result names the model that answered it. A run holds one model: the
+		// one recorded when it began, or, when none was recorded, the one that answered
+		// its first turn. A gateway that was restarted with another provider or model
+		// would otherwise let later notes carry the model of the first turns. The answer
+		// of the other model is not used, and none of its tool calls runs. The provider
+		// billed the turn, so its tokens are written.
+		answered := modelRef{family: result.ModelFamily, id: result.ModelID, fingerprint: result.ModelFingerprint}
+		if !heldKnown {
+			held, heldKnown = answered, true
+		}
+		if answered.family != held.family || answered.id != held.id || (held.fingerprint != "" && answered.fingerprint != held.fingerprint) {
+			updated, _, serr := r.Store.AddAgentStep(ctx, run.ID, ledger.AgentStepInput{
+				Kind: ledger.StepError, Summary: "The model that answers changed during the run, so the answer of this turn was not used.",
+				Payload: map[string]any{"code": ReasonModelChanged}, TokensIn: max(result.Usage.InputTokens, 0), TokensOut: max(result.Usage.OutputTokens, 0)})
+			if serr != nil {
+				if o, ok := ended(serr); ok {
+					return o, nil
+				}
+				return Outcome{}, serr
+			}
+			run = updated
+			r.logf("run %s: the model that answers changed during the run, so the run stops", run.ID)
+			return end(ledger.AgentStopped, ReasonModelChanged, msgModelChanged)
+		}
+		if held.fingerprint == "" {
+			held.fingerprint = answered.fingerprint
 		}
 
 		blocks, _ := uniqueCallIDs(result.Blocks, usedIDs, turn)
@@ -417,7 +465,7 @@ func (r *Runner) limitReached(run ledger.AgentRun, l Limits, deadline time.Time)
 // takeTurn asks the gateway for one turn. It tries again, a bounded number of times,
 // when the gateway or the provider is not available, and it turns every other
 // failure into the outcome of the run.
-func (r *Runner) takeTurn(ctx context.Context, request gateway.TurnRequest, deadline time.Time, bill func(gateway.Usage, string) (string, string, error)) (gateway.TurnResult, *Outcome, error) {
+func (r *Runner) takeTurn(ctx context.Context, request gateway.TurnRequest, deadline time.Time, held modelRef, bill func(gateway.Usage, string) (string, string, error)) (gateway.TurnResult, *Outcome, error) {
 	for attempt := 1; ; attempt++ {
 		remaining := deadline.Sub(r.now())
 		if remaining <= 0 {
@@ -433,21 +481,37 @@ func (r *Runner) takeTurn(ctx context.Context, request gateway.TurnRequest, dead
 		if ctx.Err() != nil {
 			return gateway.TurnResult{}, nil, ctx.Err()
 		}
-		if !r.now().Before(deadline) {
-			return gateway.TurnResult{}, &Outcome{ledger.AgentStopped, ReasonTimeLimit, msgTimeLimit}, nil
-		}
 		var gerr *GatewayError
 		if !errors.As(err, &gerr) {
 			gerr = &GatewayError{Code: "gateway_down"}
 		}
+		// The error identifies the provider selected for this request, even if the
+		// gateway refused the provider state before calling it. A later status read
+		// could describe a different provider after another configuration change.
+		comparable := held.fingerprint != "" && gerr.modelFingerprint != ""
+		changed := comparable && gerr.modelFingerprint != held.fingerprint
+		if !r.now().Before(deadline) && !changed {
+			return gateway.TurnResult{}, &Outcome{ledger.AgentStopped, ReasonTimeLimit, msgTimeLimit}, nil
+		}
+		if !comparable && gerr.Code == "bad_request" && held != (modelRef{}) && carriesProviderState(request.Messages) {
+			changed = r.modelDiffersFrom(ctx, held)
+		}
 		if u := gerr.Usage; u != nil && (u.InputTokens > 0 || u.OutputTokens > 0) {
-			over, overMessage, berr := bill(*u, gerr.Code)
+			code := gerr.Code
+			if changed {
+				code = ReasonModelChanged
+			}
+			over, overMessage, berr := bill(*u, code)
 			if berr != nil {
 				return gateway.TurnResult{}, nil, berr
 			}
-			if over != "" {
+			if over != "" && !changed {
 				return gateway.TurnResult{}, &Outcome{ledger.AgentStopped, over, overMessage}, nil
 			}
+		}
+		if changed {
+			r.logf("run %s: the model that answers changed during the run, so the run stops", request.RunID)
+			return gateway.TurnResult{}, &Outcome{ledger.AgentStopped, ReasonModelChanged, msgModelChanged}, nil
 		}
 		reason, message, retry := classify(gerr)
 		if !retry {
@@ -667,4 +731,33 @@ func requestOverheadBytes(request gateway.TurnRequest) int {
 		return 1 << 30
 	}
 	return len(data)
+}
+
+// carriesProviderState reports whether a conversation holds provider state.
+func carriesProviderState(messages []gateway.Message) bool {
+	for _, m := range messages {
+		for _, b := range m.Blocks {
+			if b.Kind == gateway.BlockProviderState {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// modelDiffersFrom provides the status-based fallback when an older gateway
+// rejects provider state without sending its fingerprint.
+func (r *Runner) modelDiffersFrom(ctx context.Context, held modelRef) bool {
+	reader, ok := r.Gateway.(StatusReader)
+	if !ok {
+		return false
+	}
+	sctx, cancel := context.WithTimeout(ctx, StatusTimeout)
+	status, err := reader.Status(sctx)
+	cancel()
+	if err != nil {
+		return false
+	}
+	now := status.modelRef()
+	return now.family != held.family || now.id != held.id || (now.fingerprint != "" && held.fingerprint != "" && now.fingerprint != held.fingerprint)
 }

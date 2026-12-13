@@ -32,6 +32,11 @@ type investigationRun struct {
 
 func investigationRunOf(run ledger.AgentRun) investigationRun {
 	run.Message = showText(run.Message)
+	// The model is plain text by the rules of the database and of the code, and it is
+	// shown like every other string from a stored row: a row that is older than those
+	// rules, or written by hand, still cannot put a control or a direction character
+	// on the screen.
+	run.ModelFamily, run.ModelID = showTextPtr(run.ModelFamily), showTextPtr(run.ModelID)
 	return investigationRun{AgentRun: run, Active: run.Status == ledger.AgentQueued || run.Status == ledger.AgentRunning}
 }
 
@@ -241,20 +246,27 @@ func investigationStepSequence(r *http.Request, runID string) (int, bool) {
 func investigationStepOf(step ledger.AgentStep) (investigationStep, error) {
 	view := investigationStep{AgentStep: step, PayloadBytes: len(step.Payload)}
 	view.Summary = showText(step.Summary)
-	var payload any
 	if view.PayloadBytes > maxShownStepPayloadBytes {
-		payload = map[string]any{"truncated": true, "bytes": view.PayloadBytes}
-	} else {
-		decoder := json.NewDecoder(bytes.NewReader(step.Payload))
-		decoder.UseNumber()
-		if err := decoder.Decode(&payload); err != nil {
-			return investigationStep{}, err
-		}
-		payload = showInvestigationPayload(payload)
+		encoded, err := json.Marshal(map[string]any{"truncated": true, "bytes": view.PayloadBytes})
+		view.Payload = encoded
+		return view, err
 	}
-	encoded, err := json.Marshal(payload)
+	encoded, err := showInvestigationJSON(step.Payload)
+	if err != nil {
+		return investigationStep{}, err
+	}
 	view.Payload = encoded
-	return view, err
+	return view, nil
+}
+
+func showInvestigationJSON(raw json.RawMessage) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var payload any
+	if err := decoder.Decode(&payload); err != nil {
+		return nil, err
+	}
+	return json.Marshal(showInvestigationPayload(payload))
 }
 
 func showInvestigationPayload(value any) any {
@@ -285,6 +297,14 @@ type investigationNote struct {
 	Citations []map[string]any `json:"citations"`
 }
 
+// shownNote is a note as a reader sees it: its text and the model that wrote it go
+// through showText, like every other string from a stored row.
+func shownNote(note ledger.AgentNote) ledger.AgentNote {
+	note.Text = showText(note.Text)
+	note.ModelFamily, note.ModelID = showTextPtr(note.ModelFamily), showTextPtr(note.ModelID)
+	return note
+}
+
 func (s *Server) investigationNoteViews(r *http.Request, caseID string, notes []ledger.AgentNote) ([]investigationNote, error) {
 	targets, err := s.backend.Ledger.AgentCitationTargets(r.Context(), caseID, notes)
 	if err != nil {
@@ -292,7 +312,7 @@ func (s *Server) investigationNoteViews(r *http.Request, caseID string, notes []
 	}
 	items := make([]investigationNote, 0, len(notes))
 	for _, note := range notes {
-		note.Text = showText(note.Text)
+		note = shownNote(note)
 		citations := make([]map[string]any, 0, len(note.Citations))
 		for _, cite := range note.Citations {
 			target, found := targets[cite]
