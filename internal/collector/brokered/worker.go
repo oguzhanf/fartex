@@ -452,6 +452,9 @@ func validCoverage(a reach.Attempt, c reach.Coverage) bool {
 	if c.State != reach.CoveragePartial && c.State != reach.CoverageVerified && c.State != reach.CoverageUnknown {
 		return false
 	}
+	if len(c.Gaps) != 0 && (c.WindowStart.IsZero() || c.WindowEnd.IsZero()) {
+		return false
+	}
 	if !c.WindowStart.IsZero() || !c.WindowEnd.IsZero() {
 		if c.WindowStart.Before(a.Scope.WindowStart) || c.WindowEnd.After(a.Scope.WindowEnd) || !c.WindowEnd.After(c.WindowStart) {
 			return false

@@ -164,6 +164,9 @@ func (c *Custody) Finish(ctx context.Context, a reach.Attempt, version string, o
 	if err := c.current(ctx, a); err != nil {
 		return err
 	}
+	if !validCoverage(a, outcome.Coverage) {
+		return ErrCollectionFailed
+	}
 	manifest := c.manifest(a, version, c.profile(a), string(outcome.State), cloneCoverage(outcome.Coverage))
 	var failure *sourceFailure
 	if errors.As(captureErr, &failure) {

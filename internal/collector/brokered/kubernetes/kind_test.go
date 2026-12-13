@@ -376,7 +376,7 @@ func TestM2KindPermissionLossReportsGap(t *testing.T) {
 	if !didWork || !errors.Is(err, brokered.ErrCollectionFailed) || ledger.outcome.State != reach.OutcomePartial ||
 		ledger.outcome.Coverage.State != reach.CoveragePartial || !ledger.outcome.Coverage.SourceLive ||
 		!slices.Contains(ledger.outcome.Coverage.Gaps, reach.GapAccessDenied) ||
-		!ledger.outcome.Coverage.WindowStart.IsZero() || !ledger.outcome.Coverage.WindowEnd.IsZero() ||
+		!ledger.outcome.Coverage.WindowStart.Equal(scope.WindowStart) || !ledger.outcome.Coverage.WindowEnd.Equal(scope.WindowEnd) ||
 		slices.Contains(ledger.outcome.Coverage.ExpectedClasses, "control-plane-audit") || len(ledger.objects) == 0 {
 		t.Fatal("permission loss failed to preserve evidence and report an accurate partial outcome")
 	}

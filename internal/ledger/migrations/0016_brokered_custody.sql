@@ -263,6 +263,8 @@ DECLARE
     live jsonb := brokered_live(p_case,p_collection,p_job,p_worker,p_generation);
     scope jsonb := live->'scope';
     scope_target jsonb := scope->'target';
+    coverage jsonb := p_body->'coverage';
+    gap_codes jsonb := COALESCE(NULLIF(coverage->'gaps','null'::jsonb),'[]'::jsonb);
     state brokered_execution%ROWTYPE;
     prior brokered_checkpoints%ROWTYPE;
     saved brokered_artifacts%ROWTYPE;
@@ -281,19 +283,35 @@ BEGIN
         AND p_body->>'request_id'=live->>'request_id',false) THEN
         RAISE EXCEPTION 'custody does not match the collection lease' USING ERRCODE='42501';
     END IF;
+    IF jsonb_typeof(gap_codes)<>'array' THEN
+        RAISE EXCEPTION 'invalid collection gap codes' USING ERRCODE='42501';
+    END IF;
+    IF jsonb_array_length(gap_codes)>0 AND (
+        jsonb_array_length(gap_codes)>12
+        OR NOT COALESCE(coverage->>'state' IN ('partial','unknown')
+            AND (coverage->>'window_start')::timestamptz >= (scope->>'window_start')::timestamptz
+            AND (coverage->>'window_end')::timestamptz <= (scope->>'window_end')::timestamptz
+            AND (coverage->>'window_start')::timestamptz < (coverage->>'window_end')::timestamptz,false)
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(gap_codes) AS gap(code)
+            WHERE code IS NULL OR code NOT IN ('access-denied','query-failed','truncated','unavailable','retention','verification-failed'))
+    ) THEN
+        RAISE EXCEPTION 'invalid collection gap coverage' USING ERRCODE='42501';
+    END IF;
     IF p_checkpoint IS NOT NULL THEN
         IF NOT COALESCE(p_body->>'cursor_sha256'=encode(sha256(convert_to(p_checkpoint->>'cursor','UTF8')),'hex')
-            AND p_checkpoint->'coverage'=p_body->'coverage',false) THEN
+            AND p_checkpoint->'coverage'=coverage,false) THEN
             RAISE EXCEPTION 'checkpoint receipt does not match requested progress' USING ERRCODE='42501';
+        END IF;
+        IF coverage->>'state'='verified' AND NOT COALESCE(
+            (coverage->>'window_start')::timestamptz=(scope->>'window_start')::timestamptz
+            AND (coverage->>'window_end')::timestamptz=(scope->>'window_end')::timestamptz,false) THEN
+            RAISE EXCEPTION 'verified checkpoint must cover the approved window' USING ERRCODE='42501';
         END IF;
         SELECT * INTO prior FROM brokered_checkpoints WHERE collection_id=p_collection ORDER BY id DESC LIMIT 1;
         IF FOUND AND prior.checkpoint=p_checkpoint THEN RETURN; END IF;
-        IF NOT COALESCE((prior.id IS NULL AND p_checkpoint->>'cursor'='' AND p_body->'coverage'->>'state'='unknown')
-                OR (p_body->'coverage'->>'state'='verified'
-                    AND (p_body->'coverage'->>'window_start')::timestamptz=(scope->>'window_start')::timestamptz
-                    AND (p_body->'coverage'->>'window_end')::timestamptz=(scope->>'window_end')::timestamptz
-                    AND ((state.objects=0 AND p_checkpoint->>'cursor'='')
-                        OR p_checkpoint->>'cursor'=prior.checkpoint->>'cursor')),false)
+        -- A coverage-only write can update the signed report at the existing
+        -- position. Changing the position requires a newly committed object.
+        IF p_checkpoint->>'cursor' IS DISTINCT FROM COALESCE(prior.checkpoint->>'cursor','')
             AND state.committed_objects<=COALESCE(prior.object_count,0) THEN
             RAISE EXCEPTION 'checkpoint requires durable evidence' USING ERRCODE='42501';
         END IF;

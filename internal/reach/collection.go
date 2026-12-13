@@ -45,7 +45,9 @@ const (
 )
 
 type Coverage struct {
-	State             CoverageState `json:"state"`
+	State CoverageState `json:"state"`
+	// With gaps, the window bounds the gap report. Verified coverage requires
+	// the entire approved window and no gaps.
 	WindowStart       time.Time     `json:"window_start"`
 	WindowEnd         time.Time     `json:"window_end"`
 	EarliestAvailable time.Time     `json:"earliest_available"`

@@ -71,7 +71,6 @@ type fixtureSink struct {
 	checkpoints           []reach.Checkpoint
 	previous              *reach.Checkpoint
 	checkpointObjectCount int
-	reservedObjects       int
 	trace                 []string
 	lastReadErr           error
 }
@@ -92,7 +91,6 @@ func (s *fixtureSink) Page(context.Context) error {
 
 func (s *fixtureSink) Put(_ context.Context, item reach.Item, reader io.Reader) error {
 	s.trace = append(s.trace, "put:"+item.ObjectKey)
-	s.reservedObjects++
 	data, err := io.ReadAll(reader)
 	if err != nil {
 		s.lastReadErr = err
@@ -124,11 +122,11 @@ func (s *fixtureSink) Checkpoint(_ context.Context, cursor reach.Cursor, c reach
 	if prior != nil && reflect.DeepEqual(*prior, next) {
 		return nil
 	}
-	initial := prior == nil && cursor == "" && c.State == reach.CoverageUnknown
-	sameCursor := prior != nil && cursor == prior.Cursor
-	verifiedWindow := c.State == reach.CoverageVerified && c.WindowStart.Equal(s.scope.WindowStart) && c.WindowEnd.Equal(s.scope.WindowEnd)
-	verified := verifiedWindow && (s.reservedObjects == 0 && cursor == "" || sameCursor)
-	if !initial && !verified && len(s.items) <= s.checkpointObjectCount {
+	var priorCursor reach.Cursor
+	if prior != nil {
+		priorCursor = prior.Cursor
+	}
+	if cursor != priorCursor && len(s.items) <= s.checkpointObjectCount {
 		return reach.ErrDenied
 	}
 	s.checkpoints = append(s.checkpoints, next)
@@ -326,7 +324,7 @@ func TestM2EndpointCapturesNativeArtifacts(t *testing.T) {
 				t.Fatal("source text escaped native evidence bytes")
 			}
 			resume := &fixtureSink{scope: scope, previous: &last, items: slices.Clone(sink.items),
-				checkpointObjectCount: len(sink.items), reservedObjects: sink.reservedObjects}
+				checkpointObjectCount: len(sink.items)}
 			conn.reads = nil
 			conn.trace = nil
 			if err := tc.connector.Collect(t.Context(), conn, scope, resume); err != nil {
@@ -509,7 +507,7 @@ func TestM2EndpointReportsUnavailableArtifacts(t *testing.T) {
 		sink := initialFixtureSink(scope)
 		err := Linux().Collect(t.Context(), conn, scope, sink)
 		assertGapError(t, err, brokered.ErrCollectionFailed, reach.GapVerificationFailed)
-		assertNoEvidenceCheckpoint(t, sink)
+		assertGapCheckpoint(t, sink, reach.GapVerificationFailed)
 	})
 	t.Run("hostile source error", func(t *testing.T) {
 		scope := fixtureScope(false)
@@ -519,7 +517,7 @@ func TestM2EndpointReportsUnavailableArtifacts(t *testing.T) {
 		sink := initialFixtureSink(scope)
 		err := Linux().Collect(t.Context(), conn, scope, sink)
 		assertGapError(t, err, brokered.ErrCollectionFailed, reach.GapQueryFailed)
-		assertNoEvidenceCheckpoint(t, sink)
+		assertGapCheckpoint(t, sink, reach.GapQueryFailed)
 	})
 	t.Run("mixed gaps without artifacts", func(t *testing.T) {
 		scope := fixtureScope(false)
@@ -530,8 +528,21 @@ func TestM2EndpointReportsUnavailableArtifacts(t *testing.T) {
 		sink := initialFixtureSink(scope)
 		err := Linux().Collect(t.Context(), conn, scope, sink)
 		assertGapError(t, err, brokered.ErrCollectionFailed, reach.GapUnavailable, reach.GapAccessDenied)
-		assertNoEvidenceCheckpoint(t, sink)
+		assertGapCheckpoint(t, sink, reach.GapUnavailable, reach.GapAccessDenied)
 	})
+}
+
+func assertGapCheckpoint(t *testing.T, sink *fixtureSink, gaps ...string) {
+	t.Helper()
+	if len(sink.items) != 0 || len(sink.checkpoints) != 1 {
+		t.Fatalf("want no evidence and one gap checkpoint, got %d items and %d checkpoints", len(sink.items), len(sink.checkpoints))
+	}
+	checkpoint := sink.checkpoints[0]
+	c := checkpoint.Coverage
+	if checkpoint.Cursor != "" || c.State != reach.CoveragePartial || !slices.Equal(c.Gaps, gaps) ||
+		!c.WindowStart.Equal(sink.scope.WindowStart) || !c.WindowEnd.Equal(sink.scope.WindowEnd) {
+		t.Fatalf("unexpected gap checkpoint: %+v", checkpoint)
+	}
 }
 
 func assertGapError(t *testing.T, err, cause error, codes ...string) {
@@ -559,14 +570,20 @@ func TestM2EndpointTotalDenialSurvivesResume(t *testing.T) {
 		conn.reads = nil
 		err := Linux().Collect(t.Context(), conn, scope, sink)
 		assertGapError(t, err, reach.ErrDenied, reach.GapAccessDenied)
-		assertNoEvidenceCheckpoint(t, sink)
+		if sink.previous.Coverage.State == reach.CoveragePartial {
+			if len(sink.items) != 0 || len(sink.checkpoints) != 0 || !slices.Contains(sink.trace, "checkpoint") {
+				t.Fatal("retry neither reused the recorded denial nor kept the cursor")
+			}
+		} else {
+			assertGapCheckpoint(t, sink, reach.GapAccessDenied)
+		}
 		if len(conn.reads) != 3 {
 			t.Fatalf("total denial stopped after %d of 3 reads", len(conn.reads))
 		}
 	}
 	initial := initialFixtureSink(scope)
 	assertDenial(initial)
-	assertDenial(&fixtureSink{scope: scope, previous: initial.previous})
+	assertDenial(&fixtureSink{scope: scope, previous: &initial.checkpoints[0]})
 }
 
 func TestM2EndpointEmptyCoverageRequiresEveryLogToProveRetention(t *testing.T) {
@@ -649,7 +666,7 @@ func TestM2EndpointInterruptedTransferPreservesPriorCheckpoint(t *testing.T) {
 		t.Fatal("failed transfer reached custody, advanced the cursor, or left the source open")
 	}
 	resume := &fixtureSink{scope: scope, previous: sink.previous, items: slices.Clone(sink.items),
-		checkpointObjectCount: sink.checkpointObjectCount, reservedObjects: sink.reservedObjects}
+		checkpointObjectCount: sink.checkpointObjectCount}
 	conn.reads = nil
 	conn.handle = func(req Request) (*Reply, error) {
 		if req.Operation == State {

@@ -3,10 +3,12 @@ package ledger_test
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/oguzhanf/fartex/internal/collector/brokered"
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
@@ -23,7 +25,11 @@ type brokeredFixture struct {
 
 func newBrokeredFixture(t *testing.T) brokeredFixture {
 	t.Helper()
-	roles := ledgertest.OpenRoles(t)
+	return brokeredFixtureWithRoles(t, ledgertest.OpenRoles(t))
+}
+
+func brokeredFixtureWithRoles(t *testing.T, roles *ledgertest.Roles) brokeredFixture {
+	t.Helper()
 	f := brokeredFixture{reachFixture: newReachFixture(t, roles)}
 	f.scope.Limits.Deadline = 30 * time.Second
 	mustExec(t, roles.Owner, "UPDATE reach_targets SET authority=jsonb_set(authority,'{scope,limits,deadline_ns}',to_jsonb($1::bigint))", int64(f.scope.Limits.Deadline))
@@ -125,15 +131,115 @@ func (f brokeredFixture) commit(t *testing.T, a *reach.Attempt, record evidence.
 func (f brokeredFixture) checkpoint(t *testing.T, a *reach.Attempt, cursor reach.Cursor) (reach.Checkpoint, evidence.SignedCustodyRecord) {
 	t.Helper()
 	checkpoint := reach.Checkpoint{Cursor: cursor, Coverage: reach.Coverage{State: reach.CoverageUnknown}}
+	return checkpoint, f.signCheckpoint(t, a, checkpoint)
+}
+
+func (f brokeredFixture) signCheckpoint(t *testing.T, a *reach.Attempt, checkpoint reach.Checkpoint) evidence.SignedCustodyRecord {
+	t.Helper()
 	record, err := f.signer.SignCheckpoint(t.Context(), evidence.CheckpointReceipt{
 		TenantID: a.Scope.TenantID, CaseID: a.CaseID, CollectionID: a.Execution.CollectionID,
 		JobID: a.Execution.JobID, Worker: a.Execution.Worker, LeaseGeneration: a.Execution.LeaseGeneration,
-		RequestID: a.RequestID, CursorSHA256: hashOf(string(cursor)), RecordedAt: time.Now().UTC(), Coverage: checkpoint.Coverage,
+		RequestID: a.RequestID, CursorSHA256: hashOf(string(checkpoint.Cursor)), RecordedAt: time.Now().UTC(), Coverage: checkpoint.Coverage,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return checkpoint, record
+	return record
+}
+
+func TestM2ExecutorLedgerDurableGap(t *testing.T) {
+	for _, name := range []string{"fresh", "upgraded from 15"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			var f brokeredFixture
+			if name == "fresh" {
+				f = newBrokeredFixture(t)
+			} else {
+				old := ledgertest.OpenUnmigrated(t)
+				if _, err := ledger.MigrateTo(ctx, old.Pool, 15); err != nil {
+					t.Fatal(err)
+				}
+				if applied, err := ledger.Migrate(ctx, old.Pool); err != nil || applied != 1 {
+					t.Fatalf("apply 0016: %d migrations, %v", applied, err)
+				}
+				f = brokeredFixtureWithRoles(t, ledgertest.RolesFor(t, old))
+			}
+			a, _ := f.start(t)
+			save := func(c reach.Checkpoint) error {
+				return f.custodian.CheckpointBrokered(ctx, a.CaseID, a.Execution, c, f.signCheckpoint(t, a, c))
+			}
+			initial, receipt := f.checkpoint(t, a, "")
+			if err := f.custodian.CheckpointBrokered(ctx, a.CaseID, a.Execution, initial, receipt); err != nil {
+				t.Fatal(err)
+			}
+			c := reach.Checkpoint{Coverage: reach.Coverage{State: reach.CoveragePartial, WindowStart: a.Scope.WindowStart,
+				WindowEnd: a.Scope.WindowEnd, Gaps: []string{reach.GapAccessDenied}}}
+			for _, tc := range []struct {
+				name   string
+				change func(*reach.Checkpoint)
+			}{
+				{"cursor advance", func(cp *reach.Checkpoint) { cp.Cursor = "skip-before-preserving" }},
+				{"missing window", func(cp *reach.Checkpoint) { cp.Coverage.WindowStart, cp.Coverage.WindowEnd = time.Time{}, time.Time{} }},
+				{"outside grant", func(cp *reach.Checkpoint) { cp.Coverage.WindowEnd = a.Scope.WindowEnd.Add(time.Second) }},
+				{"unrecognized reason", func(cp *reach.Checkpoint) { cp.Coverage.Gaps = []string{"source message"} }},
+				{"verified with gaps", func(cp *reach.Checkpoint) { cp.Coverage.State = reach.CoverageVerified }},
+				{"verified outside grant", func(cp *reach.Checkpoint) {
+					cp.Coverage.State = reach.CoverageVerified
+					cp.Coverage.Gaps = nil
+					cp.Coverage.WindowEnd = a.Scope.WindowEnd.Add(time.Second)
+				}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					bad := c
+					tc.change(&bad)
+					assertBrokeredDenied(t, save(bad), tc.name)
+				})
+			}
+			if err := save(c); err != nil {
+				t.Fatalf("same-cursor gap without evidence: %v", err)
+			}
+			if err := save(c); err != nil {
+				t.Fatalf("replay of the same gap: %v", err)
+			}
+			if n := count(t, f.roles.Owner, "SELECT count(*) FROM brokered_checkpoints"); n != 2 {
+				t.Fatalf("got %d checkpoints for initialization and one gap", n)
+			}
+			var signed evidence.SignedCustodyRecord
+			err := f.roles.Owner.Pool.QueryRow(ctx, "SELECT receipt FROM brokered_checkpoints WHERE collection_id=$1 ORDER BY id DESC LIMIT 1", a.Execution.CollectionID).Scan(&signed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cp, err := signed.VerifyCheckpoint(f.custodyKey)
+			if err != nil || cp.CursorSHA256 != hashOf("") || cp.Coverage.State != reach.CoveragePartial ||
+				!slices.Equal(cp.Coverage.Gaps, c.Coverage.Gaps) || !cp.Coverage.WindowStart.Equal(a.Scope.WindowStart) ||
+				!cp.Coverage.WindowEnd.Equal(a.Scope.WindowEnd) {
+				t.Fatalf("invalid recorded checkpoint: %+v, %v", cp, err)
+			}
+			if err := f.executor.EndBrokeredSession(ctx, a.CaseID, a.Execution); err != nil {
+				t.Fatal(err)
+			}
+			result := reach.Outcome{State: reach.OutcomeDenied, Coverage: c.Coverage}
+			custody := brokered.NewCustody(nil, nil, f.signer, f.custodian)
+			if err := custody.Finish(ctx, *a, "fixture-1", result, nil); err != nil {
+				t.Fatalf("finish denied: %v", err)
+			}
+			err = f.roles.Owner.Pool.QueryRow(ctx, "SELECT receipt FROM brokered_outcomes WHERE collection_id=$1", a.Execution.CollectionID).Scan(&signed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := signed.VerifyManifest(f.custodyKey)
+			if err != nil || m.Status != string(reach.OutcomeDenied) || m.Object != nil || m.Coverage.State != reach.CoveragePartial ||
+				!slices.Equal(m.Coverage.Gaps, c.Coverage.Gaps) || !m.Coverage.WindowStart.Equal(a.Scope.WindowStart) ||
+				!m.Coverage.WindowEnd.Equal(a.Scope.WindowEnd) {
+				t.Fatalf("invalid recorded outcome: %+v, %v", m, err)
+			}
+			if n := count(t, f.roles.Owner, "SELECT count(*) FROM brokered_objects"); n != 0 {
+				t.Fatalf("coverage-only attempt stored %d evidence objects", n)
+			}
+			c.Coverage.Gaps = []string{reach.GapUnavailable}
+			assertBrokeredDenied(t, save(c), "closed attempt")
+		})
+	}
 }
 
 func TestM2CustodyLedgerGuardsAdmission(t *testing.T) {
@@ -278,6 +384,9 @@ func TestM2ExecutorLedgerEnforcesPerGrantBudgetAndStop(t *testing.T) {
 	o.ObjectKey = "private-fixture-after-stop"
 	assertBrokeredDenied(t, f.executor.ReserveBrokered(ctx, a.CaseID, a.Execution, reach.Usage{Requests: 1}), "post-stop read")
 	assertBrokeredDenied(t, f.custodian.CommitBrokered(ctx, a.CaseID, a.Execution, f.sign(t, a, &o, "received")), "post-stop commit")
+	gap := reach.Checkpoint{Coverage: reach.Coverage{State: reach.CoveragePartial, WindowStart: a.Scope.WindowStart,
+		WindowEnd: a.Scope.WindowEnd, Gaps: []string{reach.GapAccessDenied}}}
+	assertBrokeredDenied(t, f.custodian.CheckpointBrokered(ctx, a.CaseID, a.Execution, gap, f.signCheckpoint(t, a, gap)), "post-stop gap")
 	if n := count(t, f.roles.Owner, "SELECT count(*) FROM brokered_objects"); n != 1 {
 		t.Fatalf("stop preserved %d prior committed objects, want one", n)
 	}

@@ -356,7 +356,7 @@ The unmodified Task 3 custody and executor tests passed again after restoration.
 
 The `brokered:linux-ssh` profile uses revision 1 through a `broker.Connection` capability defined in the SSH package. Broker-side `OpenLinux` receives the signer, verifies the pinned Ed25519 host key fingerprint (SHA-256) before authentication, checks the registered source identity, and binds the session to the exact approved scope. The fixed operations are identify, journal, audit, and state. The connector sends typed parameters on standard input. Both ends validate the half-open UTC window at microsecond precision and cap it at 24 hours. The journal is limited to `sshd.service` and `systemd-logind.service`, the audit read to `USER_AUTH` and `USER_LOGIN`, and state to process IDs and names plus service state.
 
-The fixture reads synthetic native-format text files. The connector passes native bytes to the Task 3 sink and maps remote failures to safe errors. The existing SQL predicate governs one durable checkpoint per evidence batch. Replay is idempotent, and verified empty coverage uses a blank cursor. A gap without evidence returns a safe denied or failed error code without a gap checkpoint.
+The fixture reads synthetic native-format text files. The connector passes native bytes to the Task 3 sink and maps remote failures to safe errors. Replay is idempotent, and verified empty coverage uses a blank cursor. The integration fix records source gaps at the existing cursor even when the attempt captures no evidence. The signed checkpoint and terminal outcome carry the affected window and fixed reason codes, and the connector still returns its safe denied or failed error.
 
 | Fixture condition | Gap code |
 | --- | --- |
@@ -365,7 +365,7 @@ The fixture reads synthetic native-format text files. The connector passes nativ
 | Short retention | `GapRetention` |
 | Insufficient permissions | `GapAccessDenied` |
 
-The shared contracts, worker, ledger, and enrolled profile loader are unchanged. The S4 licence register and `NOTICE` record the direct dependency `golang.org/x/crypto` v0.56.0 and its required indirect dependency `golang.org/x/sys` v0.47.0, both BSD-3-Clause.
+The original SSH implementation reused the shared worker, ledger, and enrolled profile loader. The S4 licence register and `NOTICE` record the direct dependency `golang.org/x/crypto` v0.56.0 and its required indirect dependency `golang.org/x/sys` v0.47.0, both BSD-3-Clause.
 
 ### Qualification limits
 
@@ -455,3 +455,52 @@ Each mutation used a temporary Go overlay. Each corresponding assertion failed a
 ### Remaining qualification
 
 Production broker issuance and revocation belong to Task 2. Managed clusters, other Kubernetes versions, other engines and architectures, native off-cluster control-plane audit, retention guarantees and historical log completeness remain unverified. The independent security review has not run. Filtered Docker checks after cleanup returned zero `fxm2k` containers, volumes, networks and images.
+
+## As built (integration and gap record)
+
+The integration baseline was committed HEAD `c5ece49`, with Tasks 1, 3, 4 (SSH) and 6 together. Go packages ran serially against throwaway PostgreSQL 17.12. The Dockerfile builds and real-target runs used a committed source snapshot inside disposable Docker engines.
+
+### Go verification
+
+Pass counts are named tests. The inclusive column also counts subtests. All skips were top-level tests.
+
+| Phase | Check | Top-level passes | Passes including subtests | Skipped | Failed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HEAD | `go test ./...` | 1,089 | 1,775 | 14 | 0 |
+| HEAD | `go test -tags fartex_fake ./...` | 1,103 | 1,789 | 14 | 0 |
+| HEAD | Targeted `go test -race` | 273 | 495 | 3 | 0 |
+| After fix | `go test ./...` | 1,091 | 1,798 | 14 | 0 |
+| After fix | `go test -tags fartex_fake ./...` | 1,105 | 1,812 | 14 | 0 |
+| After fix | Targeted `go test -race` | 275 | 518 | 3 | 0 |
+
+Both phases passed `go vet` with the default and `fartex_fake` tags on Linux, Windows and Darwin. Both `gofmt -l .` runs reported no files. The race run covered `internal/collector/...`, `internal/evidence`, `internal/reach`, `internal/ledger` and `internal/broker`. Its three skips were the opt-in OpenSSH and kind tests listed below.
+
+`govulncheck` v1.11.0 reported zero advisories affecting application code and zero in imported packages in both phases. The sole module-level advisory was GO-2026-5932 in `golang.org/x/crypto` v0.56.0 for the unused `golang.org/x/crypto/openpgp` package.
+
+### Gap custody
+
+The custody ledger verifies the signature and the match between the receipt, cursor and coverage before writing under the live lease and grant. Migration 0016 permits a coverage-only checkpoint to keep the current cursor, including the initial blank cursor. Changing the cursor requires a newly committed evidence object since the last checkpoint. Gap reports carry a half-open window within the approved scope and use the six existing reason codes. The window bounds the gap report. Verified coverage requires the entire approved window and zero gaps.
+
+SSH saves the gap before returning a safe denial or failure when it captures zero objects. Kubernetes attaches the approved window to its gap reports and distinguishes access denial, unavailable data and the independent retention gap. The worker carries the accepted coverage into the signed terminal manifest. Partial, denied, verified empty and unknown-coverage outcomes remain distinct.
+
+The tests-first run reproduced the unbounded worker gap, the PostgreSQL rejection of a valid same-cursor gap, the missing SSH gap checkpoint and the missing Kubernetes window. The focused regression suite passed five top-level tests and 41 results including subtests with zero skips or failures. The PostgreSQL checks verified signed checkpoints and outcomes on a fresh schema and an upgrade from 15 to 16. They rejected cursor changes without fresh evidence, invalid windows and reason codes, verified coverage with gaps and writes after stop or completion.
+
+Ten isolated mutations failed their intended assertions. They covered worker window and reason validation, terminal custody validation, the SQL cursor fence and gap validation, the SQL verified-window check, SSH checkpoint submission and Kubernetes window attribution. Each scratch copy was restored byte for byte after its test.
+
+### Integrated builds and real targets
+
+All eight Dockerfiles built successfully from HEAD. The build set was `agents`, `api`, `collector`, `connectors`, `detect`, `gateway`, `launcher` and `site`. The qualification matrix needed no merge edit. The kind Dockerfile, fixture YAML and RBAC YAML had mixed line endings in the checkout. They were normalized to LF and now match their HEAD blobs.
+
+The initial OpenSSH run stopped because the daemon rejected the fixture's generated `authorized_keys` file mode. The runner now creates the file with an explicit mask. The rerun passed all 28 checks, including `TestOpenSSHFixture` using the Go connector from HEAD. The initial kind container's extra Docker nesting blocked node startup. The rerun used a dedicated driver with a private cgroup namespace, no outer network and read-only archives of the pinned node and fixture images. Both kind tests passed, with four passes including subtests and zero skips or failures. The real token-expiry subtest took 660.76 seconds.
+
+Cleanup verified zero `fxm2i` containers, networks, volumes and images on the host engine.
+
+### Integration limits
+
+The module sweeps skipped these opt-in tests.
+
+- OpenSSH and kind — `TestOpenSSHFixture`, `TestM2KindCollectsWithReadOnlyRole` and `TestM2KindPermissionLossReportsGap`.
+- Chainsaw — `TestRealEngineVersion`, `TestRealEngineOnProcessCreationLog`, `TestRealEngineOnServiceInstallLogGivesManyMatchesOnFewEvents`, `TestRealEngineOnLogsWithNoMatchGivesNoMatchAndNoError`, `TestRealEngineOnSysmonFileCreation`, `TestRealEngineBadInputs` and `TestRealEngineSkipsADamagedPartAndSaysSo`.
+- EVTX — `TestEveryChunkOfEveryRealSamplePasses`, `TestRecordsSeenCoversWhatTheEngineReports`, `TestBuildMakesAValidLog` and `TestBuildRefusesSizesThatAreNotValid`.
+
+Post-fix gap verification used the connector fixtures and PostgreSQL. Native host sources, managed Kubernetes clusters and production broker issuance remain unverified. The independent security review of Tasks 1, 3, 4 and 6 has not run.

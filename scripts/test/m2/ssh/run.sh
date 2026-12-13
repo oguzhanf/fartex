@@ -55,7 +55,7 @@ key_dir=/run/fxm2s-ssh
 docker exec "$client" ssh-keygen -q -t ed25519 -N '' -C fxm2s-synthetic-client -f "$key_dir/client-key"
 docker exec "$target" ssh-keygen -q -t ed25519 -N '' -C fxm2s-synthetic-host -f "$key_dir/host-key"
 client_public=$(docker exec "$client" cat "$key_dir/client-key.pub")
-printf 'restrict %s\n' "$client_public" | docker exec -i "$target" sh -c "cat > '$key_dir/authorized_keys'"
+printf 'restrict %s\n' "$client_public" | docker exec -i "$target" sh -c "umask 022; cat > '$key_dir/authorized_keys'"
 host_public=$(docker exec "$target" cat "$key_dir/host-key.pub")
 printf '%s %s\n' "$target" "$host_public" | docker exec -i "$client" sh -c "cat > '$key_dir/pin'"
 docker exec "$client" ssh -V

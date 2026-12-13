@@ -211,6 +211,9 @@ func (c Connector) Collect(ctx context.Context, connection broker.Connection, sc
 		return safeSinkError(sink.Checkpoint(ctx, "", coverage))
 	}
 	if len(coverage.Gaps) != 0 {
+		if err := sink.Checkpoint(ctx, "", coverage); err != nil {
+			return safeSinkError(err)
+		}
 		return &gapError{codes: coverage.Gaps, denied: allDenied}
 	}
 	return nil

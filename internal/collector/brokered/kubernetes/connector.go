@@ -344,6 +344,10 @@ func (a *acquisition) finish(err error) error {
 	case err != nil:
 		a.gap(reach.GapQueryFailed)
 	}
+	if len(a.coverage.Gaps) != 0 {
+		a.coverage.WindowStart = a.scope.WindowStart
+		a.coverage.WindowEnd = a.scope.WindowEnd
+	}
 	if cpErr := a.sink.Checkpoint(a.ctx, "", a.coverage); cpErr != nil {
 		return safeSinkError(cpErr)
 	}

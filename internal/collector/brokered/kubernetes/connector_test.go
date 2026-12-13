@@ -250,7 +250,7 @@ func TestM2KubernetesReportsPermissionLossAndAuditGap(t *testing.T) {
 	}
 	t.Run("gap", func(t *testing.T) {
 		got := sink.checkpoints[len(sink.checkpoints)-1].Coverage
-		if got.State != reach.CoveragePartial || !got.SourceLive || !got.WindowStart.IsZero() || !got.WindowEnd.IsZero() ||
+		if got.State != reach.CoveragePartial || !got.SourceLive || !got.WindowStart.Equal(scope.WindowStart) || !got.WindowEnd.Equal(scope.WindowEnd) ||
 			!slices.Contains(got.Gaps, reach.GapAccessDenied) {
 			t.Fatal("permission-loss checkpoint did not record the denied coverage gap")
 		}
@@ -263,6 +263,34 @@ func TestM2KubernetesReportsPermissionLossAndAuditGap(t *testing.T) {
 			t.Fatal("ordinary events were counted as control-plane audit")
 		}
 	})
+	for _, tc := range []struct {
+		name   string
+		status int
+		err    error
+		gap    string
+	}{
+		{"denied before evidence", http.StatusForbidden, reach.ErrDenied, reach.GapAccessDenied},
+		{"missing before evidence", http.StatusNotFound, errUnavailable, reach.GapUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, reg := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, syntheticText, tc.status)
+			})
+			scope := fixtureScope(reg, server.URL)
+			session := &fixtureSession{info: SessionInfo{Registration: reg, Target: scope.Target, ExpiresAt: scope.ExpiresAt}, token: "fixture-bearer"}
+			sink := &testSink{}
+			err := (Connector{}).Collect(t.Context(), session, scope, sink)
+			if !errors.Is(err, tc.err) || strings.Contains(err.Error(), syntheticText) || len(sink.items) != 0 || len(sink.checkpoints) != 1 {
+				t.Fatalf("want a safe source error and one gap checkpoint without evidence, got %v, %d objects, %d checkpoints", err, len(sink.items), len(sink.checkpoints))
+			}
+			checkpoint := sink.checkpoints[0]
+			c := checkpoint.Coverage
+			if checkpoint.Cursor != "" || c.State != reach.CoveragePartial || !slices.Equal(c.Gaps, []string{reach.GapRetention, tc.gap}) ||
+				!c.WindowStart.Equal(scope.WindowStart) || !c.WindowEnd.Equal(scope.WindowEnd) {
+				t.Fatalf("unexpected gap checkpoint: %+v", checkpoint)
+			}
+		})
+	}
 }
 
 func nativeRecord(t *testing.T, b []byte) []byte {

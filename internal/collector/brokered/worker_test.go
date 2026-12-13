@@ -494,6 +494,71 @@ func signerForFixture(t *testing.T, l *fixtureLedger) evidence.CustodySigner {
 	return signer
 }
 
+func TestM2ExecutorRecordsEvidenceFreeGap(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(*reach.Coverage)
+		outcome reach.OutcomeState
+		wantGap bool
+	}{
+		{"denied", nil, reach.OutcomeDenied, true},
+		{"missing window", func(c *reach.Coverage) { c.WindowStart, c.WindowEnd = time.Time{}, time.Time{} }, reach.OutcomeFailed, false},
+		{"outside grant", func(c *reach.Coverage) { c.WindowEnd = c.WindowEnd.Add(time.Second) }, reach.OutcomeFailed, false},
+		{"unrecognized reason", func(c *reach.Coverage) { c.Gaps = []string{"source-provided diagnostic"} }, reach.OutcomeFailed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, l, _, _, _ := seed(t, "fixture-source")
+			w.Profiles[0].Connector = fixtureConnector(func(ctx context.Context, _ broker.Connection, scope reach.Scope, sink reach.Sink) error {
+				coverage := reach.Coverage{State: reach.CoveragePartial, WindowStart: scope.WindowStart,
+					WindowEnd: scope.WindowEnd, Gaps: []string{reach.GapAccessDenied}}
+				if tc.change != nil {
+					tc.change(&coverage)
+				}
+				if err := sink.Checkpoint(ctx, "", coverage); err != nil {
+					return err
+				}
+				return reach.ErrDenied
+			})
+			if err := runFixture(t, w); !errors.Is(err, ErrCollectionFailed) {
+				t.Fatalf("collection returned %v", err)
+			}
+			if len(l.objects) != 0 || len(l.outcomes) != 1 || len(l.manifests) != 1 ||
+				l.outcomes[0].State != tc.outcome || l.checkpoint == nil || l.checkpoint.Cursor != "" {
+				t.Fatalf("unexpected evidence, cursor or outcome: objects=%d checkpoint=%+v outcomes=%+v", len(l.objects), l.checkpoint, l.outcomes)
+			}
+			checkpoint, cpErr := l.checkpointReceipt.VerifyCheckpoint(l.key)
+			manifest, err := l.manifests[0].VerifyManifest(l.key)
+			if err != nil || cpErr != nil || manifest.Object != nil || manifest.Status != string(tc.outcome) {
+				t.Fatalf("invalid signatures or manifest: %v, %v", cpErr, err)
+			}
+			for _, c := range []reach.Coverage{checkpoint.Coverage, manifest.Coverage, l.outcomes[0].Coverage} {
+				if !tc.wantGap {
+					if len(c.Gaps) != 0 || c.State != reach.CoverageUnknown {
+						t.Fatalf("invalid gap became durable: %+v", c)
+					}
+					continue
+				}
+				if c.State != reach.CoveragePartial || !slices.Equal(c.Gaps, []string{reach.GapAccessDenied}) ||
+					!c.WindowStart.Equal(l.attempt.Scope.WindowStart) || !c.WindowEnd.Equal(l.attempt.Scope.WindowEnd) {
+					t.Fatalf("signed coverage lost the denied window: %+v", c)
+				}
+			}
+		})
+	}
+	t.Run("custody refuses an unbounded terminal gap", func(t *testing.T) {
+		w, l, _, _, _ := seed(t, "fixture-source")
+		a, err := l.ClaimBrokered(t.Context(), w.Identity)
+		if err != nil || a == nil {
+			t.Fatalf("claim: %+v, %v", a, err)
+		}
+		outcome := reach.Outcome{State: reach.OutcomeDenied,
+			Coverage: reach.Coverage{State: reach.CoveragePartial, Gaps: []string{reach.GapAccessDenied}}}
+		if err := w.Custody.Finish(t.Context(), *a, w.Version, outcome, nil); err == nil || len(l.manifests) != 0 {
+			t.Fatal("custody signed a terminal gap without a window")
+		}
+	})
+}
+
 func TestM2ExecutorEnforcesBoundsAndCoverage(t *testing.T) {
 	t.Run("fixture omitted from runtime", func(t *testing.T) {
 		pkg, err := build.Default.ImportDir(".", 0)
@@ -527,7 +592,7 @@ func TestM2ExecutorEnforcesBoundsAndCoverage(t *testing.T) {
 				if tc.coverage == reach.CoveragePartial {
 					coverage.Gaps = []string{"query-failed"}
 				}
-				return sink.Checkpoint(ctx, reach.Cursor("progress"), coverage)
+				return sink.Checkpoint(ctx, "", coverage)
 			})
 			_ = runFixture(t, w)
 			if len(l.outcomes) != 1 || l.outcomes[0].State != tc.want || l.outcomes[0].Coverage.State != tc.coverage {
