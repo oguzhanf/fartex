@@ -559,7 +559,7 @@ All paths below are under `/api/v1/cases/{id}`. Requests and responses use snake
 }
 ```
 
-**POST `/reach-requests`** accepts the four required fields below and an optional `reason`. Omission gives an empty reason. The ledger stores at most 1,000 UTF-8 bytes of reason text. Reach request bodies are capped at 16 KiB. Case, tenant, requester and investigator run are server-derived. The response is `201` with a single request view in state `pending`.
+**POST `/reach-requests`** accepts the four required fields below and an optional `reason` for a registered live target. Staged imports use the [staged ID request form](#as-built-m2-import-staging-and-brokered-download). Omission gives an empty reason. The ledger stores at most 1,000 UTF-8 bytes of reason text. Reach request bodies are capped at 16 KiB. Case, tenant, requester and investigator run are server-derived. The response is `201` with a single request view in state `pending`.
 
 ```json
 {
@@ -747,7 +747,7 @@ All eight temporary Go overlays failed their intended assertions. The isolated c
 
 ### Open items and verification limits
 
-Kit still needs a supported way to provision and authenticate the second operator. The React portal, keyboard workflow and browser handling of withdrawn views remain for the portal task. The API reports checkpoint progress through polling, terminal changes through SSE and retained evidence through ordinary receipt metadata. Per-source health, per-source impact details, brokered original downloads and release authorization remain open. Existing legacy uploads and historical human investigation traces and citation links retain their own paths. The model does not read those historical traces. The test fixtures used synthetic sources and a fake provider. Live broker issuance, native-source qualification and real-provider replay remain unverified. The independent security review has not run.
+Kit still needs a supported way to provision and authenticate the second operator. The React portal, keyboard workflow and browser handling of withdrawn views remain for the portal task. The API reports checkpoint progress through polling, terminal changes through SSE and retained evidence through ordinary receipt metadata. Per-source health, per-source impact details and release authorization remain open. [Brokered original downloads](#as-built-m2-import-staging-and-brokered-download) have a separate permission and route. Existing legacy uploads and historical human investigation traces and citation links retain their own paths. The model does not read those historical traces. The test fixtures used synthetic sources and a fake provider. Live broker issuance, native-source qualification and real-provider replay remain unverified. The independent security review has not run.
 
 Follow-up cleanup confirmed zero `fxm2t` containers, networks, volumes and images. All seven existing `fartex-*` containers were still running and healthy.
 
@@ -765,7 +765,7 @@ Every successful import reports unknown source coverage. A recognized single Kub
 
 Production provider exports, provider-origin authentication, managed staging and the production broker and custody composition remain unverified. Direct EVTX and NDJSON are outside this revision's supported formats. The qualification row is fixture-only. The independent security review has not run.
 
-The staging API route for this import remains unimplemented. It must authenticate and authorize the uploader for the exact tenant, case, registered source, classes and window. The service must generate a fresh opaque ID and immutable version, bound and atomically publish the native file as a regular file inside its private staging root, compute its exact size and SHA-256 while staging, and record its trusted receipt and safe filename classification. Accept only opaque client file references. Give the staging service exclusive write access and make published objects immutable. Create regular files directly from staged bytes. Derive the staging path, approved metadata and execution authority on the server. Before approval the service must register the immutable receipt and derive the target from it. Execution must load that receipt from protected storage for the currently verified lease and supply the authoritative cumulative budget and deadline. Keep any raw source receipts and signatures that need other verification in protected storage, and use registered source keys for verified assertions. Give the broker read access to the staging root and let the worker reach only its approved object through the local capability.
+The [HTTP staging route](#as-built-m2-import-staging-and-brokered-download) implements the protected staging receipt and opaque ID handoff. Give the staging service exclusive write access to its private root. Give the broker read access and limit each worker to its approved object through the local capability. Keep any raw source receipts and signatures that need other verification in protected storage, and use registered source keys for verified assertions.
 
 ### Verification
 
@@ -801,6 +801,46 @@ Each mutation changed one rule in a temporary Go overlay. Every targeted asserti
 | Approved receipt digest binding | `TestM2ExportImportBindsProtectedReceipt/version` accepted a substituted receipt version. |
 
 Docker cleanup verified zero `fxm2e` containers, networks, volumes and images.
+
+## As built (M2 import staging and brokered download)
+
+**POST `/api/v1/cases/{id}/staged-imports`** requires an operator session, the existing `X-Fartex-Request: 1` header, and current staging delegation for the case and registered source. Send `multipart/form-data` with a JSON `metadata` part followed by one `file` part. Metadata supplies `source`, `classes`, `window_start`, `window_end`, `exported_at`, `source_receipt`, `size_bytes`, `sha256` and the declared `format` (`json`, `zip`, `tar` or `gzip-json`). The optional `source_sha256` records an independent source digest. The service streams an original subject to the 8 MiB cap, verifies exact length and SHA-256, and identifies the content format. The supplied filename contributes a protected suspicion flag. The service generates the opaque storage name. A successful response is `201` with `staged_id` and `expires_at`.
+
+The uploader uses `{"staged_id":"<staged_id>"}` with `POST /api/v1/cases/{id}/reach-requests`. The server derives the target and scope from the protected receipt and uses the existing second-operator approval flow. The import loader rechecks the active lease and signed approval and supplies the original receipt, cumulative budget and deadline to the import broker. Staged bytes and receipt contents stay in the custody path. A stage expires within one hour, subject to a shorter source authority or retention deadline. The API sweeps its private spool every minute and keeps the protected receipt for custody and request history.
+
+**GET `/api/v1/cases/{id}/brokered-evidence/{evidence}/content`** requires an operator session, current case and source access, and an explicit download permission. It checks the case and object against the protected custody records and serves verified ordinary originals with an attachment filename, `application/octet-stream`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The ledger commits a `brokered.download` audit record before the response sends any bytes. The route withholds restricted originals and matching artifacts in the same case. Restricted originals remain accessible through the existing restricted custody capability. Investigators and the model gateway have no download authorization.
+
+Migration `0018_import_and_download.sql` adds protected source class registration, staged receipts and per-operator download permissions. Its guarded database functions pin `search_path`, revoke public execution and grant only the entry points required by the API and connector roles. The restore validator accepts the new function signatures.
+
+Set `FARTEX_IMPORT_STAGING_DIR` to the API-owned private spool and `FARTEX_BROKERED_EVIDENCE_DIR` to the ordinary brokered originals store mounted read-only for the API. Both locations use directory trees separate from the legacy evidence store. The owner registers eligible import source classes and download permissions. Source and owner IDs in import receipts use the connector's opaque identifier format. The deployed broker and custody service composition remains to be qualified.
+
+The tests-first container run against the original routes failed with `404` on both new endpoints. Nine isolated Go overlays then removed individual protections from the implemented routes and SQL. Each mutation produced the assertion failure below. The cross-case check removed both the ledger and HTTP case guards after confirming that the HTTP check blocked the request on its own. Source digests matched after the overlays.
+
+| Protection removed | Failing test |
+| --- | --- |
+| Streamed size cap | `TestM2ImportRoutes/cap_hash_format_size` |
+| Declared SHA-256 comparison | `TestM2ImportRoutes/cap_hash_format_size` |
+| Content-format validation | `TestM2ImportRoutes/cap_hash_format_size` |
+| Path-like filename suspicion | `TestM2ImportRoutes/path_like_name_is_inert` |
+| Staged-ID case binding | `TestM2ImportRoutes/another_case_and_direct_source` |
+| Expiry check during staged-ID lookup | `TestM2ImportRoutes/expired_id` |
+| Restricted-artifact filter | `TestM2BrokeredDownloadRoute/case_operator_and_restricted` |
+| Agent role exclusion from download | `TestM2BrokeredDownloadRoute/case_operator_and_restricted` |
+| Mandatory download admission audit | `TestM2BrokeredDownloadRoute/audit_failure_prevents_download` and `TestM2BrokeredDownloadRoute/audited_attachment` |
+
+Verification used the repository-pinned Go 1.26.12 image and disposable PostgreSQL 17.12 fixtures. Focused tests exercised the HTTP guards and format checks, second-operator approval and live lease receipt, custody integrity and audit failure, role isolation, and fresh versus upgraded schema privileges through migration 0018.
+
+| Check | Result |
+| --- | --- |
+| Focused tests with `fartex_fake` | Passed in all six touched Go packages. |
+| `go test ./...` | 43 packages, 1,948 tests and subtests passed, 14 opt-in tests skipped. |
+| `go test -tags fartex_fake ./...` | 43 packages, 1,962 tests and subtests passed, 14 opt-in tests skipped. |
+| Race tests with `fartex_fake` | Passed in all six touched Go packages, with the ledger rerun after the test privilege matrix update. |
+| `go vet` with default tags and `fartex_fake` | Both passed. |
+| `gofmt -l` | No paths reported. |
+| Unmodified route, format, migration and restore tests after mutation runs | Passed. |
+
+Docker cleanup verified zero `fxm2r` containers, networks, volumes and images.
 
 ## As built (Task 7, portal)
 

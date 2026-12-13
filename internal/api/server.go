@@ -43,6 +43,9 @@ type Backend struct {
 	Auth     *auth.Service
 	Ledger   *ledger.DB
 	Evidence *evidence.Store
+	// ImportStaging and BrokeredEvidence are independent optional capabilities.
+	ImportStaging    *ImportStaging
+	BrokeredEvidence *evidence.Store
 	// MaxUploadBytes is the size limit of one evidence file. Zero means 4 GiB.
 	MaxUploadBytes int64
 	// Profiles are the collection profiles that ship with this version. The first is the default.

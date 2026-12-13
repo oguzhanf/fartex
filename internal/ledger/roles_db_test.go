@@ -132,6 +132,11 @@ var matrix = map[string]decision{
 	"brokered_checkpoints": {},
 	"brokered_outcomes":    {},
 	"brokered_audit":       {},
+
+	// Migration 0018 grants service roles guarded functions only.
+	"reach_import_sources":          {},
+	"reach_staged_imports":          {},
+	"brokered_download_permissions": {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A

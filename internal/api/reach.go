@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/oguzhanf/fartex/internal/collector/brokered/importexport"
+	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/procsec"
 	"github.com/oguzhanf/fartex/internal/reach"
@@ -194,10 +197,36 @@ func (s *Server) createReachRequest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := decodeReachBody[reachProposalBody](w, r, false)
-	if !ok || body.TargetID == "" || body.ProfileID == "" || !reachUTCTime(body.WindowStart) ||
+	raw, ok := decodeReachBody[json.RawMessage](w, r, false)
+	var keys map[string]json.RawMessage
+	if !ok || json.Unmarshal(*raw, &keys) != nil || keys == nil {
+		badRequest(w, "Send a collection proposal object.")
+		return
+	}
+	if _, hasStagedID := keys["staged_id"]; hasStagedID {
+		decoder := json.NewDecoder(bytes.NewReader(*raw))
+		_, _ = decoder.Token()
+		key, keyErr := decoder.Token()
+		var id *string
+		decodeErr := decoder.Decode(&id)
+		end, endErr := decoder.Token()
+		if keyErr != nil || key != "staged_id" || decodeErr != nil || id == nil || endErr != nil || end != json.Delim('}') {
+			badRequest(w, "Send only the staged import ID for a native export.")
+			return
+		}
+		s.proposeStagedImport(w, r, caseID, actor, *id)
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(*raw))
+	decoder.DisallowUnknownFields()
+	var body reachProposalBody
+	if decoder.Decode(&body) != nil || body.TargetID == "" || body.ProfileID == "" || !reachUTCTime(body.WindowStart) ||
 		!reachUTCTime(body.WindowEnd) || !body.WindowStart.Before(body.WindowEnd) {
 		badRequest(w, "Send a target, profile and ordered UTC window with up to six fractional digits. The reason is optional.")
+		return
+	}
+	if body.ProfileID == importexport.ProfileID {
+		writeReachError(w, reach.ErrDenied)
 		return
 	}
 	ctx := r.Context()
@@ -226,6 +255,43 @@ func (s *Server) createReachRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeReachError(w, reach.ErrDenied)
+}
+
+func (s *Server) proposeStagedImport(w http.ResponseWriter, r *http.Request, caseID string, actor reach.Actor, id string) {
+	if !evidence.ValidHash(id) {
+		writeNotFound(w, "staged import")
+		return
+	}
+	ctx := r.Context()
+	scope, err := s.backend.Ledger.ResolveImport(ctx, caseID, actor.ID, id)
+	if errors.Is(err, ledger.ErrNotFound) {
+		if s.backend.ImportStaging != nil && s.backend.Ledger.ImportIsExpired(ctx, caseID, actor.ID, id) {
+			_ = s.backend.ImportStaging.remove(id)
+		}
+		writeNotFound(w, "staged import")
+		return
+	}
+	if err != nil {
+		writeReachError(w, err)
+		return
+	}
+	if scope.CaseID != caseID || scope.Target.ID != id || scope.Target.ProfileID != importexport.ProfileID ||
+		!s.backend.ImportStaging.contains(id) {
+		writeNotFound(w, "staged import")
+		return
+	}
+	request, err := s.reachService().RequestReach(ctx, scope, actor, "")
+	if err != nil {
+		writeReachError(w, err)
+		return
+	}
+	response, err := s.backend.Ledger.ReachRequest(ctx, caseID, request.ID, actor.ID)
+	if err != nil {
+		writeReachError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, showReachRequest(response, actor.ID))
 }
 
 func reachUTCTime(t time.Time) bool {

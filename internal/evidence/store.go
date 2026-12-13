@@ -410,6 +410,14 @@ func (s *Store) Open(ctx context.Context, hash string) (*Reader, error) {
 	return s.open(ctx, hash, -1, -1)
 }
 
+// OpenRecorded verifies the original against its custody digest and size.
+func (s *Store) OpenRecorded(ctx context.Context, hash string, size int64) (*Reader, error) {
+	if size < 0 {
+		return nil, ErrIntegrity
+	}
+	return s.open(ctx, hash, size, size)
+}
+
 // open is Open with two checks that come before the file is read: the stored
 // size must not be above maxBytes (ErrTooLarge) and must equal wantSize
 // (ErrIntegrity). A negative value switches a check off. Both read only the

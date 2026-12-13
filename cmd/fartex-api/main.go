@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -81,9 +83,32 @@ func run(ctx context.Context) error {
 	}
 	defer listener.Close()
 
-	store, err := evidence.NewStore(envOrDefault("FARTEX_EVIDENCE_DIR", "/data/evidence"))
+	legacyDir := envOrDefault("FARTEX_EVIDENCE_DIR", "/data/evidence")
+	store, err := evidence.NewStore(legacyDir)
 	if err != nil {
 		return errors.New("Fartex could not open its evidence directory. Check that the evidence volume is mounted and writable, and that FARTEX_EVIDENCE_DIR is correct.")
+	}
+	defer store.Close()
+	stagingDir := os.Getenv("FARTEX_IMPORT_STAGING_DIR")
+	brokeredDir := os.Getenv("FARTEX_BROKERED_EVIDENCE_DIR")
+	if err := distinctEvidenceDirectories(legacyDir, stagingDir, brokeredDir); err != nil {
+		return err
+	}
+	var staging *api.ImportStaging
+	if stagingDir != "" {
+		staging, err = api.OpenImportStaging(stagingDir)
+		if err != nil {
+			return errors.New("Fartex could not open the private import staging directory.")
+		}
+		defer staging.Close()
+	}
+	var brokeredStore *evidence.Store
+	if brokeredDir != "" {
+		brokeredStore, err = evidence.OpenReadOnly(brokeredDir)
+		if err != nil {
+			return errors.New("Fartex could not open the ordinary brokered evidence store.")
+		}
+		defer brokeredStore.Close()
 	}
 	// Adding evidence checks, under a lock, that the file is still stored. The
 	// collector shares the volume and may discard a file it no longer needs.
@@ -98,11 +123,13 @@ func run(ctx context.Context) error {
 	handler := api.NewServer(database, envOrDefault("FARTEX_PORTAL_DIR", "/app/portal"), startedAt)
 	handler.SetAllowedHosts(api.ParseAllowedHosts(os.Getenv("FARTEX_ALLOWED_HOSTS")))
 	handler.SetBackend(api.Backend{
-		Auth:           &auth.Service{Store: database},
-		Ledger:         database,
-		Evidence:       store,
-		Profiles:       profiles,
-		ModelStatusDir: os.Getenv("FARTEX_MODEL_STATUS_DIR"),
+		Auth:             &auth.Service{Store: database},
+		Ledger:           database,
+		Evidence:         store,
+		ImportStaging:    staging,
+		BrokeredEvidence: brokeredStore,
+		Profiles:         profiles,
+		ModelStatusDir:   os.Getenv("FARTEX_MODEL_STATUS_DIR"),
 	})
 	// These limits suit small requests. The routes that stream (event stream,
 	// uploads and downloads of evidence) replace them with per-route deadlines.
@@ -116,6 +143,17 @@ func run(ctx context.Context) error {
 	defer shutDown(server)
 	startupCtx, cancelStartup := context.WithCancel(ctx)
 	defer cancelStartup()
+	if staging != nil {
+		stagingDone := make(chan struct{})
+		go func() {
+			defer close(stagingDone)
+			staging.Maintain(startupCtx, database)
+		}()
+		defer func() {
+			cancelStartup()
+			<-stagingDone
+		}()
+	}
 
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
@@ -141,6 +179,39 @@ func run(ctx context.Context) error {
 			bootstrapDone = nil
 		}
 	}
+}
+
+// Keep optional capabilities on distinct volumes or directory trees.
+func distinctEvidenceDirectories(legacy, staging, brokered string) error {
+	if staging == "" && brokered == "" {
+		return nil
+	}
+	var used []string
+	for _, dir := range []string{legacy, staging, brokered} {
+		if dir == "" {
+			continue
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return errors.New("Fartex could not resolve the configured evidence directories.")
+		}
+		real, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return errors.New("Fartex could not resolve the configured evidence directories.")
+		}
+		for _, prev := range used {
+			if containsDirectory(prev, real) || containsDirectory(real, prev) {
+				return errors.New("Fartex requires separate legacy evidence, brokered evidence and import staging directories.")
+			}
+		}
+		used = append(used, real)
+	}
+	return nil
+}
+
+func containsDirectory(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func bootstrap(ctx context.Context, database *ledger.DB, handler *api.Server) error {

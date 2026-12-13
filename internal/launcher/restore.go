@@ -432,6 +432,11 @@ func allowedDumpObject(object string) bool {
 			"reach_read_requests(uuid, uuid, uuid, uuid)", "reach_emit_pending()", "reach_evidence_visible(uuid, uuid[])",
 			"agent_model_check_citations()":
 			return true
+		case "reach_import_source(uuid, uuid, text, text[], timestamp with time zone, timestamp with time zone, bigint)",
+			"reach_register_import(uuid, uuid, jsonb, jsonb, jsonb)", "reach_import_memberships(uuid, uuid)",
+			"reach_resolve_import(uuid, uuid, text)", "reach_import_is_expired(uuid, uuid, text)", "reach_expired_imports(text[])",
+			"brokered_import_receipt(uuid, uuid, text, integer)", "brokered_read_download(uuid, uuid, uuid, boolean)":
+			return true
 		}
 	case "VIEW":
 		switch name {

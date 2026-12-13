@@ -304,43 +304,50 @@ func inspectGZIP(ctx context.Context, body []byte) (string, error) {
 // extension records. Verify the complete central and local layout first so the
 // stdlib parser is never given a large or ambiguous member table.
 func zipLayout(body []byte) (int, bool) {
+	return zipLayoutAt(bytes.NewReader(body), len(body))
+}
+
+func zipLayoutAt(body io.ReaderAt, size int) (int, bool) {
 	const endSize = 22
-	if len(body) < endSize {
+	if size < endSize {
 		return 0, false
 	}
-	end := body[len(body)-endSize:]
-	if !bytes.Equal(end[:8], []byte("PK\x05\x06\x00\x00\x00\x00")) || le16(end[20:]) != 0 {
+	var end [endSize]byte
+	if !readAt(body, end[:], size-endSize) || !bytes.Equal(end[:8], []byte("PK\x05\x06\x00\x00\x00\x00")) || le16(end[20:]) != 0 {
 		return 0, false
 	}
 	count := le16(end[10:])
-	if !zipOffsetFits(end[16:], len(body)-endSize) || !zipOffsetFits(end[12:], len(body)-endSize) {
+	if !zipOffsetFits(end[16:], size-endSize) || !zipOffsetFits(end[12:], size-endSize) {
 		return 0, false
 	}
 	centralStart := le32(end[16:])
 	if count == 0 || count > MaxArchiveEntries || le16(end[8:]) != count ||
-		le32(end[12:]) != len(body)-endSize-centralStart {
+		le32(end[12:]) != size-endSize-centralStart {
 		return 0, false
 	}
 	central, local := centralStart, 0
 	for range count {
-		if central > len(body)-endSize-46 || !bytes.Equal(body[central:central+4], []byte("PK\x01\x02")) {
+		var cd [46]byte
+		if central > size-endSize-len(cd) || !readAt(body, cd[:], central) || !bytes.Equal(cd[:4], []byte("PK\x01\x02")) {
 			return 0, false
 		}
-		cd := body[central : central+46]
 		nameLen := le16(cd[28:])
 		next := central + 46 + nameLen
-		if nameLen == 0 || nameLen > maxArchiveName || next > len(body)-endSize ||
+		var lh [30]byte
+		if nameLen == 0 || nameLen > maxArchiveName || next > size-endSize ||
 			le16(cd[30:]) != 0 || le16(cd[32:]) != 0 || le16(cd[34:]) != 0 || le32(cd[42:]) != local ||
-			local > centralStart-30 || !bytes.Equal(body[local:local+4], []byte("PK\x03\x04")) {
+			local > centralStart-len(lh) || !readAt(body, lh[:], local) || !bytes.Equal(lh[:4], []byte("PK\x03\x04")) {
 			return 0, false
 		}
-		lh := body[local : local+30]
 		flags, method := le16(cd[8:]), le16(cd[10:])
 		start := local + 30 + nameLen
+		var localName, centralName [maxArchiveName]byte
 		if flags&^((1<<3)|(1<<11)) != 0 || (method != int(zip.Store) && method != int(zip.Deflate)) ||
 			le16(lh[6:]) != flags || le16(lh[8:]) != method || le16(lh[26:]) != nameLen || le16(lh[28:]) != 0 ||
-			start > centralStart || !bytes.Equal(body[local+30:start], body[central+46:next]) ||
-			!zipTypeAllowed(cd[5], binary.LittleEndian.Uint32(cd[38:42]), body[next-1] == '/') {
+			start > centralStart || !readAt(body, localName[:nameLen], local+30) ||
+			!readAt(body, centralName[:nameLen], central+46) ||
+			!bytes.Equal(localName[:nameLen], centralName[:nameLen]) ||
+			!zipTypeAllowed(cd[5], binary.LittleEndian.Uint32(cd[38:42]), centralName[nameLen-1] == '/') {
 			return 0, false
 		}
 		if !zipOffsetFits(cd[20:], centralStart-start) {
@@ -348,8 +355,9 @@ func zipLayout(body []byte) (int, bool) {
 		}
 		local = start + le32(cd[20:])
 		if flags&(1<<3) != 0 {
-			if local > centralStart-16 || !bytes.Equal(lh[14:26], make([]byte, 12)) ||
-				!bytes.Equal(body[local:local+4], []byte("PK\x07\x08")) || !bytes.Equal(body[local+4:local+16], cd[16:28]) {
+			var descriptor [16]byte
+			if local > centralStart-len(descriptor) || !zero(lh[14:26]) || !readAt(body, descriptor[:], local) ||
+				!bytes.Equal(descriptor[:4], []byte("PK\x07\x08")) || !bytes.Equal(descriptor[4:], cd[16:28]) {
 				return 0, false
 			}
 			local += 16
@@ -358,7 +366,12 @@ func zipLayout(body []byte) (int, bool) {
 		}
 		central = next
 	}
-	return count, central == len(body)-endSize && local == centralStart
+	return count, central == size-endSize && local == centralStart
+}
+
+func readAt(r io.ReaderAt, p []byte, at int) bool {
+	n, _ := r.ReadAt(p, int64(at))
+	return n == len(p)
 }
 
 // The suffix and the central creator's file type must describe the same kind.
@@ -449,31 +462,50 @@ func zero(data []byte) bool {
 // records first to deny hidden entries, sparse files, padding content, and
 // truncated end markers before invoking the standard parser.
 func tarLayout(body []byte) (int, bool) {
+	return tarLayoutAt(bytes.NewReader(body), len(body))
+}
+
+func tarLayoutAt(body io.ReaderAt, size int) (int, bool) {
 	const block = 512
-	if len(body)%block != 0 {
+	if size%block != 0 {
 		return 0, false
 	}
-	for offset, count := 0, 0; offset <= len(body)-2*block; count++ {
-		h := body[offset : offset+block]
-		if zero(h) {
-			return count, count > 0 && zero(body[offset:])
+	for offset, count := 0, 0; offset <= size-2*block; count++ {
+		var h [block]byte
+		if !readAt(body, h[:], offset) {
+			return 0, false
+		}
+		if zero(h[:]) {
+			return count, count > 0 && zeroArchiveRange(body, offset+block, size)
 		}
 		if count >= MaxArchiveEntries || !bytes.Equal(h[257:265], []byte("ustar\x0000")) ||
 			(h[156] != tar.TypeReg && h[156] != tar.TypeDir) ||
 			!zero(h[157:257]) || !zero(h[500:512]) || !tarString(h[:100]) || !tarString(h[345:500]) {
 			return 0, false
 		}
-		size, err := strconv.ParseUint(strings.Trim(string(h[124:136]), " \x00"), 8, 32)
-		if err != nil || size > uint64(len(body)-offset-block) || h[156] == tar.TypeDir && size != 0 {
+		memberSize, err := strconv.ParseUint(strings.Trim(string(h[124:136]), " \x00"), 8, 32)
+		if err != nil || memberSize > uint64(size-offset-block) || h[156] == tar.TypeDir && memberSize != 0 {
 			return 0, false
 		}
-		dataEnd := offset + block + int(size)
+		dataEnd := offset + block + int(memberSize)
 		offset = (dataEnd + block - 1) / block * block
-		if offset > len(body) || !zero(body[dataEnd:offset]) {
+		if offset > size || !zeroArchiveRange(body, dataEnd, offset) {
 			return 0, false
 		}
 	}
 	return 0, false
+}
+
+func zeroArchiveRange(body io.ReaderAt, offset, end int) bool {
+	var scratch [32 << 10]byte
+	for offset < end {
+		chunk := scratch[:min(len(scratch), end-offset)]
+		if !readAt(body, chunk, offset) || !zero(chunk) {
+			return false
+		}
+		offset += len(chunk)
+	}
+	return true
 }
 
 func tarString(data []byte) bool {

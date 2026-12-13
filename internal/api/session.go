@@ -51,6 +51,8 @@ func (s *Server) registerRoutes() {
 	rt.add("GET", "/api/v1/cases/{id}/collection-targets", false, s.listReachTargets)
 	rt.add("GET", "/api/v1/cases/{id}/reach-requests", false, s.listReachRequests)
 	rt.add("POST", "/api/v1/cases/{id}/reach-requests", false, s.createReachRequest)
+	rt.add("POST", "/api/v1/cases/{id}/staged-imports", false, s.stageImport)
+	rt.add("GET", "/api/v1/cases/{id}/brokered-evidence/{evidence}/content", false, s.getBrokeredContent)
 	rt.add("POST", "/api/v1/cases/{id}/reach-requests/{request}/approve", false, s.decideReachRequest("approve"))
 	rt.add("POST", "/api/v1/cases/{id}/reach-requests/{request}/deny", false, s.decideReachRequest("deny"))
 	rt.add("POST", "/api/v1/cases/{id}/reach-requests/{request}/revoke", false, s.decideReachRequest("revoke"))

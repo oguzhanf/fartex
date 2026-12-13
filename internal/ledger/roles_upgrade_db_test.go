@@ -181,23 +181,26 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 func checkBrokeredPrivileges(t *testing.T, db *ledger.DB) {
 	t.Helper()
 	ctx := t.Context()
-	type executors struct{ connector, custody bool }
+	type executors struct{ connector, custody, api bool }
 	functions := map[string]executors{
-		"brokered_live":    {connector: true, custody: true},
-		"brokered_claim":   {connector: true},
-		"brokered_operate": {connector: true},
-		"brokered_end":     {connector: true},
-		"brokered_record":  {custody: true},
+		"brokered_live":           {connector: true, custody: true},
+		"brokered_claim":          {connector: true},
+		"brokered_operate":        {connector: true},
+		"brokered_end":            {connector: true},
+		"brokered_record":         {custody: true},
+		"brokered_import_receipt": {connector: true},
+		"brokered_read_download":  {api: true},
 	}
 	rows, err := db.Query(ctx, `SELECT p.proname, p.prosecdef, p.proconfig,
 			format('search_path=pg_catalog, %I, pg_temp', current_schema()),
 			has_function_privilege($1::text, p.oid, 'EXECUTE'), has_function_privilege($2::text, p.oid, 'EXECUTE'),
+			has_function_privilege($4::text, p.oid, 'EXECUTE'),
 			EXISTS (SELECT FROM unnest($3::text[]) AS role_names(role_name)
-				WHERE has_function_privilege(role_name, p.oid, 'EXECUTE')),
+				WHERE role_name<>$4::text AND has_function_privilege(role_name, p.oid, 'EXECUTE')),
 			EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner)))
 				WHERE grantee=0 AND privilege_type='EXECUTE')
 		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.proname LIKE 'brokered\_%'`,
-		ledger.RoleConnectors, ledger.RoleCustody, ledger.ServiceRoles)
+		ledger.RoleConnectors, ledger.RoleCustody, ledger.ServiceRoles, ledger.RoleAPI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,12 +210,12 @@ func checkBrokeredPrivileges(t *testing.T, db *ledger.DB) {
 		var config []string
 		var ran executors
 		var definer, legacy, public bool
-		if err := rows.Scan(&name, &definer, &config, &wantPath, &ran.connector, &ran.custody, &legacy, &public); err != nil {
+		if err := rows.Scan(&name, &definer, &config, &wantPath, &ran.connector, &ran.custody, &ran.api, &legacy, &public); err != nil {
 			t.Fatal(err)
 		}
 		if want, known := functions[name]; !known || ran != want || !definer || len(config) != 1 || config[0] != wantPath || legacy || public {
-			t.Errorf("unexpected %s privileges or settings: definer=%t config=%q connector=%t custody=%t legacy=%t public=%t",
-				name, definer, config, ran.connector, ran.custody, legacy, public)
+			t.Errorf("unexpected %s privileges or settings: definer=%t config=%q connector=%t custody=%t api=%t other=%t public=%t",
+				name, definer, config, ran.connector, ran.custody, ran.api, legacy, public)
 		}
 		delete(functions, name)
 	}
@@ -266,6 +269,8 @@ func checkReachSearchPaths(t *testing.T, db *ledger.DB) {
 		"reach_read_memberships": true, "reach_case_access": true, "reach_read_targets": true,
 		"reach_agent_lease": true, "reach_read_agent_targets": true, "reach_read_requests": true,
 		"reach_emit_pending": true, "reach_evidence_visible": true, "agent_model_check_citations": true,
+		"reach_import_source": true, "reach_register_import": true, "reach_import_memberships": true,
+		"reach_resolve_import": true, "reach_import_is_expired": true, "reach_expired_imports": true,
 	}
 	rows, err := db.Query(t.Context(), `SELECT p.proname, p.proconfig,
 		format('search_path=pg_catalog, %I, pg_temp', current_schema())
@@ -308,11 +313,22 @@ func checkReachRoles(t *testing.T, roles *ledgertest.Roles) {
 		refused(t, db, name+" rewrite case event", `UPDATE case_events SET payload='{}'`)
 		refused(t, db, name+" forge brokered job", `INSERT INTO jobs (id,case_id,kind,payload) VALUES (gen_random_uuid(),$1,'reach.collect','{}')`, f.scope.CaseID)
 		refused(t, db, name+" forge reach event", `INSERT INTO case_events(case_id,at,type,payload) VALUES ($1,now(),'reach.approved','{}')`, f.scope.CaseID)
+		refused(t, db, name+" read protected staging", `SELECT * FROM reach_staged_imports`)
+		refused(t, db, name+" write staging source", `UPDATE reach_import_sources SET classes=ARRAY['extra']`)
+		refused(t, db, name+" change download permissions", `DELETE FROM brokered_download_permissions`)
 		for function, want := range map[string]bool{
-			"reach_current(jsonb,uuid,uuid,uuid,text,integer)":                  name == "api" || name == "agent",
-			"reach_propose(uuid,jsonb,uuid,uuid,text,integer,text)":             name == "api" || name == "agent",
-			"reach_record_decision(uuid,uuid,bigint,uuid,text,uuid,uuid,bytea)": name == "api",
-			"reach_require_scope(jsonb,jsonb)":                                  false,
+			"reach_current(jsonb,uuid,uuid,uuid,text,integer)":                          name == "api" || name == "agent",
+			"reach_propose(uuid,jsonb,uuid,uuid,text,integer,text)":                     name == "api" || name == "agent",
+			"reach_record_decision(uuid,uuid,bigint,uuid,text,uuid,uuid,bytea)":         name == "api",
+			"reach_require_scope(jsonb,jsonb)":                                          false,
+			"reach_import_source(uuid,uuid,text,text[],timestamptz,timestamptz,bigint)": name == "api",
+			"reach_register_import(uuid,uuid,jsonb,jsonb,jsonb)":                        name == "api",
+			"reach_import_memberships(uuid,uuid)":                                       false,
+			"reach_resolve_import(uuid,uuid,text)":                                      name == "api",
+			"reach_import_is_expired(uuid,uuid,text)":                                   name == "api",
+			"reach_expired_imports(text[])":                                             name == "api",
+			"brokered_read_download(uuid,uuid,uuid,boolean)":                            name == "api",
+			"brokered_import_receipt(uuid,uuid,text,integer)":                           false,
 		} {
 			var actual bool
 			err := db.QueryRow(ctx, `SELECT has_function_privilege(current_user,$1,'EXECUTE')`, function).Scan(&actual)

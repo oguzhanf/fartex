@@ -23,10 +23,12 @@ import (
 )
 
 const (
-	profileID      = "brokered:import-native-export"
+	ProfileID      = "brokered:import-native-export"
+	profileID      = ProfileID
 	revision       = 1
 	operation      = "import-approved-staged-native-export"
-	maxStagedBytes = 8 << 20
+	MaxStagedBytes = 8 << 20
+	maxStagedBytes = MaxStagedBytes
 	ordinaryName   = "native-export"
 	secretName     = "restricted-secret-export"
 	uncertainName  = "restricted-native-export"
