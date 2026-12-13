@@ -4,16 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// Job kinds. The collector takes all of them.
+// Job kinds. The enrolled collector takes the collector.* kinds.
 const (
 	JobCollect       = "collector.collect"
 	JobSync          = "collector.sync_endpoints"
 	JobCancelPending = "collector.cancel_pending"
+	JobReach         = "reach.collect"
 )
 
 // MessageJobExhausted is what a collection says when its job ran out of attempts.
@@ -71,19 +73,30 @@ func enqueueJobTx(ctx context.Context, tx pgx.Tx, caseID *string, kind string, p
 // one of them. It returns nil when there is no job to take.
 func (db *DB) ClaimJob(ctx context.Context, kinds []string, worker string) (*Job, error) {
 	visibility := JobVisibilityTimeout.Seconds()
+	const ordinary = `((status = 'queued' AND run_after <= now())
+		OR (status = 'running' AND locked_at < now() - make_interval(secs => $3)))`
+	eligible := ordinary
 	// A job that ran out of attempts is failed instead of claimed, and so is its
 	// collection.
-	if err := db.failExhaustedJobs(ctx, kinds, visibility); err != nil {
+	if slices.Contains(kinds, JobReach) {
+		if len(kinds) != 1 || worker == "" {
+			return nil, errors.New("brokered jobs require a dedicated worker")
+		}
+		// Recovery requires a durable checkpoint. Until the executor adds it,
+		// brokered jobs can only receive their initial lease.
+		eligible = `status = 'queued' AND run_after <= now() AND attempts = 0
+			AND EXISTS (SELECT 1 FROM reach_decisions d JOIN reach_requests r ON r.id=d.request_id
+				WHERE d.job_id=jobs.id AND d.kind='approved' AND r.expires_at > clock_timestamp()
+				AND NOT EXISTS (SELECT 1 FROM reach_decisions stop WHERE stop.request_id=r.id AND stop.kind='revoked'))`
+	} else if err := db.failExhaustedJobs(ctx, kinds, visibility); err != nil {
 		return nil, err
 	}
 	var job Job
 	var payload []byte
-	err := db.QueryRow(ctx,
+	query :=
 		`WITH candidate AS (
 		     SELECT id FROM jobs
-		     WHERE kind = ANY($1)
-		       AND ((status = 'queued' AND run_after <= now())
-		            OR (status = 'running' AND locked_at < now() - make_interval(secs => $3)))
+		     WHERE kind = ANY($1) AND ` + eligible + `
 		     ORDER BY run_after, created_at, id
 		     FOR UPDATE SKIP LOCKED
 		     LIMIT 1)
@@ -91,8 +104,12 @@ func (db *DB) ClaimJob(ctx context.Context, kinds []string, worker string) (*Job
 		 SET status = 'running', locked_by = $2, locked_at = now(), attempts = j.attempts + 1
 		 FROM candidate
 		 WHERE j.id = candidate.id
-		 RETURNING j.id::text, j.case_id::text, j.kind, j.payload, j.attempts`,
-		kinds, worker, visibility).Scan(&job.ID, &job.CaseID, &job.Kind, &payload, &job.Attempts)
+		 RETURNING j.id::text, j.case_id::text, j.kind, j.payload, j.attempts`
+	args := []any{kinds, worker}
+	if eligible == ordinary {
+		args = append(args, visibility)
+	}
+	err := db.QueryRow(ctx, query, args...).Scan(&job.ID, &job.CaseID, &job.Kind, &payload, &job.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -151,7 +168,7 @@ func (db *DB) ReleaseJob(ctx context.Context, id, worker string, retryAfter time
 	return db.leaseUpdate(ctx,
 		`UPDATE jobs SET status = 'queued', locked_by = NULL, locked_at = NULL,
 		        attempts = GREATEST(attempts - 1, 0), run_after = now() + make_interval(secs => $3)
-		 WHERE id = $1 AND locked_by = $2 AND status = 'running'`, id, worker, retryAfter.Seconds())
+		 WHERE id = $1 AND locked_by = $2 AND status = 'running' AND kind <> 'reach.collect'`, id, worker, retryAfter.Seconds())
 }
 
 // EnsurePeriodicJob makes sure a job of this kind is queued or running. When

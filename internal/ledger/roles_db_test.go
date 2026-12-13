@@ -118,7 +118,12 @@ var matrix = map[string]decision{
 	"agent_notes": {api: tbl("S"), agents: tbl("SI")},
 	// M1d post-fixes: the heartbeat of the gateway. The api reads it. The investigator writes the row of the
 	// gateway (a trigger holds it to that row); it reads it too, because an upsert reads the key.
-	"service_health": {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},
+	"service_health":    {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},
+	"reach_cases":       {},
+	"reach_targets":     {},
+	"reach_memberships": {},
+	"reach_requests":    {api: tbl("S")},
+	"reach_decisions":   {api: tbl("S")},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A

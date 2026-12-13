@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/oguzhanf/fartex/internal/evidence"
+	"github.com/oguzhanf/fartex/internal/reach"
 )
 
 // Collection statuses. The API returns them as they are.
@@ -223,6 +224,9 @@ type NewCollection struct {
 // active collection in this case, that one is returned with created false and
 // nothing is written. When another case holds it, ActiveElsewhereError says so.
 func (db *DB) CreateCollection(ctx context.Context, n NewCollection) (Collection, bool, error) {
+	if strings.HasPrefix(n.Profile, reach.BrokeredProfilePrefix) {
+		return Collection{}, false, reach.ErrDenied
+	}
 	var out Collection
 	var created bool
 	err := db.inTx(ctx, func(tx pgx.Tx) error {

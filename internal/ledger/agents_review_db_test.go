@@ -513,7 +513,8 @@ func triggerDump(t *testing.T, db *ledger.DB) string {
 		if err := rows.Scan(&name, &definer, &config, &src); err != nil {
 			t.Fatal(err)
 		}
-		out.WriteString("function " + name + " " + config + " " + strings.ReplaceAll(src, schema, "<schema>") + "\n")
+		fmt.Fprintf(&out, "function %s definer=%t %s %s\n", name, definer,
+			strings.ReplaceAll(config, schema, "<schema>"), strings.ReplaceAll(src, schema, "<schema>"))
 	}
 	rows.Close()
 	return out.String()
@@ -537,14 +538,18 @@ func upgradedFrom(t *testing.T, version int) *ledger.DB {
 // A new ledger and a ledger upgraded from version 9, 10, 11, 12 or 13 (the real dev stack is at 13
 // before migration 0014) hold the same rights, the same triggers and the same functions.
 func TestFreshAndUpgradedLedgersHoldTheSameRightsAndTriggers(t *testing.T) {
+	latest, err := ledger.LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
 	fresh := ledgertest.Open(t)
 	freshRights, freshTriggers := privilegeDump(t, fresh), triggerDump(t, fresh)
 	freshConstraints := constraintDump(t, fresh)
 	for _, from := range []int{9, 10, 11, 12, 13} {
 		t.Run(fmt.Sprintf("from version %d", from), func(t *testing.T) {
 			old := upgradedFrom(t, from)
-			if v, err := old.SchemaVersion(t.Context()); err != nil || v != 14 {
-				t.Fatalf("version after the upgrade = %d, %v; want 14", v, err)
+			if v, err := old.SchemaVersion(t.Context()); err != nil || v != latest {
+				t.Fatalf("version after the upgrade = %d, %v; want %d", v, err, latest)
 			}
 			rights, triggers := privilegeDump(t, old), triggerDump(t, old)
 			if freshRights != rights {

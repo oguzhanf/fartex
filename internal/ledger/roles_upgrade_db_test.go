@@ -2,6 +2,7 @@ package ledger_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
+	"github.com/oguzhanf/fartex/internal/reach"
 )
 
 // An existing deployment has the schema of version 6 and data in it. The next
@@ -118,5 +120,183 @@ func TestRolesMigrationCanRunAgain(t *testing.T) {
 	refused(t, roles.Detect, "detect reads sessions after a second run", `SELECT token_hash FROM sessions`)
 	if !strings.Contains(string(sql), "fartex_detect") {
 		t.Error("the migration does not name the detect role")
+	}
+}
+
+func TestM2RolesAndUpgrade(t *testing.T) {
+	ctx := t.Context()
+	fresh := ledgertest.OpenUnmigrated(t)
+	if n, err := ledger.MigrateTo(ctx, fresh.Pool, 15); err != nil || n != 15 {
+		t.Fatalf("fresh schema 15 = %d migrations, %v", n, err)
+	}
+	old := ledgertest.OpenUnmigrated(t)
+	if n, err := ledger.MigrateTo(ctx, old.Pool, 14); err != nil || n != 14 {
+		t.Fatalf("migrate to 14 = %d, %v", n, err)
+	}
+	mustExec(t, old, `INSERT INTO ledger_meta(key,value) VALUES ('fixture_before_15','preserved')`)
+	if n, err := ledger.MigrateTo(ctx, old.Pool, 15); err != nil || n != 1 {
+		t.Fatalf("migrate 14 -> 15 = %d, %v", n, err)
+	}
+	if v, err := old.SchemaVersion(ctx); err != nil || v != 15 {
+		t.Fatalf("upgraded schema = %d, %v", v, err)
+	}
+	if count(t, old, `SELECT count(*) FROM ledger_meta WHERE key='fixture_before_15' AND value='preserved'`) != 1 {
+		t.Fatal("upgrade lost old data")
+	}
+	for name, dump := range map[string]func(*testing.T, *ledger.DB) string{
+		"privileges": privilegeDump, "triggers": triggerDump, "constraints": constraintDump,
+	} {
+		if a, b := dump(t, fresh), dump(t, old); a != b {
+			t.Errorf("%s differ between fresh and upgraded ledger:\n%s", name, firstDifference(a, b))
+		}
+	}
+	for name, owner := range map[string]*ledger.DB{"fresh": fresh, "upgraded": old} {
+		t.Run(name, func(t *testing.T) {
+			checkReachSearchPaths(t, owner)
+			checkReachRoles(t, ledgertest.RolesFor(t, owner))
+		})
+	}
+}
+
+func checkReachSearchPaths(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	rows, err := db.Query(t.Context(), `SELECT p.proname, p.proconfig,
+		format('search_path=pg_catalog, %I, pg_temp', current_schema())
+		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.proname LIKE 'reach\_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var name, want string
+		var config []string
+		if err := rows.Scan(&name, &config, &want); err != nil {
+			t.Fatal(err)
+		}
+		if len(config) != 1 || config[0] != want {
+			t.Errorf("%s has settings %q, want [%q]", name, config, want)
+		}
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n != 9 {
+		t.Errorf("checked %d reach functions, want nine from migration 0015", n)
+	}
+}
+
+func checkReachRoles(t *testing.T, roles *ledgertest.Roles) {
+	t.Helper()
+	ctx := t.Context()
+	f := newReachFixture(t, roles)
+	for name, db := range map[string]*ledger.DB{"api": roles.API, "enrolled connector": roles.Collector, "detect": roles.Detect, "agent": roles.Agents} {
+		refused(t, db, name+" approver delegation", `UPDATE reach_memberships SET can_approve=true`)
+		refused(t, db, name+" rewrite decision", `UPDATE reach_decisions SET kind='approved'`)
+		refused(t, db, name+" insert decision", `INSERT INTO reach_decisions (request_id) VALUES (gen_random_uuid())`)
+		refused(t, db, name+" delete decision", `DELETE FROM reach_decisions`)
+		refused(t, db, name+" rewrite audit", `UPDATE audit_log SET detail='{}'`)
+		refused(t, db, name+" rewrite custody", `UPDATE custody_events SET detail='{}'`)
+		refused(t, db, name+" rewrite case event", `UPDATE case_events SET payload='{}'`)
+		refused(t, db, name+" forge brokered job", `INSERT INTO jobs (id,case_id,kind,payload) VALUES (gen_random_uuid(),$1,'reach.collect','{}')`, f.scope.CaseID)
+		refused(t, db, name+" forge reach event", `INSERT INTO case_events(case_id,at,type,payload) VALUES ($1,now(),'reach.approved','{}')`, f.scope.CaseID)
+		for function, want := range map[string]bool{
+			"reach_current(jsonb,uuid,uuid,uuid,text,integer)":                  name == "api" || name == "agent",
+			"reach_propose(uuid,jsonb,uuid,uuid,text,integer,text)":             name == "api" || name == "agent",
+			"reach_record_decision(uuid,uuid,bigint,uuid,text,uuid,uuid,bytea)": name == "api",
+			"reach_require_scope(jsonb,jsonb)":                                  false,
+		} {
+			var actual bool
+			err := db.QueryRow(ctx, `SELECT has_function_privilege(current_user,$1,'EXECUTE')`, function).Scan(&actual)
+			if err != nil || actual != want {
+				t.Errorf("%s execute %s = %v, %v, want %v", name, function, actual, err, want)
+			}
+		}
+	}
+	for _, action := range []string{"approved", "denied", "revoked"} {
+		refused(t, roles.Agents, "agent "+action, `SELECT reach_record_decision($1::uuid,gen_random_uuid(),1,gen_random_uuid(),$2,NULL,NULL,NULL)`, f.scope.CaseID, action)
+		refused(t, roles.Collector, "collector "+action, `SELECT reach_record_decision($1::uuid,gen_random_uuid(),1,gen_random_uuid(),$2,NULL,NULL,NULL)`, f.scope.CaseID, action)
+	}
+
+	run, _, err := roles.API.StartInvestigation(ctx, f.scope.CaseID, "fixture requester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := ledger.NewReach(roles.Agents, reach.GoPolicy{Revision: 1}, f.key)
+	proposer := f.requester
+	proposer.RunID, proposer.Worker, proposer.LeaseGeneration = run.ID, "fixture-agent", 1
+	if _, err := agent.RequestReach(ctx, f.scope, proposer, "queued"); !errors.Is(err, reach.ErrDenied) {
+		t.Fatalf("queued agent run proposed: %v", err)
+	}
+	job, err := roles.Agents.ClaimJob(ctx, []string{ledger.JobInvestigate}, proposer.Worker)
+	if err != nil || job == nil {
+		t.Fatalf("claim agent job: %+v %v", job, err)
+	}
+	if _, ok, err := roles.Agents.BeginAgentRun(ctx, run.ID); err != nil || !ok {
+		t.Fatalf("begin agent run: %v %v", ok, err)
+	}
+	for name, change := range map[string]func(*reach.Actor){
+		"no run":       func(a *reach.Actor) { a.RunID = "" },
+		"wrong lease":  func(a *reach.Actor) { a.LeaseGeneration++ },
+		"wrong worker": func(a *reach.Actor) { a.Worker = "other-worker" },
+		"wrong actor":  func(a *reach.Actor) { a.ID = f.approver.ID },
+	} {
+		actor := proposer
+		change(&actor)
+		if _, err := agent.RequestReach(ctx, f.scope, actor, name); !errors.Is(err, reach.ErrDenied) {
+			t.Errorf("agent proposal %s = %v", name, err)
+		}
+	}
+	other, err := roles.API.CreateCase(ctx, f.requester.ID, "fixture requester", "Other run scope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongScope := f.scope
+	wrongScope.CaseID = other.ID
+	if _, err := agent.RequestReach(ctx, wrongScope, proposer, "other case"); !errors.Is(err, reach.ErrDenied) {
+		t.Fatalf("agent proposal crossed a case: %v", err)
+	}
+	p, err := agent.RequestReach(ctx, f.scope, proposer, "fixture proposal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count(t, roles.Owner, `SELECT count(*) FROM reach_requests WHERE id=$1 AND run_id=$2`, p.ID, run.ID) != 1 ||
+		count(t, roles.Owner, `SELECT count(*) FROM reach_decisions`) != 0 ||
+		count(t, roles.Owner, `SELECT count(*) FROM jobs WHERE kind='reach.collect'`) != 0 {
+		t.Fatal("agent proposal did not stay pending on its own run")
+	}
+	refused(t, roles.Agents, "agent denies its own pending proposal", `SELECT reach_record_decision($1,$2,$3,$4,'denied',NULL,NULL,NULL)`,
+		f.scope.CaseID, p.ID, p.Revision, f.approver.ID)
+	if _, err := roles.API.RequestAgentStop(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.RequestReach(ctx, f.scope, proposer, "stopped"); !errors.Is(err, reach.ErrDenied) {
+		t.Fatalf("stopped agent proposed: %v", err)
+	}
+	g := f.approve(t, p)
+	refused(t, roles.API, "api claims brokered job", `UPDATE jobs SET status='running',locked_by='fixture-api' WHERE id=$1`, g.JobID)
+	refused(t, roles.Collector, "enrolled connector changes brokered job", `UPDATE jobs SET kind='collector.collect' WHERE id=$1`, g.JobID)
+	refused(t, roles.API, "api forges audit", `INSERT INTO audit_log (actor, action, object_type, object_id) VALUES ('x','reach.approved','reach_request','x')`)
+
+	endpoint := ledger.NewID()
+	mustExec(t, roles.Owner, `INSERT INTO endpoints (id,collector_client_id,first_seen_at,last_seen_at) VALUES ($1,'fixture-client',now(),now())`, endpoint)
+	for _, target := range []string{endpoint, f.scope.Target.ID} {
+		if _, _, err := roles.API.CreateCollection(ctx, ledger.NewCollection{CaseID: f.scope.CaseID, EndpointID: target,
+			Profile: f.scope.Target.ProfileID, Actor: "fixture requester", Limits: []byte("{}")}); err == nil {
+			t.Fatal("enrolled route dispatched a brokered profile")
+		}
+	}
+	refused(t, roles.API, "api inserts brokered profile via enrolled table", `INSERT INTO collections
+		(id,case_id,endpoint_id,profile,status,limits,requested_by,requested_at)
+		VALUES (gen_random_uuid(),$1,$2,$3,'queued','{}','fixture requester',now())`, f.scope.CaseID, endpoint, f.scope.Target.ProfileID)
+	legacy := ledger.NewCollection{CaseID: f.scope.CaseID, EndpointID: endpoint, Profile: "triage-linux", Actor: "fixture requester", Limits: []byte("{}")}
+	mustExec(t, roles.Owner, `UPDATE reach_targets SET enrolled_endpoint_id=$1`, endpoint)
+	if _, _, err := roles.API.CreateCollection(ctx, legacy); err == nil {
+		t.Fatal("enrolled route bypassed the target fence")
+	}
+	mustExec(t, roles.Owner, `UPDATE reach_targets SET enrolled_endpoint_id=NULL`)
+	if _, created, err := roles.API.CreateCollection(ctx, legacy); err != nil || !created {
+		t.Fatalf("ordinary enrolled collection = %v, %v", created, err)
 	}
 }

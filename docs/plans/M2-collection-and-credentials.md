@@ -232,3 +232,61 @@ Each row is open. Recommendations are for review. Record decisions and qualifica
 | Model data route and allowed fields | Keep model processing off for M2 evidence until an approved field list and provider route exist. Continue to support human collection. Approve an exact workspace, data classes, retention, geography and access before sending any minimized excerpts. | The provider route and permitted data are unknown. Data already sent cannot be recalled by changing a setting. |
 | Native collector distribution and qualification | Reuse the pinned endpoint path where the minimal profile works. Qualify a reviewed native macOS logical path. Decide whether signed native packaging or one-shot field distribution is required for M2, using existing installer work and actual platform requirements. | Signed packages and Mac privacy permissions are unverified. Native packages and their trust roots have ongoing signing and update costs. Full stack native service hosting is a separate deployment choice. |
 | Limits and pass thresholds | Set per-source windows and budgets, test load and recovery targets, plus required coverage and accepted gaps before the exit exercise. Review decision and handoff measures alongside time. This keeps qualification tied to analyst work. | Real source volume, burst rate, retention and case concurrency are unknown. Limits that become part of approval and custody need requalification when they change. |
+
+## As built (Task 1)
+
+Migration `0015_collection_authority.sql` adds owner-managed case and tenant authority, registered target and profile bounds, and operator delegation for an exact operation. Scope includes source identity, credential binding revision, UTC time bounds, and limits. A protected snapshot ties new investigator runs to the initiating operator's stable ID. A current run and its job lease are required for an investigator proposal. Runs created before the upgrade can finish their M1 work.
+
+A pending request stores an immutable preview, including its revision, requester, registered authority fingerprint, and expiry. An approval decision is also the grant and identifies one brokered collection and one job. PostgreSQL commits that decision, its job, its case event, and its audit receipt together. Denial and revocation are recorded separately. Revocation ends queued or active work and retains the approval record. The database clock governs expiry. Expired jobs are ineligible for claim and verification. The queue issues only the first lease until Task 3 supplies a durable recovery checkpoint.
+
+| Schema object | Record or invariant |
+|---|---|
+| `reach_cases` | Case tenant and required deployed policy revision |
+| `reach_targets` | Target and profile registration, source authority and bounds, and optional enrolled endpoint fence |
+| `reach_memberships` | Operator delegation and revision for a case, target, profile, and exact operation |
+| `agent_runs.reach_requester_id` | Initiating operator captured on new run creation |
+| `reach_requests` | Immutable preview, requester and run attribution, policy and target revisions, authority fingerprint, and database expiry |
+| `reach_decisions` | One approval or denial per request, at most one revocation, and unique collection and job IDs on approval |
+
+The collection-only Go policy sits behind `reach.Evaluator` because the owner has yet to choose between Go and OPA. A replacement evaluator can use the same typed snapshot and fail-closed contract. Task 1 requires a different operator with delegation for the exact source and operation to approve. A currently delegated approver or the current requesting member can stop an approved collection. The owner decisions on sensitive sources, approval tiers, and expiry ceilings remain open.
+
+The service supplies the HMAC key in memory. The versioned binding covers the request and preview revision, tenant, case, scope digest, authority fingerprint, both principals and their delegation revisions, collection ID, and job ID. The queue payload contains only the collection ID. `VerifyReach` checks the binding, current authority, lease owner and generation, and the committed audit and case receipts. A SQL caller may submit an authentication tag through the decision function. Credential use requires successful verification with the caller-held key.
+
+| Database identity | Task 1 rights |
+|---|---|
+| Ledger owner | Manages case and target registration and delegation. Applies the migration and owns its guarded SQL functions. |
+| `fartex_api` | Reads reach requests and decisions. Proposes and records decisions through the guarded functions. Direct reach writes and brokered job mutations are refused. |
+| `fartex_agents` | Checks authority for its authenticated active run and proposes a pending request against that run's current lease. Approval, denial, revocation, and brokered job writes are denied. |
+| `fartex_collector` and `fartex_detect` | Have zero new reach table or decision-function permissions. The existing collector uses the enrolled catalogue. The ledger reserves the `brokered:` profile namespace and fences legacy access to any endpoint mapped to a brokered target. |
+| Future broker and executor | Service logins and execution privileges are deferred to their integration tasks. Task 1 lease and verification tests use the disposable ledger owner. |
+
+Runtime roles can append permitted events using their existing privileges. Task 1 receipts are produced only through the decision path. Custody events, case events, audit records, reach previews, and decision records are append-only.
+
+### Mutation checks
+
+Each change was applied as a temporary container overlay. The matching assertion failed, and the four Task 1 tests passed on the original files in both regular and race runs.
+
+| Removed rule | Observed failure |
+|---|---|
+| Agent exclusion from the decision function | The real agent role acquired forbidden decision-function access. |
+| Unique initial decision for a request | All eight concurrent approvals succeeded for one request. |
+| Approval HMAC verification before execution | The verifier accepted a different authentication key. |
+| Database-clock expiry at first claim | The queue issued a lease for an expired grant. |
+| Revocation transition | The queue issued a lease for stopped work. |
+| Case equality in the typed policy | The policy allowed a mismatched case. |
+
+### Verification
+
+The four tests were added before implementation. The initial dbtest run failed to compile because the reach types and ledger entry points were missing. All four Task 1 tests and their subtests passed in the final PostgreSQL 17 runs. Both vet runs passed and `gofmt -l .` returned no paths.
+
+| PostgreSQL 17 dbtest run | Packages | Top-level passes | Passes including subtests | Skipped | Failed |
+|---|---:|---:|---:|---:|---:|
+| `go test ./...` | 37 | 1,064 | 1,629 | 11 | 0 |
+| `go test -tags fartex_fake ./...` | 37 | 1,078 | 1,643 | 11 | 0 |
+| `go test -race ./internal/reach ./internal/ledger` | 2 | 142 | 235 | 0 | 0 |
+
+The older upgrade tests now use the current head version when they migrate to latest, and their shared comparison normalizes temporary schema names while comparing the full function settings, bodies, and definer flags. The explicit 14 → 15 test verified that all nine functions from migration 0015 pin their search path to `pg_catalog`, the ledger schema, and `pg_temp` on both fresh and upgraded schemas. The compatibility fixes are test-only.
+
+Go's JSON output counts each named test and subtest once for the inclusive totals and excludes package-level results. The prior 1,062 and 1,076 were top-level pass counts with two failed upgrade tests. The older 1,561 and 1,575 match inclusive totals before the 13 passing results from `deploy/collector/qualification`. The pre–Task 1 snapshot, including qualification, measured 1,574 and 1,588 inclusive passes across 36 packages, with 11 skips per run and zero failures. Both final runs retained every baseline package and named test, added `internal/reach` and 55 passing results from four Task 1 tests and their subtests, and retained the same 11 real-engine and fixture skips.
+
+Independent security review and live acquisition remain unverified. Later tasks also cover service login provisioning for credential users, upstream identity and revocation, atomic budget and custody admission, safe recovery, and case and model integration.
