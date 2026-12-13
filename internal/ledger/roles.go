@@ -24,6 +24,9 @@ const (
 	RoleDetect    = "fartex_detect"
 	// RoleAgents is the investigator (M1d). Migration 0010_agents.sql creates it.
 	RoleAgents = "fartex_agents"
+	// Brokered collection services receive passwords only once independently wired.
+	RoleConnectors = "fartex_connectors"
+	RoleCustody    = "fartex_custody"
 )
 
 // ServiceRoles lists the roles of the services.
@@ -60,15 +63,16 @@ func ScramVerifier(password string, salt []byte, iterations int) string {
 // password never reaches the server, its logs or a statement text. A role that is
 // not one of ServiceRoles, or an empty or multi-line password, is refused.
 func SetRolePasswords(ctx context.Context, pool *pgxpool.Pool, passwords map[string]string) error {
+	roles := slices.Concat(ServiceRoles, []string{RoleConnectors, RoleCustody})
 	for role, password := range passwords {
-		if !slices.Contains(ServiceRoles, role) {
+		if !slices.Contains(roles, role) {
 			return fmt.Errorf("%q is not a Fartex service role", role)
 		}
 		if password == "" || strings.ContainsAny(password, "\r\n\x00") {
 			return errors.New("a role password is empty or has a line break")
 		}
 	}
-	for _, role := range ServiceRoles {
+	for _, role := range roles {
 		password, ok := passwords[role]
 		if !ok {
 			continue
@@ -78,7 +82,7 @@ func SetRolePasswords(ctx context.Context, pool *pgxpool.Pool, passwords map[str
 			return err
 		}
 		verifier := ScramVerifier(password, salt, scramIterations)
-		// The role name is one of three fixed names and the verifier is base64 and
+		// The role name comes from the fixed list and the verifier is base64 and
 		// punctuation, so quoting is a second line of defence, not the first.
 		statement := "ALTER ROLE " + role + " PASSWORD '" + strings.ReplaceAll(verifier, "'", "''") + "'"
 		if _, err := pool.Exec(ctx, statement); err != nil {

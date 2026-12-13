@@ -149,13 +149,10 @@ func (r *ReachLedger) VerifyReach(ctx context.Context, caseID string, e reach.Ex
 		if err != nil {
 			return err
 		}
-		if err := r.evaluate(ctx, preview, current, approver); err != nil {
-			return err
-		}
 		if current.Approver.Revision != approverRevision {
 			return reach.ErrDenied
 		}
-		if err := reachBinding(preview, current, grant).Verify(r.key, grant.Binding); err != nil {
+		if err := r.verifyReachBinding(ctx, preview, current, approver, grant); err != nil {
 			return err
 		}
 		var live bool
@@ -173,6 +170,13 @@ func (r *ReachLedger) VerifyReach(ctx context.Context, caseID string, e reach.Ex
 		return reach.Scope{}, reachError(err)
 	}
 	return scope, nil
+}
+
+func (r *ReachLedger) verifyReachBinding(ctx context.Context, preview reach.Request, current reach.Snapshot, approver string, grant reach.Grant) error {
+	if err := r.evaluate(ctx, preview, current, approver); err != nil {
+		return err
+	}
+	return reachBinding(preview, current, grant).Verify(r.key, grant.Binding)
 }
 
 func reachCurrent(ctx context.Context, tx pgx.Tx, scope reach.Scope, requester reach.Actor, approver string) (reach.Snapshot, error) {

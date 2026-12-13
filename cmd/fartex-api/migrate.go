@@ -28,7 +28,8 @@ const (
 //
 // Environment: FARTEX_DB_OWNER_URL (user, host and database, no password),
 // FARTEX_DB_OWNER_PASSWORD_FILE, and FARTEX_ROLE_PASSWORD_FILE_API, _COLLECTOR,
-// _DETECT and _AGENTS.
+// _DETECT and _AGENTS. The separate brokered services can be provisioned
+// through FARTEX_ROLE_PASSWORD_FILE_CONNECTORS and _CUSTODY when present.
 func migrateCommand(ctx context.Context, out io.Writer) error {
 	ownerURL := os.Getenv("FARTEX_DB_OWNER_URL")
 	if ownerURL == "" {
@@ -50,6 +51,18 @@ func migrateCommand(ctx context.Context, out io.Writer) error {
 			return fmt.Errorf("The password file of the database role %s could not be read. Check the secrets folder of the Fartex state directory.", role)
 		}
 		rolePasswords[role] = password
+	}
+	for role, env := range map[string]string{
+		ledger.RoleConnectors: "FARTEX_ROLE_PASSWORD_FILE_CONNECTORS",
+		ledger.RoleCustody:    "FARTEX_ROLE_PASSWORD_FILE_CUSTODY",
+	} {
+		if path := os.Getenv(env); path != "" {
+			password, err := ledger.ReadPasswordFile(path)
+			if err != nil {
+				return fmt.Errorf("The password file of the database role %s could not be read. Check the secrets folder of the Fartex state directory.", role)
+			}
+			rolePasswords[role] = password
+		}
 	}
 
 	database, err := ledger.OpenWithPassword(ctx, ownerURL, ownerPassword)

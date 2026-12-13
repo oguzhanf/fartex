@@ -3,6 +3,7 @@ package ledger_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,37 +125,129 @@ func TestRolesMigrationCanRunAgain(t *testing.T) {
 }
 
 func TestM2RolesAndUpgrade(t *testing.T) {
+	const version = 16
 	ctx := t.Context()
 	fresh := ledgertest.OpenUnmigrated(t)
-	if n, err := ledger.MigrateTo(ctx, fresh.Pool, 15); err != nil || n != 15 {
-		t.Fatalf("fresh schema 15 = %d migrations, %v", n, err)
+	if n, err := ledger.MigrateTo(ctx, fresh.Pool, version); err != nil || n != version {
+		t.Fatalf("fresh schema %d = %d migrations, %v", version, n, err)
 	}
-	old := ledgertest.OpenUnmigrated(t)
-	if n, err := ledger.MigrateTo(ctx, old.Pool, 14); err != nil || n != 14 {
-		t.Fatalf("migrate to 14 = %d, %v", n, err)
-	}
-	mustExec(t, old, `INSERT INTO ledger_meta(key,value) VALUES ('fixture_before_15','preserved')`)
-	if n, err := ledger.MigrateTo(ctx, old.Pool, 15); err != nil || n != 1 {
-		t.Fatalf("migrate 14 -> 15 = %d, %v", n, err)
-	}
-	if v, err := old.SchemaVersion(ctx); err != nil || v != 15 {
-		t.Fatalf("upgraded schema = %d, %v", v, err)
-	}
-	if count(t, old, `SELECT count(*) FROM ledger_meta WHERE key='fixture_before_15' AND value='preserved'`) != 1 {
-		t.Fatal("upgrade lost old data")
-	}
-	for name, dump := range map[string]func(*testing.T, *ledger.DB) string{
+	dumps := map[string]func(*testing.T, *ledger.DB) string{
 		"privileges": privilegeDump, "triggers": triggerDump, "constraints": constraintDump,
-	} {
-		if a, b := dump(t, fresh), dump(t, old); a != b {
-			t.Errorf("%s differ between fresh and upgraded ledger:\n%s", name, firstDifference(a, b))
-		}
 	}
-	for name, owner := range map[string]*ledger.DB{"fresh": fresh, "upgraded": old} {
-		t.Run(name, func(t *testing.T) {
-			checkReachSearchPaths(t, owner)
-			checkReachRoles(t, ledgertest.RolesFor(t, owner))
+	freshDumps := make(map[string]string, len(dumps))
+	for name, dump := range dumps {
+		freshDumps[name] = dump(t, fresh)
+	}
+	t.Run("fresh", func(t *testing.T) {
+		checkReachSearchPaths(t, fresh)
+		checkBrokeredPrivileges(t, fresh)
+		checkReachRoles(t, ledgertest.RolesFor(t, fresh))
+	})
+	for start := 9; start < version; start++ {
+		t.Run(fmt.Sprintf("upgraded_from_%d", start), func(t *testing.T) {
+			ctx := t.Context()
+			old := ledgertest.OpenUnmigrated(t)
+			if n, err := ledger.MigrateTo(ctx, old.Pool, start); err != nil || n != start {
+				t.Fatalf("migrate to %d = %d, %v", start, n, err)
+			}
+			mustExec(t, old, `INSERT INTO ledger_meta(key,value) VALUES ('fixture_before_16','preserved')`)
+			if n, err := ledger.MigrateTo(ctx, old.Pool, version); err != nil || n != version-start {
+				t.Fatalf("migrate %d -> %d = %d, %v", start, version, n, err)
+			}
+			if v, err := old.SchemaVersion(ctx); err != nil || v != version {
+				t.Fatalf("upgraded schema = %d, %v", v, err)
+			}
+			if count(t, old, `SELECT count(*) FROM ledger_meta WHERE key='fixture_before_16' AND value='preserved'`) != 1 {
+				t.Fatal("upgrade lost old data")
+			}
+			for name, dump := range dumps {
+				if want, got := freshDumps[name], dump(t, old); want != got {
+					t.Errorf("%s differ between fresh and upgraded ledger:\n%s", name, firstDifference(want, got))
+				}
+			}
+			checkReachSearchPaths(t, old)
+			checkBrokeredPrivileges(t, old)
+			checkReachRoles(t, ledgertest.RolesFor(t, old))
 		})
+	}
+}
+
+func checkBrokeredPrivileges(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	ctx := t.Context()
+	type executors struct{ connector, custody bool }
+	functions := map[string]executors{
+		"brokered_live":    {connector: true, custody: true},
+		"brokered_claim":   {connector: true},
+		"brokered_operate": {connector: true},
+		"brokered_end":     {connector: true},
+		"brokered_record":  {custody: true},
+	}
+	rows, err := db.Query(ctx, `SELECT p.proname, p.prosecdef, p.proconfig,
+			format('search_path=pg_catalog, %I, pg_temp', current_schema()),
+			has_function_privilege($1::text, p.oid, 'EXECUTE'), has_function_privilege($2::text, p.oid, 'EXECUTE'),
+			EXISTS (SELECT FROM unnest($3::text[]) AS role_names(role_name)
+				WHERE has_function_privilege(role_name, p.oid, 'EXECUTE')),
+			EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner)))
+				WHERE grantee=0 AND privilege_type='EXECUTE')
+		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.proname LIKE 'brokered\_%'`,
+		ledger.RoleConnectors, ledger.RoleCustody, ledger.ServiceRoles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, wantPath string
+		var config []string
+		var ran executors
+		var definer, legacy, public bool
+		if err := rows.Scan(&name, &definer, &config, &wantPath, &ran.connector, &ran.custody, &legacy, &public); err != nil {
+			t.Fatal(err)
+		}
+		if want, known := functions[name]; !known || ran != want || !definer || len(config) != 1 || config[0] != wantPath || legacy || public {
+			t.Errorf("unexpected %s privileges or settings: definer=%t config=%q connector=%t custody=%t legacy=%t public=%t",
+				name, definer, config, ran.connector, ran.custody, legacy, public)
+		}
+		delete(functions, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(functions) > 0 {
+		t.Errorf("missing brokered functions: %v", functions)
+	}
+	for _, role := range []string{ledger.RoleConnectors, ledger.RoleCustody} {
+		checkBrokeredRuntimeRole(t, db, role)
+	}
+}
+
+func checkBrokeredRuntimeRole(t *testing.T, db *ledger.DB, role string) {
+	t.Helper()
+	ctx := t.Context()
+	var limited bool
+	err := db.QueryRow(ctx, `SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit)
+		AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+		AND has_schema_privilege(r.oid, current_schema(), 'USAGE')
+		AND NOT has_schema_privilege(r.oid, current_schema(), 'CREATE')
+		AND has_database_privilege(r.oid, current_database(), 'CONNECT')
+		AND NOT has_database_privilege(r.oid, current_database(), 'CREATE')
+		FROM pg_roles r WHERE rolname=$1`, role).Scan(&limited)
+	if err != nil || !limited {
+		t.Errorf("%s is not a limited database login: %v", role, err)
+	}
+	var extra []string
+	err = db.QueryRow(ctx, `SELECT ARRAY(SELECT c.relname::text FROM pg_class c
+		WHERE c.relnamespace=current_schema()::regnamespace AND (
+			c.relowner=(SELECT oid FROM pg_roles WHERE rolname=$1::text) OR
+			CASE WHEN c.relkind='S' THEN has_sequence_privilege($1::text, c.oid, 'USAGE, SELECT, UPDATE')
+			WHEN c.relkind IN ('r','p','v','m','f') THEN
+				CASE WHEN c.relname='schema_migrations' THEN NOT has_table_privilege($1::text, c.oid, 'SELECT')
+				ELSE has_any_column_privilege($1::text, c.oid, 'SELECT') END OR
+				has_any_column_privilege($1::text, c.oid, 'INSERT, UPDATE, REFERENCES') OR
+				has_table_privilege($1::text, c.oid, 'DELETE, TRUNCATE, TRIGGER, MAINTAIN')
+			ELSE FALSE END) ORDER BY 1)`, role).Scan(&extra)
+	if err != nil || len(extra) > 0 {
+		t.Errorf("%s has unexpected relation privileges on %v: %v", role, extra, err)
 	}
 }
 

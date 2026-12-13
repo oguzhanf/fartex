@@ -118,12 +118,20 @@ var matrix = map[string]decision{
 	"agent_notes": {api: tbl("S"), agents: tbl("SI")},
 	// M1d post-fixes: the heartbeat of the gateway. The api reads it. The investigator writes the row of the
 	// gateway (a trigger holds it to that row); it reads it too, because an upsert reads the key.
-	"service_health":    {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},
-	"reach_cases":       {},
-	"reach_targets":     {},
-	"reach_memberships": {},
-	"reach_requests":    {api: tbl("S")},
-	"reach_decisions":   {api: tbl("S")},
+	"service_health":       {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},
+	"reach_cases":          {},
+	"reach_targets":        {},
+	"reach_memberships":    {},
+	"reach_requests":       {api: tbl("S")},
+	"reach_decisions":      {api: tbl("S")},
+	"brokered_execution":   {},
+	"brokered_sessions":    {},
+	"brokered_artifacts":   {},
+	"brokered_objects":     {},
+	"brokered_rotation":    {},
+	"brokered_checkpoints": {},
+	"brokered_outcomes":    {},
+	"brokered_audit":       {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
@@ -147,11 +155,12 @@ var agentsMatrix = map[string]spec{
 
 // sequences: which role may call nextval. Nothing may call setval.
 var sequences = map[string][]string{
-	"case_ref_seq":               {ledger.RoleAPI},
-	"custody_events_id_seq":      {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
-	"case_events_id_seq":         {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},
-	"audit_log_id_seq":           {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
-	"finding_occurrences_id_seq": {ledger.RoleDetect},
+	"case_ref_seq":                {ledger.RoleAPI},
+	"custody_events_id_seq":       {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
+	"case_events_id_seq":          {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},
+	"audit_log_id_seq":            {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
+	"finding_occurrences_id_seq":  {ledger.RoleDetect},
+	"brokered_checkpoints_id_seq": {},
 }
 
 func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {

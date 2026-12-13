@@ -2,9 +2,17 @@ package evidence
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -169,4 +177,242 @@ func CheckReceived(entries []Entry, facts Facts, legacy bool) bool {
 		check(detail.SizeBytes != nil, detail.SizeBytes != nil && *detail.SizeBytes == facts.SizeBytes) &&
 		check(detail.Kind != nil, detail.Kind != nil && *detail.Kind == facts.Kind) &&
 		check(detail.OriginalName != nil, detail.OriginalName != nil && *detail.OriginalName == facts.OriginalName)
+}
+
+var (
+	ErrRestrictedAccess    = errors.New("restricted custody access denied")
+	ErrAcquisitionTransfer = errors.New("acquisition transfer could not be verified and stored")
+)
+
+// RestrictedReceipt identifies a verified original on the restricted volume.
+// It is protected custody data and is not an authorization token.
+type RestrictedReceipt struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+func (r RestrictedReceipt) valid() bool {
+	return ValidHash(r.ID) && r.ID == r.SHA256 && r.Size >= 0
+}
+
+// RestrictedStore is the write capability for a private custody volume. Its
+// staged files and sealed originals are separate from the published store.
+type RestrictedStore struct {
+	root      *os.Root
+	originals *Store
+}
+
+const sealedAcquisitionDir = "sealed-originals"
+
+func OpenRestrictedStore(dir string) (*RestrictedStore, error) {
+	originals, err := openStore(filepath.Join(dir, sealedAcquisitionDir), "acquisition", false)
+	if err != nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		originals.Close()
+		return nil, ErrAcquisitionTransfer
+	}
+	if err := root.MkdirAll("staging", 0o700); err != nil {
+		root.Close()
+		originals.Close()
+		return nil, ErrAcquisitionTransfer
+	}
+	return &RestrictedStore{root: root, originals: originals}, nil
+}
+
+func (s *RestrictedStore) Close() error {
+	return errors.Join(s.originals.Close(), s.root.Close())
+}
+
+// StagedAcquisition contains a private file and verified receipt facts. Dispose
+// of it with Close on all paths, including after successful transfer.
+type StagedAcquisition struct {
+	Hash         string
+	Size         int64
+	Verification SourceVerification
+
+	store      *RestrictedStore
+	mu         sync.Mutex
+	file       *os.File
+	name       string
+	digest     string
+	length     int64
+	sealedOnly bool
+	finished   bool
+}
+
+func (s *RestrictedStore) StageAcquisition(ctx context.Context, r io.Reader, maxBytes int64, expectedSHA256 string, sig *SuppliedSourceSignature, sourceKey CustodyVerificationKey) (*StagedAcquisition, error) {
+	if r == nil || maxBytes < 0 || maxBytes == 1<<63-1 {
+		return nil, ErrTooLarge
+	}
+	if expectedSHA256 != "" && !ValidHash(expectedSHA256) {
+		return nil, ErrBadHash
+	}
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	name := path.Join("staging", hex.EncodeToString(token[:]))
+	file, err := s.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			file.Close()
+			_ = s.root.Remove(name)
+		}
+	}()
+
+	hasher := sha256.New()
+	limited := io.LimitReader(contextReader{ctx: ctx, r: r}, maxBytes+1)
+	size, err := io.Copy(io.MultiWriter(file, hasher), limited)
+	if err != nil {
+		return nil, acquisitionTransferError(ctx)
+	}
+	if size > maxBytes {
+		return nil, ErrTooLarge
+	}
+	hash := hex.EncodeToString(hasher.Sum(nil))
+	verification := SourceVerification{SHA256: VerificationUnavailable, Signature: VerificationUnavailable}
+	if expectedSHA256 != "" {
+		if expectedSHA256 != hash {
+			return nil, ErrHashMismatch
+		}
+		verification.SHA256 = VerificationVerified
+	}
+	if sig != nil {
+		if err := VerifySourceSignature(hash, *sig, sourceKey); err != nil {
+			return nil, err
+		}
+		verification.Signature = VerificationVerified
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := file.Sync(); err != nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	if err := syncRootDirectory(s.root, "staging"); err != nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	if err := syncRootDirectory(s.root, "."); err != nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	keep = true
+	return &StagedAcquisition{Hash: hash, Size: size, Verification: verification,
+		store: s, file: file, name: name, digest: hash, length: size}, nil
+}
+
+func (s *StagedAcquisition) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return nil
+	}
+	closeErr := s.file.Close()
+	s.file = nil
+	removeErr := s.store.root.Remove(s.name)
+	if closeErr != nil || (removeErr != nil && !errors.Is(removeErr, os.ErrNotExist)) {
+		return ErrAcquisitionTransfer
+	}
+	return nil
+}
+
+func acquisitionTransferError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return ErrAcquisitionTransfer
+}
+
+// Publish verifies the staged digest again while copying to the published
+// volume. The caller releases the returned hold after the ledger transaction.
+func (s *StagedAcquisition) Publish(ctx context.Context, dst *Store) (*PutResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.store == nil || s.sealedOnly || dst == s.store.originals {
+		return nil, ErrRestrictedAccess
+	}
+	result, err := s.transfer(ctx, dst)
+	if err != nil {
+		return nil, err
+	}
+	s.finished = true
+	return result, nil
+}
+
+// Seal fixes the original's restricted disposition and verifies the copy in
+// the sealed namespace before returning a receipt.
+func (s *RestrictedStore) Seal(ctx context.Context, staged *StagedAcquisition) (RestrictedReceipt, error) {
+	if staged == nil || staged.store != s {
+		return RestrictedReceipt{}, ErrRestrictedAccess
+	}
+	staged.mu.Lock()
+	defer staged.mu.Unlock()
+	staged.sealedOnly = true
+	result, err := staged.transfer(ctx, s.originals)
+	if err != nil {
+		return RestrictedReceipt{}, err
+	}
+	defer result.Release()
+	if err := syncRootDirectory(s.root, "."); err != nil {
+		return RestrictedReceipt{}, ErrAcquisitionTransfer
+	}
+	staged.finished = true
+	return RestrictedReceipt{ID: result.Hash, SHA256: result.Hash, Size: result.Size}, nil
+}
+
+func (s *StagedAcquisition) transfer(ctx context.Context, dst *Store) (*PutResult, error) {
+	if s.file == nil || s.finished || dst == nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
+		return nil, ErrAcquisitionTransfer
+	}
+	result, err := dst.PutFileExpecting(ctx, s.file, s.length, s.digest)
+	if err != nil {
+		return nil, acquisitionTransferError(ctx)
+	}
+	if result.Size != s.length {
+		result.Release()
+		return nil, ErrIntegrity
+	}
+	if err := dst.syncAcquisition(ctx, result); err != nil {
+		result.Release()
+		return nil, acquisitionTransferError(ctx)
+	}
+	return result, nil
+}
+
+// RestrictedReader is a separate capability for the authorized custody
+// service. The authorizer checks the whole receipt in its case context and
+// records access before returning permission to open the original.
+type RestrictedReader struct {
+	originals *Store
+	authorize func(context.Context, RestrictedReceipt) error
+}
+
+func OpenRestrictedReader(dir string, authorize func(context.Context, RestrictedReceipt) error) (*RestrictedReader, error) {
+	if authorize == nil {
+		return nil, ErrRestrictedAccess
+	}
+	originals, err := OpenReadOnly(filepath.Join(dir, sealedAcquisitionDir))
+	if err != nil {
+		return nil, ErrRestrictedAccess
+	}
+	return &RestrictedReader{originals: originals, authorize: authorize}, nil
+}
+
+func (r *RestrictedReader) Close() error { return r.originals.Close() }
+
+func (r *RestrictedReader) OpenOriginal(ctx context.Context, receipt RestrictedReceipt) (*Reader, error) {
+	if !receipt.valid() || ctx.Err() != nil || r.authorize(ctx, receipt) != nil {
+		return nil, ErrRestrictedAccess
+	}
+	return r.originals.open(ctx, receipt.SHA256, receipt.Size, receipt.Size)
 }

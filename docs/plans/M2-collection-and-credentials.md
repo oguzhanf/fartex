@@ -290,3 +290,64 @@ The older upgrade tests now use the current head version when they migrate to la
 Go's JSON output counts each named test and subtest once for the inclusive totals and excludes package-level results. The prior 1,062 and 1,076 were top-level pass counts with two failed upgrade tests. The older 1,561 and 1,575 match inclusive totals before the 13 passing results from `deploy/collector/qualification`. The pre–Task 1 snapshot, including qualification, measured 1,574 and 1,588 inclusive passes across 36 packages, with 11 skips per run and zero failures. Both final runs retained every baseline package and named test, added `internal/reach` and 55 passing results from four Task 1 tests and their subtests, and retained the same 11 real-engine and fixture skips.
 
 Independent security review and live acquisition remain unverified. Later tasks also cover service login provisioning for credential users, upstream identity and revocation, atomic budget and custody admission, safe recovery, and case and model integration.
+
+## As built (Task 3)
+
+The brokered worker polls the dedicated collection queue and selects a fixed profile by its approved revision. The job payload contains only the collection ID. Before opening or resuming a session, admitting requests or pages, reading bytes, and committing progress, the worker and ledger check current Task 1 authority and the live lease generation. The ledger persists cumulative budgets, the first execution deadline, and a session open intent. A replacement lease requires a signed durable checkpoint, remaining authority and budget, and confirmed closure or the recorded end of source access. A stale worker can confirm closure of its own session generation. It cannot commit evidence or finalize that lease.
+
+Custody stages originals on a private volume, verifies SHA-256 and any configured source signature, and transfers verified bytes to the appropriate custody volume. The ledger commits a source link, signed receipt, and custody audit together. Source identity, object key, and version make replay idempotent within the collection. Content deduplication preserves distinct source links and keeps ordinary and sealed dispositions separate. A separate custody interface holds the Ed25519 signer and verifies signed envelopes against a pinned public key and key reference. The executor receives a custody client with capture, checkpoint, and finish methods. The fixtures use synthetic bytes and keys, and the fake broker is confined to a Go test source file.
+
+Suspected or uncertain originals are sealed without changing their bytes. A custodian must authorize the exact restricted receipt before opening it. The ledger records an owner rotation task without importing a broker binding. Both brokered volumes and the private source records stay outside legacy evidence and model views. The worker distinguishes complete, empty within verified coverage, partial, denied, unsupported, failed, stopped, and unknown coverage. An authority revocation leaves the Task 1 immutable revocation and its case and audit receipts. A stale attempt cannot sign its way past the finalization fence.
+
+### Schema and roles
+
+Migration `0016_brokered_custody.sql` adds `brokered_execution`, `brokered_sessions`, `brokered_artifacts`, `brokered_objects`, `brokered_rotation`, `brokered_checkpoints`, `brokered_outcomes`, and `brokered_audit`. The private audit records a digest of each signed custody receipt. The existing case and audit streams receive only the safe terminal status. The migration leaves `0015_collection_authority.sql` intact. The existing parity test compares a fresh schema at 16 with upgrades from each version 9 through 15.
+
+| Identity | Task 3 rights |
+| --- | --- |
+| Ledger owner | Applies the migration and manages authority, protected schema objects, and service login provisioning. |
+| `fartex_connectors` | Reads the schema version. Uses guarded functions to claim and verify only brokered jobs, reserve approved work, and manage the matching session generation. No direct custody or job table writes, authority decisions, or case and audit writes. |
+| `fartex_custody` | Reads the schema version and uses the guarded verifier and custody transaction. The trusted custody component checks signatures before calling the transaction. The transaction appends custody and permitted safe events and finalizes the matching brokered job. No general table writes or approval rights. |
+| `fartex_api`, `fartex_agents`, `fartex_collector`, `fartex_detect` | Retain their existing duties. They cannot use the Task 3 execution or custody functions or read the private brokered tables. |
+
+### Integration limits
+
+The dedicated `ClaimBrokered` path uses the existing jobs and approval records. It keeps brokered lease and recovery rules out of the enrolled worker paths. Custody uses a private brokered transaction and reuses the existing evidence store for verified transfers. Existing ledger-init accepts optional `FARTEX_ROLE_PASSWORD_FILE_CONNECTORS` and `FARTEX_ROLE_PASSWORD_FILE_CUSTODY` files through the same SCRAM provisioning path. Current startup needs neither file.
+
+The connectors command and image build without a credential backend. The command fails closed until the broker and custody components are configured. **Kit wiring waits for Task 2.** The secret-store decision is open. Real source adapters, upstream credential and session revocation, production custody key provisioning and rotation, custody export delivery, owner notification delivery, and case and model integrations remain unverified. Restricted custody uses separate filesystem capabilities and has no parser in the Task 3 path. Production mount isolation, parser sandboxing, backup and restore, and retention and holds still need qualification.
+
+At the exact byte ceiling, the source must return EOF with its final authorized bytes. The worker rejects an additional probe when there is no byte budget left. A failed ledger commit can leave unreferenced bytes on a private custody volume. Crash reconciliation and cleanup of those bytes remain unverified.
+
+The independent security review of Tasks 1 and 3 has not run.
+
+### Verification
+
+The tests-first run failed at build time on the missing broker contract, custody APIs, and ledger adapter. Verification used the `dbtest` target of `build/api.Dockerfile` with PostgreSQL 17.12 on a disposable private network. The module sweeps run every package in the `./...` package list separately. Go JSON results count named tests and subtests and exclude package-level results from test totals.
+
+| Check | Packages | Top-level passes | Passes including subtests | Skipped | Failed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Five named Task 3 tests | 1 | 5 | 23 | 0 | 0 |
+| Task 3 tests, supporting custody and ledger tests, and upgrade parity | 3 | 13 | 42 | 0 | 0 |
+| `go test ./...` | 40 | 1,076 | 1,668 | 11 | 0 |
+| `go test -tags fartex_fake ./...` | 40 | 1,090 | 1,682 | 11 | 0 |
+| `go test -race` on `internal/collector/...`, `internal/evidence`, `internal/reach`, `internal/ledger`, and `internal/broker` | 7 | 260 | 388 | 0 | 0 |
+
+Both module sweeps skipped the same 11 existing Chainsaw and EVTX tests because the real engine or native event-log samples were unavailable. No Task 3 test skipped. Both `go vet` runs passed. `gofmt -l .` reported no files. The final source snapshot built `build/connectors.Dockerfile` successfully.
+
+### Mutation checks
+
+Each mutation changed one rule in a disposable copy of the source and exited with a test assertion failure. After each run, the overlay was restored and compared with the original. The checkout and the unmodified test snapshot retained the original rules.
+
+| Rule removed | Matching failure |
+| --- | --- |
+| Live lease expiry fence | `TestM2ExecutorLedgerFencesTakeoverAndKeepsSourceLinks` admitted an expired lease's read and commit. |
+| Approval binding recheck before commit | `TestM2CustodyLedgerGuardsAdmission` committed with the wrong approval key and wrote evidence. |
+| Cumulative byte budget | `TestM2ExecutorLedgerEnforcesPerGrantBudgetAndStop` admitted bytes beyond the remaining budget, including a byte after exhaustion. |
+| Checkpoint after durable evidence | `TestM2ExecutorLedgerFencesTakeoverAndKeepsSourceLinks` advanced a cursor before evidence was durable. |
+| Manifest signature verification | `TestM2CustodyManifestAndTransfer` accepted a tampered manifest. |
+| Authorization before opening a sealed original | `TestM2CustodyRestrictedStoreIsolation` opened the sealed bytes without approval. |
+| Object key in the source-version idempotency lookup | `TestM2ExecutorLedgerFencesTakeoverAndKeepsSourceLinks` collapsed two source links into one. |
+| Immutable revocation check | `TestM2ExecutorLedgerEnforcesPerGrantBudgetAndStop` admitted a read after stop when the fixture restored a stale lease row. |
+| Confirmed session closure before takeover | `TestM2ExecutorFencesLeaseTakeover/unconfirmed` opened a replacement after the old session failed to confirm closure. |
+
+The unmodified Task 3 custody and executor tests passed again after restoration. Filtered Docker checks returned zero `fxm2c` containers, volumes, networks, and images after cleanup.

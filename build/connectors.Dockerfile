@@ -1,0 +1,16 @@
+# The worker runtime has no source adapter or broker implementation at Task 3.
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/fartex-connectors ./cmd/fartex-connectors
+
+FROM scratch AS runtime
+WORKDIR /app
+COPY --from=build /out/fartex-connectors /app/fartex-connectors
+COPY LICENSE NOTICE /licenses/
+COPY third_party/go-licenses/ /licenses/go-licenses/
+COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
+USER 65532:65532
+ENTRYPOINT ["/app/fartex-connectors"]

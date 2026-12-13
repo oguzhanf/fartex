@@ -86,10 +86,16 @@ func OpenStore(dir, owner string) (*Store, error) {
 	if !ownerPattern.MatchString(owner) {
 		return nil, errors.New("the store owner name is not valid")
 	}
-	return openStore(dir, owner)
+	return openStore(dir, owner, true)
 }
 
-func openStore(dir, owner string) (*Store, error) {
+// OpenAcquisitionStore opens the separate volume for published M2 originals.
+// Multiple executors may share it, so opening it leaves their staging files alone.
+func OpenAcquisitionStore(dir string) (*Store, error) {
+	return openStore(dir, "acquisition", false)
+}
+
+func openStore(dir, owner string, clean bool) (*Store, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -104,6 +110,9 @@ func openStore(dir, owner string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{dir: dir, root: root, owner: owner, held: map[string]int{}}
+	if !clean {
+		return store, nil
+	}
 	own := path.Join("tmp", owner)
 	tmp, err := root.Open(own)
 	if err != nil {
@@ -343,6 +352,37 @@ func (s *Store) syncDir(dir string) {
 		_ = d.Sync()
 		d.Close()
 	}
+}
+
+// syncAcquisition makes a published blob durable before a caller commits its
+// receipt. Sync parent entries up through the store root, including an intact
+// deduplicated copy that could still be awaiting another publisher's sync.
+func (s *Store) syncAcquisition(ctx context.Context, result *PutResult) error {
+	file, err := s.open(ctx, result.Hash, result.Size, result.Size)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if err := file.file.Sync(); err != nil {
+		return err
+	}
+	for dir := path.Dir(StoredPath(result.Hash)); ; dir = path.Dir(dir) {
+		if err := syncRootDirectory(s.root, dir); err != nil {
+			return err
+		}
+		if dir == "." {
+			return ctx.Err()
+		}
+	}
+}
+
+func syncRootDirectory(root *os.Root, path string) error {
+	dir, err := root.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // Reader is the content of a stored file. Open checked the whole file before it
