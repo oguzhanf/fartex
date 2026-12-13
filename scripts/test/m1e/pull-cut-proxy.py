@@ -17,6 +17,9 @@ prefix_bytes = 4096
 
 
 class RegistryProxy(BaseHTTPRequestHandler):
+    # Send a status line for malformed TLS probes so Docker can fall back to HTTP.
+    default_request_version = "HTTP/1.0"
+
     def log_message(self, *_args):
         pass
 
@@ -29,14 +32,14 @@ class RegistryProxy(BaseHTTPRequestHandler):
     def forward(self):
         if cut.exists() and not reopen.exists():
             return  # Close the request while the registry is unavailable.
-        headers = {
-            key: self.headers[key]
-            for key in ("Accept", "Range", "If-Range")
-            if key in self.headers
-        }
         try:
             with closing(HTTPConnection("127.0.0.1", 5001, timeout=10)) as upstream:
-                upstream.request(self.command, self.path, headers=headers)
+                upstream.putrequest(self.command, self.path)
+                # Docker sends its accepted manifest types as separate header fields.
+                for key in ("Accept", "Range", "If-Range"):
+                    for value in self.headers.get_all(key, ()):
+                        upstream.putheader(key, value)
+                upstream.endheaders()
                 response = upstream.getresponse()
                 if (
                     self.command == "GET"

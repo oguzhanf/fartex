@@ -125,10 +125,16 @@ pull_cut_install() {
         sleep 0.1
     done
     if [ "$ready" = 1 ]; then
-        # Keep only the launcher events this case needs. An install can print a sign-in link.
+        # Write retry events as they arrive and omit the sign-in link.
         (
             timeout -k 5 300 "$FARTEX" install --yes --no-open 2>&1 |
-                awk '/^Downloading / || /^The download was cut or the registry did not answer\. Trying again in / { print; fflush() }'
+                while IFS= read -r line; do
+                    case "$line" in
+                        'Downloading '*|'The download was cut or the registry did not answer. Trying again in '*)
+                            printf '%s\n' "$line" || exit 125
+                            ;;
+                    esac
+                done
             statuses=("${PIPESTATUS[@]}")
             [ "${statuses[1]}" = 0 ] || exit 125
             exit "${statuses[0]}"
@@ -136,8 +142,8 @@ pull_cut_install() {
         pid=$!
         if [ "$mode" = retry ]; then
             # Hold the cut through any engine-internal retries. Restore only once Fartex has the error.
-            deadline=$((SECONDS + 120))
-            while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
+            # The install timeout also bounds this wait.
+            while kill -0 "$pid" 2>/dev/null; do
                 if [ -f "$control/cut" ] && collector_first_backoff; then
                     touch "$control/reopen"
                     break
@@ -593,7 +599,11 @@ case_ssh() {
     new_case "remote install over SSH, host key on first use, connect tunnel"
     local key=/tmp/fxie_ssh_key
     rm -f $key $key.pub; ssh-keygen -q -t ed25519 -N '' -f $key
-    mkdir -p /root/.ssh /run/sshd; cat $key.pub > /root/.ssh/authorized_keys; chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
+    mkdir -p /run/sshd && chown 0:0 /run/sshd && chmod 0755 /run/sshd || {
+        bad "prepare the SSH privilege separation directory" "/run/sshd needs root ownership and mode 0755"
+        return
+    }
+    mkdir -p /root/.ssh; cat $key.pub > /root/.ssh/authorized_keys; chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
     ssh-keygen -A >/dev/null 2>&1
     # Some images lock the root account (Fedora: "!unprovisioned"), and sshd then refuses key logins. This is the
     # throwaway lane container, so it is changed here to "no password, not locked".

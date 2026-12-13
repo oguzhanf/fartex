@@ -377,3 +377,37 @@ Fourteen checks in the cgroup-corrected lane run failed for causes outside the M
 Each full lane reported the unsigned-bootstrap finding for the missing `SHA256SUMS.minisig`. The script also reported five items as not run. They were macOS, a clean Windows 11 installation, arm64 images and offline bundle, release signing, and native Docker Desktop, Rancher Desktop or Colima.
 
 Targeted cleanup removed the `fxix` engine container, backing volume and private network, including the nested Docker objects. The final host inventory showed zero `fxix` containers, images, volumes and networks and seven healthy `fartex-*` containers.
+
+### Exit test rerun after lane fixes, 2026-12-14
+
+The rerun used base commit `3717abac89aa6b5dda7f60ca00d3524763b35154`. A temporary Git index applied the two fixture edits in `scripts/test/m1e/pull-cut-proxy.py` and `scripts/test/m1e/lane-cases.sh` to the base and produced the clean source archive for tree `b200b18562f8ed7a5e7e3600dc828f6fc93d9845`. `TestRunnableScriptsHaveExecutableIndexMode` passed against a copy of the checkout index.
+
+- The pull-cut proxy had forwarded only one value per request header. The registry rejected the Debian Docker API manifest because the forwarded `Accept` field omitted OCI manifest support. The proxy now forwards every value for `Accept`, `Range` and `If-Range`.
+- On Debian and Ubuntu Podman, `mawk` buffered launcher output until EOF. The watcher now uses Bash to read and write each retry event as it arrives. It reopens the registry only after the proxy records a real collector blob cut and the launcher reports its first collector backoff. The retry check still requires a second collector attempt and a successful install, and the lane checks service health.
+- OpenSSH rejected `/run/sshd` in both Ubuntu lanes. The SSH fixture now sets the directory to `root:root` and mode `0755` before starting the daemon.
+
+The focused runs exposed two more fixture issues. Debian Docker spent about 150 seconds on engine-internal blob retries before the launcher reported its first backoff, after the watcher's separate 120-second deadline. The watcher now runs for the lifetime of the install, which retains its 300-second timeout and five-second kill grace period. Ubuntu Docker 29's containerd resolver attempted HTTPS at the plain HTTP proxy and stopped before reading the API manifest. Python's default malformed-request response had omitted the HTTP status line. The proxy now emits an HTTP/1.0 status line for malformed probes, which lets the resolver recognize the plain HTTP response and fall back. [containerd resolver](https://github.com/containerd/containerd/blob/main/core/remotes/docker/resolver.go#L977-L1023) and [Python HTTP request parser](https://github.com/python/cpython/blob/3.12/Lib/http/server.py#L244-L261).
+
+Forty focused checks passed before the full run. Debian Docker and Debian Podman each passed all four pull-cut checks in `focused-final/lane-debian-docker.log` and `focused/lane-debian-podman.log`, respectively. Ubuntu Docker passed all 12 SSH checks in `focused/lane-ubuntu-docker.log` and all four pull-cut checks in `focused-http/lane-ubuntu-docker.log`. Ubuntu Podman passed all 16 pull-cut and SSH checks in `focused/lane-ubuntu-podman.log`.
+
+The full exit test ran once after all fixture fixes, in the isolated daemon with memory cgroup delegation, using `M1E_PREFIX=fxix bash scripts/test/m1e-exit.sh --jobs 4 --out /fxix/full`. Go formatting, vet, whole-module tests, launcher, release and command race tests, Windows and Darwin cross-vet, and ShellCheck passed. The script verified the 0.1.0 release checksums and reproduced all 54 lines of `SHA256SUMS` in a second build. It also built 0.2.0 and the deliberately unhealthy 0.3.0 rollback fixture. Both Debian lanes tested all 21 journal interruption points and passed healthy resume and clean rollback at every point.
+
+| Lane | Passed | Failed | Skipped | Findings |
+|---|---:|---:|---:|---:|
+| Debian Docker | 122 | 0 | 2 | 1 |
+| Ubuntu Docker | 119 | 0 | 2 | 1 |
+| Fedora Docker | 119 | 0 | 2 | 1 |
+| Alpine Docker | 119 | 0 | 2 | 1 |
+| Fedora Podman | 140 | 0 | 1 | 1 |
+| Debian Podman | 141 | 0 | 2 | 1 |
+| Alpine Podman | 138 | 0 | 2 | 1 |
+| Ubuntu Podman | 138 | 0 | 2 | 1 |
+
+The Docker lanes skipped the Podman Compose and rootless cases. The Podman lanes skipped the stopped-daemon case, and the Debian, Alpine and Ubuntu Podman lanes also skipped the `podman-compose` provider case because that provider was absent. All lane checks that ran passed in the full run.
+
+The script exited with status 1. Each lane reported the existing unsigned-bootstrap finding because `SHA256SUMS.minisig` was missing. Five items remained untested in this run. They were macOS, a clean Windows 11 installation, arm64 images and the arm64 offline bundle, release signing, and native Docker Desktop, Rancher Desktop or Colima.
+
+```text
+M1e exit test: 14 passed, 0 failed, 8 open findings, 5 not run
+VERDICT: NOT PASS. Everything that ran passed, but 8 finding(s) are open and 5 item(s) could not run (all listed above).
+```
