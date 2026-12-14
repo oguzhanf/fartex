@@ -46,7 +46,7 @@ func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request) {
 	items := make([]endpointView, 0, len(endpoints))
 	for _, e := range endpoints {
 		items = append(items, endpointView{
-			ID: e.ID, Hostname: e.Hostname, OS: e.OS, LastSeenAt: e.LastSeenAt,
+			ID: e.ID, Hostname: showText(e.Hostname), OS: showText(e.OS), LastSeenAt: e.LastSeenAt,
 			Connected: endpointConnected(reachable, e.LastSeenAt, now),
 		})
 	}
@@ -85,7 +85,7 @@ type profileView struct {
 func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 	items := make([]profileView, 0, len(s.backend.Profiles))
 	for _, p := range s.backend.Profiles {
-		items = append(items, profileView{ID: p.ID, Title: p.Title, Description: p.Description, OS: p.OS, Limits: p.Limits})
+		items = append(items, profileView{ID: p.ID, Title: showText(p.Title), Description: showText(p.Description), OS: showText(p.OS), Limits: p.Limits})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -100,7 +100,18 @@ func (s *Server) listCollections(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "case")
 		return
 	}
+	for i := range list {
+		list[i] = shownCollection(list[i])
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+}
+
+func shownCollection(c ledger.Collection) ledger.Collection {
+	c.EndpointHostname = showText(c.EndpointHostname)
+	c.Message = showText(c.Message)
+	c.RequestedBy = showText(c.RequestedBy)
+	c.Limits = shownJSON(c.Limits)
+	return c
 }
 
 func (s *Server) createCollection(w http.ResponseWriter, r *http.Request) {
@@ -160,14 +171,14 @@ func (s *Server) createCollection(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, collection)
+	writeJSON(w, status, shownCollection(collection))
 }
 
 func osName(os string) string {
 	if os == "" {
 		return "an unknown system"
 	}
-	return os
+	return showText(os)
 }
 
 func (s *Server) cancelCollection(w http.ResponseWriter, r *http.Request) {
@@ -189,5 +200,5 @@ func (s *Server) cancelCollection(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "collection")
 		return
 	}
-	writeJSON(w, http.StatusOK, collection)
+	writeJSON(w, http.StatusOK, shownCollection(collection))
 }

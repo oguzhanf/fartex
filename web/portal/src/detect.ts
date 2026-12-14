@@ -1,6 +1,6 @@
 /**
  * Words and small rules for detection results: the analysis pill of an evidence item, the first
- * line of a finding, rule credits, links, and the plain words of the activity edges.
+ * line of a finding, rule credits, and the plain words of the activity edges.
  * Text that comes from the server and from evidence is shown through `showText`.
  */
 import type { Analysis, EvidenceItem } from "./api";
@@ -38,19 +38,6 @@ export function analysisInfo(a: Analysis | undefined | null): ToneInfo | null {
 export function canAnalyseAgain(e: EvidenceItem): boolean {
   if (!e.event_log || !e.analysis) return false;
   return ["not_analysed", "done", "partial", "failed"].includes(e.analysis.status);
-}
-
-/** The address as the browser reads it, when it is an http or https address without credentials. Else null. */
-export function safeLink(raw: string): string | null {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  if (u.hostname === "" || u.username !== "" || u.password !== "") return null;
-  return u.href;
 }
 
 /** The credit that the Sigma licence asks for. The caller shows it through `Safe`. */

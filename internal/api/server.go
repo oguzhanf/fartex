@@ -273,5 +273,5 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 // writeError writes {"error": code, "message": plain words}. Every error
 // response of the API has this shape.
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"error": code, "message": message})
+	writeJSON(w, status, map[string]string{"error": code, "message": showText(message)})
 }

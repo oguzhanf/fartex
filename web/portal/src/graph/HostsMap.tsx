@@ -101,7 +101,7 @@ function LinkMap(p: Props & { w: number }) {
             >
               <title>{showText(`${n.label}: ${n.findings} findings, worst ${SEV_WORD[n.worst]}`)}</title>
               <circle cx={n.x} cy={n.y} r={on ? 8 : 6} fill={fill(n.worst)} />
-              <text x={n.x + dx} y={n.y + dy} textAnchor={anchor}>
+              <text x={n.x + dx} y={n.y + dy} textAnchor={anchor} unicodeBidi="isolate">
                 {showText(n.label, 28)}
               </text>
             </g>
@@ -132,7 +132,7 @@ function Mini({ rows, w, onOpenHost }: { rows: readonly HostRow[]; w: number; on
           const y = i * ROW + ROW / 2;
           return (
             <g key={r.id} className="hm-mini-row">
-              <text className="hm-label" x={left - 10} y={y + 4} textAnchor="end" onClick={() => onOpenHost(r.entityId)}>
+              <text className="hm-label" x={left - 10} y={y + 4} textAnchor="end" unicodeBidi="isolate" onClick={() => onOpenHost(r.entityId)}>
                 {showText(r.label, 26)}
               </text>
               <line x1={left} x2={left + track} y1={y} y2={y} className="hm-axis" />

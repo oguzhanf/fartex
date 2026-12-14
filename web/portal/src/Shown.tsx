@@ -23,7 +23,7 @@ export function Parts({ parts }: { parts: readonly TextPart[] }) {
   );
 }
 
-/** A string from evidence, cut to `max` characters when given, with each escape as a token. */
+/** A bounded detail string from evidence, with each escape as a token. */
 export function Shown({ text, max }: { text: string; max?: number }) {
   return <Parts parts={showParts(text, max)} />;
 }

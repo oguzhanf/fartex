@@ -3,7 +3,7 @@ import type { TimelineItem } from "../api";
 import { DataTable } from "../tables/DataTable";
 import { ErrorLine } from "../ui";
 import { timelineColumns } from "./tables";
-import { timelineRowText as rowText } from "./timelineText";
+import { timelineRowText } from "./timelineText";
 import type { TimelineData } from "./useTimeline";
 import { TIMELINE_MAX_ROWS } from "./useTimeline";
 
@@ -25,7 +25,7 @@ export function TimelinePanel({ timeline, onSelectFinding }: { timeline: Timelin
       rows={timeline.rows}
       columns={columns}
       rowKey={rowKey}
-      text={rowText}
+      text={timelineRowText}
       selectedKey={null}
       onSelect={timeline.rows ? onRow : noSelect}
       error={

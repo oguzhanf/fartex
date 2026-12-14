@@ -104,10 +104,15 @@ func (s *Server) getGraph(w http.ResponseWriter, r *http.Request) {
 			doc.Nodes[i].Host.Display = showText(doc.Nodes[i].Host.Display)
 		}
 		doc.Nodes[i].Message = showText(doc.Nodes[i].Message)
+		doc.Nodes[i].OS = showText(doc.Nodes[i].OS)
+		doc.Nodes[i].Attrs = shownJSON(doc.Nodes[i].Attrs)
 		if doc.Nodes[i].Kind == ledger.NodeEndpoint && doc.Nodes[i].LastSeen != nil {
 			connected := endpointConnected(reachable, *doc.Nodes[i].LastSeen, now)
 			doc.Nodes[i].Connected = &connected
 		}
+	}
+	for i := range doc.Edges {
+		doc.Edges[i].Role = showText(doc.Edges[i].Role)
 	}
 	header.Set("ETag", tag)
 	header.Set("Content-Type", "application/json")

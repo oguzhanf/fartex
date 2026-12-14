@@ -31,7 +31,7 @@ export function Time({ iso, relative = true }: { iso: string | null | undefined;
   );
 }
 
-/** Text that came from evidence or a user. Always passes through showText. */
+/** Bounded evidence text with an isolated direction and a separately bounded tooltip. */
 export function Safe({ text, max, className }: { text: string; max?: number; className?: string }) {
   return (
     <bdi className={className} title={showText(text)}>
@@ -88,7 +88,7 @@ export function ErrorLine({ message, onRetry }: { message: string; onRetry?: () 
       <span className="error-glyph" aria-hidden="true">
         ▲
       </span>
-      <span>{showText(message)}</span>
+      <bdi><Shown text={message} max={512} /></bdi>
       {onRetry && (
         <button type="button" onClick={onRetry}>
           Try again

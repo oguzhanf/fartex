@@ -77,14 +77,14 @@ const Card = memo(function Card({ n, x, y, mode, selected, dim, fresh, level, ta
             <Icon name={KIND_ICON[n.kind]} size={compact ? 12 : 16} />
           </span>
           {compact ? (
-            <span className="gcard-name">
+            <bdi className="gcard-name">
               <Parts parts={compactParts(n, level)} />
-            </span>
+            </bdi>
           ) : (
             <span className="gcard-body">
-              <span className="gcard-name">
+              <bdi className="gcard-name">
                 <Parts parts={labelParts(n)} />
-              </span>
+              </bdi>
               <span className="gcard-sub">
                 {c.pill && <StatusPill compact info={c.pill} />}
                 {c.fact && <span className="gcard-fact">{c.fact}</span>}
@@ -120,9 +120,9 @@ const Card = memo(function Card({ n, x, y, mode, selected, dim, fresh, level, ta
       </span>
       {compact ? (
         <>
-          <span className="gcard-name">
+          <bdi className="gcard-name">
             <Parts parts={compactParts(n, level)} />
-          </span>
+          </bdi>
           {glyph && (
             <span className="gcard-glyph" aria-hidden="true">
               {glyph}
@@ -131,9 +131,9 @@ const Card = memo(function Card({ n, x, y, mode, selected, dim, fresh, level, ta
         </>
       ) : (
         <span className="gcard-body">
-          <span className="gcard-name">
+          <bdi className="gcard-name">
             <Parts parts={labelParts(n)} />
-          </span>
+          </bdi>
           <span className="gcard-sub">
             {c.pill && <StatusPill compact info={c.pill} />}
             {c.fact && <span className={c.mono ? "gcard-fact mono" : "gcard-fact"}>{c.fact}</span>}

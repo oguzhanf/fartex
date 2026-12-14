@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ const (
 )
 
 var kindPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var caseRefPattern = regexp.MustCompile(`^C-[0-9]{1,20}$`)
 
 func (s *Server) evidenceReady(w http.ResponseWriter) bool {
 	if !s.ledgerReady(w) {
@@ -76,12 +78,10 @@ func (s *Server) listEvidence(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "case")
 		return
 	}
-	if registered {
-		for i := range views {
-			views[i].EvidenceItem = showReachCaseEvidence(views[i].EvidenceItem)
-			views[i].DisplayKind = showText(views[i].DisplayKind)
-			views[i].Analysis.Message = showText(views[i].Analysis.Message)
-		}
+	for i := range views {
+		views[i].EvidenceItem = shownEvidence(views[i].EvidenceItem)
+		views[i].DisplayKind = showText(views[i].DisplayKind)
+		views[i].Analysis.Message = showText(views[i].Analysis.Message)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": views})
 }
@@ -104,24 +104,17 @@ func (s *Server) getEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind, analysis := s.analysisOf(r.Context(), item)
-	if registered {
-		item, kind, analysis.Message = showReachCaseEvidence(item), showText(kind), showText(analysis.Message)
-	}
-	writeJSON(w, http.StatusOK, evidenceView{EvidenceItem: item, DisplayKind: kind, Analysis: analysis})
+	analysis.Message = showText(analysis.Message)
+	writeJSON(w, http.StatusOK, evidenceView{EvidenceItem: shownEvidence(item), DisplayKind: showText(kind), Analysis: analysis})
 }
 
-// Brokered originals are in a separate custody store and cannot be resolved
-// through these legacy evidence routes. Escape legacy metadata displayed with
-// the reach records of a registered case without changing the stored original.
-func showReachCaseEvidence(item ledger.EvidenceItem) ledger.EvidenceItem {
+// Project metadata after the case and evidence checks, leaving custody bytes
+// and the recorded filename available to the storage layer.
+func shownEvidence(item ledger.EvidenceItem) ledger.EvidenceItem {
 	item.OriginalName = showText(item.OriginalName)
 	item.Kind = showText(item.Kind)
 	item.AddedBy = showText(item.AddedBy)
-	if encoded, err := showInvestigationJSON(item.Source); err == nil {
-		item.Source = encoded
-	} else {
-		item.Source = json.RawMessage(`{}`)
-	}
+	item.Source = shownJSON(item.Source)
 	return item
 }
 
@@ -159,6 +152,13 @@ func (s *Server) getCustody(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "evidence item")
 		return
 	}
+	projected := false
+	for i := range report.Entries {
+		entry := &report.Entries[i]
+		actor, detail := showText(entry.Actor), shownJSON(entry.Detail)
+		projected = projected || actor != entry.Actor || !bytes.Equal(detail, entry.Detail)
+		entry.Actor, entry.Detail = actor, detail
+	}
 	// chain_valid false means the record is inconsistent. True means no
 	// inconsistency was found; it does not prove the record was never rewritten
 	// by someone who controls the database. file_verified_at is when the stored
@@ -168,6 +168,7 @@ func (s *Server) getCustody(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":                 report.Entries,
 		"chain_valid":           report.ChainValid,
+		"display_projected":     projected,
 		"legacy":                report.Legacy,
 		"file_verified_at":      report.FileVerifiedAt,
 		"file_verify_failed_at": report.FileVerifyFailedAt,
@@ -322,13 +323,11 @@ func (s *Server) storeUploadedFile(w http.ResponseWriter, r *http.Request, caseI
 		status = http.StatusOK
 	}
 	kind, analysis := s.analysisOf(ctx, item)
-	if registered {
-		if !s.reachEvidenceVisible(w, ctx, item) {
-			return
-		}
-		item, kind, analysis.Message = showReachCaseEvidence(item), showText(kind), showText(analysis.Message)
+	if registered && !s.reachEvidenceVisible(w, ctx, item) {
+		return
 	}
-	writeJSON(w, status, evidenceResponse{EvidenceItem: item, DisplayKind: kind, Analysis: analysis, Duplicate: !created})
+	analysis.Message = showText(analysis.Message)
+	writeJSON(w, status, evidenceResponse{EvidenceItem: shownEvidence(item), DisplayKind: showText(kind), Analysis: analysis, Duplicate: !created})
 }
 
 // rawFileName returns the filename exactly as the client sent it. It does not
@@ -410,13 +409,12 @@ func (s *Server) getEvidenceContent(w http.ResponseWriter, r *http.Request) {
 	defer content.Close()
 	size := content.Size()
 
-	header := w.Header()
-	header.Set("Content-Type", "application/octet-stream")
-	header.Set("Content-Disposition", `attachment; filename="`+caseRow.Ref+"-"+item.SHA256[:12]+`.bin"`)
-	header.Set("X-Content-Type-Options", "nosniff")
-	header.Set("X-Fartex-SHA256", item.SHA256)
-	header.Set("Cache-Control", "no-store")
-	header.Set("Content-Length", strconv.FormatInt(size, 10))
+	name := "evidence-" + id + ".bin"
+	if caseRefPattern.MatchString(caseRow.Ref) && evidence.ValidHash(item.SHA256) {
+		name = caseRow.Ref + "-" + item.SHA256[:12] + ".bin"
+	}
+	setAttachmentHeaders(w.Header(), name, size)
+	w.Header().Set("X-Fartex-SHA256", item.SHA256)
 	w.WriteHeader(http.StatusOK)
 
 	sent, err := sendHeldBack(w, content, size)
@@ -435,6 +433,15 @@ func (s *Server) getEvidenceContent(w http.ResponseWriter, r *http.Request) {
 		s.recordRead(id, actor, map[string]any{"outcome": "read_error", "size_bytes": size, "bytes_sent": sent, "sha256": item.SHA256})
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// name is generated from validated IDs or a generated case reference and hash.
+func setAttachmentHeaders(header http.Header, name string, size int64) {
+	header.Set("Content-Type", "application/octet-stream")
+	header.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Cache-Control", "no-store")
+	header.Set("Content-Length", strconv.FormatInt(size, 10))
 }
 
 // sendHeldBack copies src to w in chunks. It sends a chunk only after it has

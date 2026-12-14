@@ -59,8 +59,8 @@ describe("showText", () => {
     expect(showParts("")).toEqual([]);
     expect(showParts("plain")).toEqual([{ text: "plain" }]);
     expect(showParts("x\u200B\u200By")).toEqual([{ text: "x" }, { esc: "U+200B" }, { esc: "U+200B" }, { text: "y" }]);
-    expect(showParts("a".repeat(10), 4)).toEqual([{ text: "aaaa… (6 more)" }]);
-    expect(showParts("ab\u202Ecd", 3)).toEqual([{ text: "ab" }, { esc: "U+202E" }, { text: "… (2 more)" }]);
+    expect(showParts("a".repeat(10), 4)).toEqual([{ text: "aaaa…" }]);
+    expect(showParts("ab\u202Ecd", 3)).toEqual([{ text: "ab" }, { esc: "U+202E" }, { text: "…" }]);
     expect(showParts("a\u{E0041}")).toEqual([{ text: "a" }, { esc: "U+E0041" }]);
   });
 
@@ -78,16 +78,15 @@ describe("showText", () => {
     expect(showText("../../etc/passwd")).toBe("../../etc/passwd");
   });
 
-  it("does not shorten a long name by default", () => {
+  it("bounds plain labels by default", () => {
     const long = "a".repeat(5000);
-    expect(showText(long)).toBe(long);
+    expect(showText(long)).toBe("a".repeat(512) + "…");
   });
 
-  it("shortens to a limit by code point and says how much was cut", () => {
+  it("shortens to a limit by code point and marks the cut", () => {
     const long = "a".repeat(300);
     const out = showText(long, 100);
-    expect(out.startsWith("a".repeat(100))).toBe(true);
-    expect(out).toContain("200 more");
+    expect(out).toBe("a".repeat(100) + "…");
     const emoji = "\u{1F600}".repeat(10);
     expect(showText(emoji, 4).startsWith("\u{1F600}".repeat(4))).toBe(true);
   });

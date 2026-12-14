@@ -56,8 +56,8 @@ type reachTargetView struct {
 func showReachTarget(scope reach.Scope) reachTargetView {
 	t := scope.Target
 	return reachTargetView{
-		TargetID: showText(t.ID), TargetRevision: t.Revision,
-		ProfileID: showText(t.ProfileID), ProfileRevision: t.ProfileRevision, PolicyRevision: scope.PolicyRevision,
+		TargetID: t.ID, TargetRevision: t.Revision,
+		ProfileID: t.ProfileID, ProfileRevision: t.ProfileRevision, PolicyRevision: scope.PolicyRevision,
 		Operation: showText(t.Operation), Purpose: showText(t.Purpose), Source: showText(t.Source), Boundary: showText(t.Boundary),
 		WindowStart: scope.WindowStart.UTC(), WindowEnd: scope.WindowEnd.UTC(), ExpiresAt: scope.ExpiresAt.UTC(), Limits: scope.Limits,
 	}

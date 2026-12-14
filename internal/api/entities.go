@@ -101,6 +101,7 @@ func (s *Server) getEntity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entity.Display = showText(entity.Display)
+	entity.Attrs = shownJSON(entity.Attrs)
 	response := entityResponse{EntityDetail: entity,
 		Findings:   entityFindingsPage{Items: findings, Total: totalFindings},
 		Neighbours: entityNeighboursPage{Items: neighbours, Total: totalNeighbours}}

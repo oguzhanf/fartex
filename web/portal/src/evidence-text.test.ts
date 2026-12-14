@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 // included. This test reads the portal's own sources and holds that line: an
 // attribute that shows text to a person or to a screen reader is either fixed
 // text or a call to showText.
-const sources = import.meta.glob("./**/*.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const allSources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./fixtures.ts"], {
+const sources = import.meta.glob(["./**/*.tsx", "!./**/*.test.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const allSources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./**/*.test.tsx", "!./fixtures.ts"], {
   query: "?raw",
   import: "default",
   eager: true,
@@ -46,13 +46,11 @@ describe("evidence-derived text in the portal sources", () => {
     expect(files.some(([f]) => f.endsWith("/workspace/TimelinePanel.tsx"))).toBe(true);
   });
 
-  it("gives an address to the browser only as a safeLink result or as an address of the portal", () => {
-    // Everything that is not a plain string goes through one of these, so text from evidence or a rule can not become a link.
-    const INTERNAL = /^(api\.contentUrl\(|sectionHref\(|caseHref\(|safeLink\()/;
+  it("gives the browser links only to project routes", () => {
+    const INTERNAL = /^(api\.contentUrl\(item\.id\)|sectionHref\(|caseHref\()/;
     const bad: string[] = [];
     for (const [file, source] of files) {
       for (const expr of expressions(source, "href")) {
-        // "safeLink(u) ?? undefined" is the shape of a link that was checked.
         const ok = INTERNAL.test(expr) || (file.endsWith("/shell/Rail.tsx") && expr === "href");
         if (!ok) bad.push(`${file}: href={${expr}}`);
       }
@@ -63,13 +61,12 @@ describe("evidence-derived text in the portal sources", () => {
     expect(bad).toEqual([]);
   });
 
-  it("checks a link with safeLink in the same expression that uses it", () => {
+  it("renders rule references as inert evidence text", () => {
     const f = files.find(([n]) => n.endsWith("/workspace/FindingInspector.tsx"));
     expect(f).toBeDefined();
     const src = f![1];
-    expect(src).toContain("safeLink(");
-    expect(src).toContain('rel="noopener noreferrer"');
-    expect(src).toContain('target="_blank"');
+    expect(src).toContain("<Safe text={u} max={120} />");
+    expect(src).not.toMatch(/<a\b|safeLink\(/);
   });
 
   it("never sets inner HTML", () => {

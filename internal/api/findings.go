@@ -63,10 +63,10 @@ func parseMicro(text string) (time.Time, bool) {
 	return time.UnixMicro(n).UTC(), true
 }
 
-// showText is a value from an event or a rule as a reader sees it: control
-// characters, direction controls and zero-width characters are written out as
-// visible text. The stored value stays raw.
-func showText(s string) string { return safetext.Escape(safetext.Clean(s, 1<<20), true) }
+const maxDisplayText = 4096
+
+// showText preserves the legacy string shape with bounded, visible escapes.
+func showText(s string) string { return safetext.Show(s, maxDisplayText) }
 
 func showTextPtr(s *string) *string {
 	if s == nil {
@@ -79,13 +79,11 @@ func showTextPtr(s *string) *string {
 // cleanFields keeps what a reader may see of an event: the allow-listed fields,
 // as text, each cut and escaped. Whatever else a row holds stays in the ledger.
 func cleanFields(fields map[string]any) map[string]any {
-	out := make(map[string]any, len(fields))
-	for name, value := range fields {
-		text, ok := value.(string)
-		if !ok || !normalize.Allowed(name) {
-			continue
+	out := make(map[string]any, min(len(fields), len(normalize.AllowedFields)))
+	for _, name := range normalize.AllowedFields {
+		if text, ok := fields[name].(string); ok {
+			out[name] = safetext.Show(text, normalize.MaxFieldBytes)
 		}
-		out[name] = safetext.Escape(safetext.Clean(text, normalize.MaxFieldBytes), true)
 	}
 	return out
 }
@@ -164,14 +162,33 @@ func (s *Server) listFindings(w http.ResponseWriter, r *http.Request) {
 }
 
 type occurrencePage struct {
-	Items      []ledger.Occurrence `json:"items"`
-	NextCursor *string             `json:"next_cursor"`
+	Items      []occurrenceView `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type occurrenceView struct {
+	ledger.Occurrence
+	DisplayFields map[string]safetext.Text `json:"display_fields,omitempty"`
 }
 
 func occurrencePageOf(findingID string, items []ledger.Occurrence, more bool) occurrencePage {
-	page := occurrencePage{Items: items}
-	for i := range page.Items {
-		showOccurrence(&page.Items[i])
+	page := occurrencePage{Items: make([]occurrenceView, len(items))}
+	for i, item := range items {
+		rawFields := item.Fields
+		showOccurrence(&item)
+		view := occurrenceView{Occurrence: item}
+		for name, legacy := range item.Fields {
+			raw := rawFields[name].(string)
+			if legacy == raw {
+				continue
+			}
+			text, _ := safetext.Project(raw, maxDisplayText, normalize.MaxFieldBytes)
+			if view.DisplayFields == nil {
+				view.DisplayFields = make(map[string]safetext.Text)
+			}
+			view.DisplayFields[name] = text
+		}
+		page.Items[i] = view
 	}
 	if more && len(items) > 0 {
 		c := encodeCursor(findingID, strconv.FormatInt(items[len(items)-1].ID, 10))
@@ -218,6 +235,9 @@ func (s *Server) getFinding(w http.ResponseWriter, r *http.Request) {
 	showFinding(&detail.FindingView)
 	for i := range detail.RuleAuthors {
 		detail.RuleAuthors[i] = showText(detail.RuleAuthors[i])
+	}
+	for i := range detail.RuleReferences {
+		detail.RuleReferences[i] = showText(detail.RuleReferences[i])
 	}
 	for i := range detail.Entities {
 		detail.Entities[i].Display = showText(detail.Entities[i].Display)

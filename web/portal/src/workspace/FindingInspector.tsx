@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Selection } from "../activity";
 import { api, type Finding, type FindingDetail, type Occurrence } from "../api";
-import { findingLead, plural, ruleCredit, safeLink } from "../detect";
+import { findingLead, plural, ruleCredit } from "../detect";
 import { isEntityKind, nodeId } from "../graph/model";
 import { Icon } from "../Icons";
+import { Parts } from "../Shown";
 import { StatusPill } from "../StatusPill";
+import { cutParts, partsToText, showText, type ProjectedText } from "../text";
 import { certaintyTone, severityTone } from "../tone";
 import { ErrorLine, RefChip, Safe, Skeleton, Time } from "../ui";
 import { EventTimeCell, HOST_MISMATCH_WORDS, HostMismatchMark, Section } from "../uiWork";
@@ -37,7 +39,15 @@ function Chips({ items }: { items: readonly string[] }) {
   );
 }
 
-function OccurrenceRows({ rows }: { rows: readonly Occurrence[] }) {
+function ProjectedField({ text }: { text: ProjectedText }) {
+  return (
+    <bdi title={showText(partsToText(cutParts(text.parts, 512)))}>
+      <Parts parts={cutParts(text.parts, 300)} />
+    </bdi>
+  );
+}
+
+export function OccurrenceRows({ rows }: { rows: readonly Occurrence[] }) {
   return (
     <table className="mini occurrences">
       <thead>
@@ -64,22 +74,23 @@ function OccurrenceRows({ rows }: { rows: readonly Occurrence[] }) {
                 <Safe text={o.channel} max={60} />
               </td>
               <td className="num mono">{o.event_id ?? ""}</td>
-              <td className="num mono">{recordIdOf(o)}</td>
+              <td className="num mono"><Safe text={recordIdOf(o)} max={40} /></td>
             </tr>
             {fields.length > 0 && (
               <tr className="fields-row">
                 <td colSpan={4}>
                   <dl className="kv">
-                    {fields.map(([k, v]) => (
-                      <div key={k}>
-                        <dt>
-                          <Safe text={k} max={40} />
-                        </dt>
-                        <dd className="mono">
-                          <Safe text={String(v)} max={300} />
-                        </dd>
-                      </div>
-                    ))}
+                    {fields.map(([k, v]) => {
+                      const projected = o.display_fields?.[k];
+                      return (
+                        <div key={k}>
+                          <dt><Safe text={k} max={40} /></dt>
+                          <dd className="mono">
+                            {projected ? <ProjectedField text={projected} /> : <Safe text={String(v)} max={300} />}
+                          </dd>
+                        </div>
+                      );
+                    })}
                   </dl>
                 </td>
               </tr>
@@ -247,13 +258,7 @@ export function FindingInspector({ id, data, onSelect, onClose, onShowInGraph }:
             <ul className="refs">
               {refs.map((u) => (
                 <li key={u}>
-                  {safeLink(u) !== null ? (
-                    <a href={safeLink(u) ?? undefined} rel="noopener noreferrer" target="_blank">
-                      <Safe text={u} max={120} />
-                    </a>
-                  ) : (
-                    <Safe text={u} max={120} />
-                  )}
+                  <Safe text={u} max={120} />
                 </li>
               ))}
             </ul>

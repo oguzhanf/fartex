@@ -36,20 +36,21 @@ export function HostMismatchMark() {
   );
 }
 
-/** Copy a value and say so in the status strip. */
-export function CopyButton({ text, what }: { text: string; what: string }) {
+/** Copy the exact SHA-256 and confirm it in the status strip. */
+export function CopyHashButton({ hash, what }: { hash: string; what: string }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  if (hash.length !== 64 || !/^[0-9a-f]+$/i.test(hash)) return null;
   return (
     <button
       type="button"
       className="icon-btn small"
-      aria-label={`Copy ${showText(what)}`}
-      title={`Copy ${showText(what)}`}
+      aria-label={showText(`Copy ${what}`)}
+      title={showText(`Copy ${what}`)}
       onClick={(e) => {
         e.stopPropagation();
-        void copyText(text).then((ok) => {
+        void copyText(hash).then((ok) => {
           notify(ok ? `Copied ${showText(what, 60)}` : "The browser did not allow copying. Select the text and copy it by hand.");
           setDone(ok);
           clearTimeout(timer.current);
@@ -67,7 +68,7 @@ export function HashChip({ hash, name }: { hash: string; name?: string }) {
   return (
     <span className="chip mono hash" title={showText(hash)}>
       <span>{showText(hash.slice(0, 16))}</span>
-      <CopyButton text={hash} what={name ? `SHA-256 of ${name}` : "SHA-256"} />
+      <CopyHashButton hash={hash} what={name ? `SHA-256 of ${name}` : "SHA-256"} />
     </span>
   );
 }

@@ -5,25 +5,14 @@
  * HTML; these make invisible and reordering characters visible.
  */
 
-function isInvisible(cp: number): boolean {
-  return (
-    cp < 0x20 ||
-    (cp >= 0x7f && cp <= 0x9f) ||
-    cp === 0xad ||
-    cp === 0x61c ||
-    cp === 0x180e ||
-    (cp >= 0x200b && cp <= 0x200f) ||
-    (cp >= 0x2028 && cp <= 0x202e) ||
-    (cp >= 0x2060 && cp <= 0x206f) ||
-    (cp >= 0xd800 && cp <= 0xdfff) ||
-    cp === 0xfeff ||
-    (cp >= 0xfff9 && cp <= 0xfffb) ||
-    (cp >= 0xe0000 && cp <= 0xe007f)
-  );
-}
+// Keep the reviewed controls in sync with internal/safetext and the shared fixture.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const DETAIL_LIMIT = 4096;
+const ATTRIBUTE_LIMIT = 512;
 
 /** A piece of shown text: ordinary text, or an escape token such as `U+202E` for a character that is made visible. */
 export type TextPart = { text: string } | { esc: string };
+export type ProjectedText = { parts: readonly TextPart[]; truncated: boolean };
 
 const tokenOf = (cp: number): string => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 
@@ -33,25 +22,21 @@ const tokenOf = (cp: number): string => `U+${cp.toString(16).toUpperCase().padSt
  * escape is a part of its own (a `<span class="esc">`), text that only looks like one, such as `\u202E` or `[U+202E]`,
  * stays plain text. With `max`, the text is cut at that many characters and the cut is stated, as plain text.
  */
-export function showParts(s: string, max?: number): TextPart[] {
-  const chars = Array.from(s);
-  let cut = 0;
-  let list = chars;
-  if (max !== undefined && chars.length > max) {
-    cut = chars.length - max;
-    list = chars.slice(0, max);
-  }
+export function showParts(s: string, max = DETAIL_LIMIT): TextPart[] {
+  let remaining = Math.min(max, DETAIL_LIMIT);
   const out: TextPart[] = [];
   let run = "";
-  for (const ch of list) {
-    const cp = ch.codePointAt(0)!;
-    if (isInvisible(cp)) {
+  for (const ch of s) {
+    if (remaining-- <= 0) {
+      run += "…";
+      break;
+    }
+    if (INVISIBLE.test(ch)) {
       if (run !== "") out.push({ text: run });
       run = "";
-      out.push({ esc: tokenOf(cp) });
+      out.push({ esc: tokenOf(ch.codePointAt(0)!) });
     } else run += ch;
   }
-  if (cut > 0) run += `… (${cut} more)`;
   if (run !== "") out.push({ text: run });
   return out;
 }
@@ -60,6 +45,30 @@ export function showParts(s: string, max?: number): TextPart[] {
 export function partsToText(parts: readonly TextPart[]): string {
   let out = "";
   for (const p of parts) out += "esc" in p ? `[${p.esc}]` : p.text;
+  return out;
+}
+
+/** Cut already projected text without splitting a character or an escape. */
+export function cutParts(parts: readonly TextPart[], max: number): TextPart[] {
+  const out: TextPart[] = [];
+  let room = max;
+  for (const part of parts) {
+    if ("esc" in part) {
+      if (room === 0) return [...out, { text: "…" }];
+      out.push(part);
+      room -= 1;
+      continue;
+    }
+    let end = 0;
+    let beforeLast = 0;
+    for (const ch of part.text) {
+      if (room === 0) return [...out, { text: part.text.slice(0, beforeLast) + "…" }];
+      beforeLast = end;
+      end += ch.length;
+      room -= 1;
+    }
+    out.push(part);
+  }
   return out;
 }
 
@@ -84,7 +93,7 @@ export function concatParts(...pieces: readonly (string | readonly TextPart[])[]
  * the escapes are written in brackets, `evil[U+202E]txt`. Never put this in a card or a list as the text of a
  * name: there the parts (`showParts`, or the `Safe` component) show each escape as a token that typed text cannot imitate.
  */
-export function showText(s: string, max?: number): string {
+export function showText(s: string, max = ATTRIBUTE_LIMIT): string {
   return partsToText(showParts(s, max));
 }
 

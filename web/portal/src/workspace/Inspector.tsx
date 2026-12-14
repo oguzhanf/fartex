@@ -25,7 +25,7 @@ import {
   severityTone,
 } from "../tone";
 import { ErrorLine, RefChip, Safe, Skeleton, Time, useNow } from "../ui";
-import { CopyButton, Section } from "../uiWork";
+import { CopyHashButton, Section } from "../uiWork";
 import { analysisInfo, canAnalyseAgain } from "../detect";
 import { isEntityKind } from "../graph/model";
 import { notify } from "../shellStore";
@@ -145,7 +145,7 @@ function EvidenceView({ item, data, onSelect, onClose }: { item: EvidenceItem; d
               <Safe text={item.original_name} />
             </Prop>
             <Prop name="SHA-256">
-              <span className="mono wrap"><Safe text={item.sha256} /></span> <CopyButton text={item.sha256} what={`SHA-256 of ${item.original_name}`} />
+              <span className="mono wrap"><Safe text={item.sha256} /></span> <CopyHashButton hash={item.sha256} what={`SHA-256 of ${item.original_name}`} />
             </Prop>
             <Prop name="Size">
               {formatBytes(item.size_bytes)} <span className="muted mono">({item.size_bytes} bytes)</span>

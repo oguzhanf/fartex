@@ -50,7 +50,7 @@ func writeLedgerError(w http.ResponseWriter, err error, what string) {
 		writeNotFound(w, what)
 		return
 	}
-	log.Printf("ledger error: %v", err)
+	log.Printf("ledger error: %s", showText(err.Error()))
 	writeError(w, http.StatusInternalServerError, "internal",
 		"Fartex could not read or write the ledger. Check that the database is running and try again.")
 }
@@ -63,6 +63,9 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeLedgerError(w, err, "case")
 		return
+	}
+	for i := range cases {
+		cases[i] = shownCase(cases[i])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": cases})
 }
@@ -90,7 +93,13 @@ func (s *Server) createCase(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "case")
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, shownCase(created))
+}
+
+func shownCase(c ledger.Case) ledger.Case {
+	c.Title = showText(c.Title)
+	c.CreatedByName = showText(c.CreatedByName)
+	return c
 }
 
 // cleanTitle trims a case title and checks it: 1 to 200 characters, valid text,
@@ -118,5 +127,5 @@ func (s *Server) getCase(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "case")
 		return
 	}
-	writeJSON(w, http.StatusOK, found)
+	writeJSON(w, http.StatusOK, shownCase(found))
 }

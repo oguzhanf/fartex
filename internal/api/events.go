@@ -180,6 +180,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {
 	if !strings.HasPrefix(event.Type, "reach.") {
+		if !publicCaseEvent(event.Type) {
+			return "", nil, nil
+		}
 		if registered {
 			var reference struct {
 				EvidenceID string `json:"evidence_id"`
@@ -190,11 +193,12 @@ func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, a
 					return "", nil, err
 				}
 			}
-			data, err := showInvestigationJSON(event.Payload)
-			return event.Type, data, err
 		}
 		data, err := caseEventData(event)
-		return event.Type, data, err
+		if err != nil {
+			return "", nil, nil
+		}
+		return event.Type, data, nil
 	}
 	var receipt struct {
 		RequestID    string `json:"request_id"`
@@ -246,20 +250,23 @@ func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, a
 	return "reach.updated", data, err
 }
 
-func caseEventData(event ledger.CaseEvent) ([]byte, error) {
-	switch event.Type {
-	case ledger.EventAgentStep, ledger.EventAgentRun, ledger.EventAgentNote:
-		// Investigation event payloads are JSON written by the agent role.
-		// Escape every string and key as in the REST trace view.
-		return showInvestigationJSON(event.Payload)
+func publicCaseEvent(kind string) bool {
+	switch kind {
+	case "case.created", "evidence.added", "custody.added", "collection.updated", "detection.updated",
+		"finding.recorded", "finding.updated", "graph.updated", ledger.EventAgentStep, ledger.EventAgentRun, ledger.EventAgentNote:
+		return true
 	default:
-		return json.Marshal(event.Payload)
+		return false
 	}
+}
+
+func caseEventData(event ledger.CaseEvent) ([]byte, error) {
+	return showInvestigationJSON(event.Payload)
 }
 
 func logStreamError(err error) {
 	if err != nil && !errors.Is(err, errClientGone) && !errors.Is(err, context.Canceled) {
-		log.Printf("event stream ended: %v", err)
+		log.Printf("event stream ended: %s", showText(err.Error()))
 	}
 }
 

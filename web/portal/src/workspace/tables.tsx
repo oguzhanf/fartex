@@ -140,7 +140,7 @@ export function timelineColumns(ctx: TimelineContext): Column<TimelineItem>[] {
     { key: "host", header: "Host", width: 170, min: 140, priority: 6, sort: (r) => hostText(r) ?? "", render: (r) => { const h = hostText(r); return h ? <Safe text={h} max={60} /> : <span className="muted">none</span>; } },
     { key: "channel", header: "Channel", width: 200, min: 100, priority: 4, sort: (r) => r.channel, render: (r) => <Safe text={r.channel} max={60} /> },
     { key: "event", header: "Event id", width: 80, min: 60, priority: 5, align: "right", sort: (r) => r.event_id, render: (r) => <span className="mono">{r.event_id ?? ""}</span> },
-    { key: "record", header: "Record id", width: 130, min: 110, priority: 3, align: "right", sort: (r) => r.record_id, render: (r) => <span className="mono">{recordIdOf(r)}</span> },
+    { key: "record", header: "Record id", width: 130, min: 110, priority: 3, align: "right", sort: (r) => r.record_id, render: (r) => <Safe className="mono" text={recordIdOf(r)} max={40} /> },
   ];
 }
 
@@ -198,7 +198,7 @@ export function endpointColumns(collections: Collection[]): Column<Endpoint>[] {
 export function activityColumns(): Column<ActivityRow>[] {
   return [
     { key: "at", header: "When (UTC)", width: 232, min: 232, priority: 9, sort: (r) => time(r.at), render: (r) => <Time iso={r.at} /> },
-    { key: "text", header: "What happened", width: 520, min: 220, priority: 10, sort: (r) => r.text, render: (r) => <span><Parts parts={r.parts} /></span> },
+    { key: "text", header: "What happened", width: 520, min: 220, priority: 10, sort: (r) => r.text, render: (r) => <bdi><Parts parts={r.parts} /></bdi> },
     { key: "state", header: "State", width: 150, min: 140, priority: 5, render: (r) => (r.tone.label ? <StatusPill info={r.tone} /> : null) },
   ];
 }

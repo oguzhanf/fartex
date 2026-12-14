@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/safetext"
 )
 
 var (
@@ -23,6 +24,9 @@ var (
 const (
 	maxRunDetailNotes        = 500
 	maxShownStepPayloadBytes = 32 << 10
+	maxShownPayloadBytes     = 64 << 10
+	maxShownPayloadDepth     = 16
+	maxShownPayloadValues    = 512
 )
 
 type investigationRun struct {
@@ -247,7 +251,7 @@ func investigationStepOf(step ledger.AgentStep) (investigationStep, error) {
 	view := investigationStep{AgentStep: step, PayloadBytes: len(step.Payload)}
 	view.Summary = showText(step.Summary)
 	if view.PayloadBytes > maxShownStepPayloadBytes {
-		encoded, err := json.Marshal(map[string]any{"truncated": true, "bytes": view.PayloadBytes})
+		encoded, err := truncatedPayload(view.PayloadBytes)
 		view.Payload = encoded
 		return view, err
 	}
@@ -260,13 +264,64 @@ func investigationStepOf(step ledger.AgentStep) (investigationStep, error) {
 }
 
 func showInvestigationJSON(raw json.RawMessage) ([]byte, error) {
+	if len(raw) > maxShownPayloadBytes {
+		return truncatedPayload(len(raw))
+	}
+	if !json.Valid(raw) {
+		return nil, errors.New("invalid display payload")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var payload any
 	if err := decoder.Decode(&payload); err != nil {
 		return nil, err
 	}
-	return json.Marshal(showInvestigationPayload(payload))
+	remaining := maxShownPayloadValues
+	if !boundedDisplayPayload(payload, 0, &remaining) {
+		return truncatedPayload(len(raw))
+	}
+	shown, err := json.Marshal(showInvestigationPayload(payload))
+	if len(shown) > maxShownPayloadBytes {
+		return truncatedPayload(len(raw))
+	}
+	return shown, err
+}
+
+func truncatedPayload(size int) ([]byte, error) {
+	return json.Marshal(map[string]any{"truncated": true, "bytes": size})
+}
+
+func boundedDisplayPayload(value any, depth int, remaining *int) bool {
+	if depth > maxShownPayloadDepth || *remaining == 0 {
+		return false
+	}
+	*remaining--
+	switch value := value.(type) {
+	case []any:
+		for _, item := range value {
+			if !boundedDisplayPayload(item, depth+1, remaining) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, item := range value {
+			if !boundedDisplayPayload(item, depth+1, remaining) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func shownJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	encoded, err := showInvestigationJSON(raw)
+	if err != nil {
+		return json.RawMessage(`{"unavailable":true}`)
+	}
+	return encoded
 }
 
 func showInvestigationPayload(value any) any {
@@ -280,7 +335,7 @@ func showInvestigationPayload(value any) any {
 	case map[string]any:
 		shown := make(map[string]any, len(value))
 		for _, key := range slices.Sorted(maps.Keys(value)) {
-			label := showText(key)
+			label := safetext.Show(key, 512)
 			// Keep both values if two keys become the same display text.
 			for _, exists := shown[label]; exists; _, exists = shown[label] {
 				label += " "

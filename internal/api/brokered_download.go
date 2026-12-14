@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
@@ -60,12 +59,8 @@ func (s *Server) getBrokeredContent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "integrity", "The original failed its custody integrity check.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", `attachment; filename="evidence-`+id+`.bin"`)
-	w.Header().Set("Cache-Control", "no-store")
+	setAttachmentHeaders(w.Header(), "evidence-"+id+".bin", content.Size())
 	w.Header().Set("Accept-Ranges", "none")
-	w.Header().Set("Content-Length", strconv.FormatInt(content.Size(), 10))
 	w.WriteHeader(http.StatusOK)
 	if _, err := sendHeldBack(w, content, content.Size()); err != nil && !errors.Is(err, errClientGone) {
 		panic(http.ErrAbortHandler)

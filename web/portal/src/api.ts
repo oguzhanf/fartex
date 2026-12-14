@@ -1,5 +1,6 @@
 /** Typed client for the fartex API. Same-origin, cookie session. */
 import { loadAllPages } from "./paging";
+import type { ProjectedText } from "./text";
 
 export interface Operator {
   id: string;
@@ -128,6 +129,7 @@ export interface Occurrence {
   happened_at: string | null;
   time_as_claimed?: string | null;
   fields: Record<string, string>;
+  display_fields?: Record<string, ProjectedText>;
 }
 export interface OccurrencePage {
   items: Occurrence[];
@@ -135,7 +137,7 @@ export interface OccurrencePage {
 }
 export interface FindingDetail extends Finding {
   rule_authors?: string[];
-  /** Only http and https links. The portal still checks. */
+  /** Rule reference addresses shown as plain text. */
   rule_references?: string[];
   entities?: { id: string; kind: string; display: string; role: string }[];
   hosts?: { id: string; display: string }[];

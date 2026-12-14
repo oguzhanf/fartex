@@ -1,7 +1,7 @@
 /** What a card says, in words, for a screen reader, and the icon and word of each kind. */
 import type { IconName } from "../Icons";
 import { TONE_GLYPH } from "../tone";
-import { partsToText, showParts, type TextPart } from "../text";
+import { cutParts, partsToText, showParts, type TextPart } from "../text";
 import { middleEllipsis, nameCut } from "./ellipsis";
 import { baseName, type GNode, type NodeKind } from "./model";
 
@@ -78,29 +78,6 @@ export function labelParts(n: GNode): TextPart[] {
 /** The name on a compact card, as parts: cut to what the width level has room for. */
 export function compactParts(n: GNode, level: number): TextPart[] {
   return n.parts ? cutParts(n.parts, nameBudget(level)) : showParts(nameCut(n.kind, baseOf(n), nameBudget(level)));
-}
-
-/** Parts cut to `max` characters at the end (an escape counts as one). Used for a group, whose words are made of parts already. */
-function cutParts(parts: readonly TextPart[], max: number): TextPart[] {
-  const out: TextPart[] = [];
-  let used = 0;
-  for (const p of parts) {
-    if ("esc" in p) {
-      if (used + 1 > max) return [...out, { text: "…" }];
-      out.push(p);
-      used += 1;
-      continue;
-    }
-    const chars = Array.from(p.text);
-    if (used + chars.length <= max) {
-      out.push(p);
-      used += chars.length;
-      continue;
-    }
-    const room = Math.max(0, max - used - 1);
-    return [...out, { text: chars.slice(0, room).join("") + "…" }];
-  }
-  return out;
 }
 
 /** The plain form of the compact name, for a test and a measure. */

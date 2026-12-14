@@ -40,9 +40,9 @@ func Cut(s string, max int) string {
 
 // Escape writes control characters as visible text, so they are never raw in a
 // key or a display and two names that differ in a hidden character stay apart.
-// With bidi set it also writes the direction controls and zero-width characters out.
+// With bidi set it also writes the reviewed format and invisible characters out.
 func Escape(s string, bidi bool) string {
-	return escape(s, func(r rune) bool { return bidi && IsBidi(r) })
+	return escape(s, func(r rune) bool { return bidi && invisible(r) })
 }
 
 // EscapeProse writes out controls and format characters in diagnostic prose.
@@ -74,8 +74,8 @@ func IsBidi(r rune) bool {
 }
 
 // Display is the form of a name that an analyst reads: escaped and bounded.
-func Display(s string) string { return Clean(Escape(s, true), MaxDisplayBytes) }
+func Display(s string) string { return Show(s, MaxDisplayBytes) }
 
-// Show is Escape with direction controls, cut to max bytes. It is for values
-// at the API boundary.
-func Show(s string, max int) string { return Clean(Escape(Clean(s, max*2+16), true), max*6+16) }
+// Show makes a legacy plain string safe to display within max encoded bytes.
+// Project carries the distinction between literal strings and escape tokens.
+func Show(s string, max int) string { return Terminal(s, max) }

@@ -535,6 +535,8 @@ export default function GraphView(p: GraphViewProps) {
         textCache.clear();
       }
       ctx.font = font;
+      ctx.direction = "ltr";
+      ctx.textAlign = "left";
       const measureText = (text: string) => {
         let t = textCache.get(text);
         if (!t) {

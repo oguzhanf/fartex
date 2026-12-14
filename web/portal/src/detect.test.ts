@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EvidenceItem } from "./api";
-import { analysisInfo, canAnalyseAgain, edgeWord, findingLead, plural, ruleCredit, safeLink } from "./detect";
+import { analysisInfo, canAnalyseAgain, edgeWord, findingLead, plural, ruleCredit } from "./detect";
 
 const ev = (extra: Partial<EvidenceItem>): EvidenceItem => ({
   id: "e1", case_id: "c", sha256: "0".repeat(64), size_bytes: 1, kind: "file", original_name: "x.evtx", source: null, added_at: "2026-12-12T08:00:00Z", added_by: "op", ...extra,
@@ -47,21 +47,6 @@ describe("canAnalyseAgain", () => {
     for (const s of ["queued", "running"]) expect(canAnalyseAgain(ev({ event_log: true, analysis: analysis(s) }))).toBe(false);
     expect(canAnalyseAgain(ev({ event_log: false, analysis: analysis("not_event_log") }))).toBe(false);
     expect(canAnalyseAgain(ev({}))).toBe(false);
-  });
-});
-
-describe("safeLink", () => {
-  it("lets http and https through", () => {
-    expect(safeLink("https://example.org/a?b=1")).toBe("https://example.org/a?b=1");
-    expect(safeLink("http://example.org")).toBe("http://example.org/");
-  });
-  it("refuses everything else, and what is not an address", () => {
-    for (const u of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "data:text/html,<b>", "file:///etc/passwd", "ftp://x.org", "//evil.example/x", "/relative", "vbscript:x", "", "not a url", "https:", "https://"]) {
-      expect(safeLink(u), u).toBeNull();
-    }
-  });
-  it("refuses an address that has a user name or a password in it", () => {
-    expect(safeLink("https://user:pw@example.org/")).toBeNull();
   });
 });
 

@@ -291,3 +291,22 @@ The resumed verification used a single reviewed checkout snapshot, one running c
 | `gofmt` on the four Task 1 Go files | Passed |
 
 Each module suite ran 45 package invocations, including six packages with no tests. The 15 skips in each suite were the optional kind, OpenSSH, Chainsaw and EVTX fixture tests and one script-mode test that needs the Git index. The Windows and Darwin checks were cross-vet runs. All `fxm3a` containers, images, networks and volumes were removed.
+
+### Task 7
+
+Task 7 uses the recommended hostile-text and CSV defaults provisionally while Task 0 awaits owner acceptance. The Go and portal projections share a synthetic control corpus. The Go projection distinguishes actual controls and invalid bytes from literal spellings, and both projections stop at their field limits. The CSV writer uses `Text: ` for every untrusted cell and reports the row or encoded-byte limit before emitting an oversized record.
+
+The API retains legacy string fields and adds typed display fields for affected occurrence values. Nested JSON is capped at 64 KiB, 16 levels and 512 values. CSV accepts up to 256 columns. The API uses a fixed set of SSE event types and returns projected custody metadata with the chain result computed from the stored records. Downloads retain the existing authorization checks and byte-exact attachments, with names generated from validated identifiers. The portal shows rule references as text and only offers exact clipboard copying for a valid SHA-256.
+
+The portal red runs caught active rule-reference links, raw invisible and timeline characters, unbounded labels, a clipboard action for malformed hashes, and an occurrence renderer that omitted typed escapes. The Go red runs caught missing projections and CSV bounds, then reproduced four API frame and metadata failures against PostgreSQL. The final portal run passed 992 tests across 72 files. TypeScript, npm audit and both bundle checks passed. Initial JavaScript measured 189,412 bytes and the lazy graph chunk measured 224,021 bytes. All nine guard mutations failed their expected tests and were restored.
+
+The Task 7 Go selector passed 19 tests and subtests across the API, safe text and CSV packages. The launcher package reported no matching test. Formatting is clean and `go vet` passed in both build configurations.
+
+| Whole-module Go check | Passed tests and subtests | Failed | Skipped |
+|---|---:|---:|---:|
+| Default build | 2,092 | 0 | 14 |
+| `fartex_fake` | 2,106 | 0 | 14 |
+
+Each configuration covered 45 packages, including six with no test files. The skips required the optional kind, OpenSSH, Chainsaw or EVTX fixtures. The totals use the successful package reruns after database recovery and the release check from the pinned Go image with Git available. Verification used one running test container at a time, a 4 GiB memory limit and sequential package invocations with `go test -p 2`.
+
+The browser qualification and launcher log integration remain open. The browser harness paths are outside this run's edit scope, and S4 still records a proposed browser runner without an exact distribution pin. No browser image, browser run, visual result, spreadsheet import/re-save result or terminal emulator result is recorded for this run. The terminal projection is covered by its Go tests.
