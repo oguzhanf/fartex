@@ -1,0 +1,39 @@
+Creative Commons attributions for the DuckDB source build
+
+Hedley, by Evan Nemerson
+Brotli adapts Hedley macros for its platform headers.
+https://github.com/nemequ/hedley
+CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+
+How to check if a template parameter is an iterator type or not?
+Stack Overflow answer by user2608582, edited by MikeMB in 2015.
+Jaro-Winkler adapted the is_iterator declaration in details/common.hpp
+by reformatting it and putting it in the library namespace.
+https://stackoverflow.com/a/30766365
+The adapted declaration is available in the pinned DuckDB source archive
+at third_party/jaro_winkler/details/common.hpp under CC BY-SA 3.0,
+https://creativecommons.org/licenses/by-sa/3.0/.
+
+How to get integer thread id in c++11
+Stack Overflow answer by tgoodhart, edited by Dev Null in 2017.
+ConcurrentQueue credits the answer for the thread-local storage idea and
+implements it using its platform-specific storage macro and integer type.
+https://stackoverflow.com/a/8438730
+CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0/
+
+Take advantage of ARM unaligned memory access while writing clean C code
+Stack Overflow answer by Cyan (Yann Collet).
+xxHash credits the explanation of portable unaligned reads and implements
+the memcpy approach using its own typed read helpers.
+https://stackoverflow.com/a/32095106
+CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0/
+
+Algorithm Implementation / Strings / Levenshtein distance, C++
+The DuckDB source credits Wikibooks contributors for the recurrence used
+by its edit-distance implementation. The attribution appears in
+src/common/string_util.cpp.
+https://en.wikibooks.org/wiki/Algorithm_Implementation/Strings/Levenshtein_distance#C%2B%2B
+
+DuckDB v2.0.1 source archive used for this build
+https://codeload.github.com/duckdb/duckdb/tar.gz/8d78114e90a53823803660bf821f6073ac87da8c
+SHA-256 09b5c7757b41427da38f001d80fb51726deffe9367cff92ac92210d8bbeb7dbe

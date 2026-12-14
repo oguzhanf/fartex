@@ -23,6 +23,42 @@ fartex-collector (the collection service image)
 
   Velociraptor, AGPL-3.0. See /licenses in that image and the source offer there.
 
+fartex-lake-query (the event lake query service image)
+
+  DuckDB v2.0.1, Copyright 2018-2026 Stichting DuckDB Foundation, MIT.
+  DuckDB is built from source at commit 8d78114e90a53823803660bf821f6073ac87da8c
+  and statically linked with the Core Functions and Parquet extensions.
+  The image includes the engine, vendor and embedded licence texts and
+  attributions under /licenses/go-licenses/duckdb.*.
+  https://github.com/duckdb/duckdb/tree/8d78114e90a53823803660bf821f6073ac87da8c
+
+  The engine includes FastPFOR, fmt, FSST, HyperLogLog and SDS from Redis,
+  Mbed TLS, miniz, RE2, skiplist, utf8proc and Unicode data, yyjson and
+  Zstandard with xxHash, libdivsufsort-lite and Folly CPU identification.
+  Its headers include ConcurrentQueue with Jeff Preshing's semaphore
+  adaptation, fast_float, Jaro-Winkler, PCG, pdqsort with Catch warning
+  pragmas, ska_sort, t-digest and vergesort. The embedded notices cover
+  ALP and ALP-RD, Apache Arrow ADBC and nanoarrow, the Base64 adaptation
+  by tomykaira, Colin Plumb's MD5 code, libc++ type traits, the Salesforce
+  merge-sort tree, PostgreSQL excerpts, robin-hood-hashing and uint128_t.
+  The Parquet extension includes Apache Parquet, Apache Thrift, an Apache
+  Impala adaptation, Brotli with Hedley macros, LZ4 and Snappy.
+
+  utf8proc embeds generated tables derived from the Unicode data files.
+  The Unicode data permission notice is in duckdb.utf8proc.LICENSE.txt.
+
+  The source attributions for Hedley and the Stack Overflow examples are
+  in /licenses/go-licenses/duckdb.CC.ATTRIBUTION.txt.
+
+  The Linux runtime includes components from Debian packages libc6
+  (2.36-9+deb12u14), libgcc-s1 and libstdc++6 (12.2.0-14+deb12u1).
+  The image includes the package records and copyright files under
+  /licenses/debian/. Debian publishes the corresponding glibc and gcc-12
+  source packages, with their source archive names and hashes in the
+  following signed .dsc files.
+  https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.36-9+deb12u14.dsc
+  https://deb.debian.org/debian/pool/main/g/gcc-12/gcc-12_12.2.0-14+deb12u1.dsc
+
 Go modules used by the fartex programs and event lake
 ----------------------------------------------------
 
@@ -30,7 +66,7 @@ These Go modules use the MIT, BSD-2-Clause, BSD-3-Clause or Apache-2.0 licence.
 The upstream licence texts are in third_party/go-licenses/, and the exact
 versions are in go.mod and go.sum. Brackets identify the programs or components
 that use each module. The launcher uses none. The event lake entries cover the
-Parquet writer and its dependencies.
+Parquet writer, the query service and their dependencies.
 
 MIT licence
 
@@ -40,6 +76,9 @@ MIT licence
   github.com/jackc/pgpassfile v1.0.0, Copyright (c) 2019 Jack Christensen [api, collector, detect, agents]
   github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761, Copyright (c) 2020 Jack Christensen [api, collector, detect, agents]
   github.com/jackc/puddle/v2 v2.2.2, Copyright (c) 2018 Jack Christensen [api, collector, detect, agents]
+  github.com/duckdb/duckdb-go/v2 v2.20001.0, Copyright 2019-2024 Marc Boeker and Copyright 2025-2026 Stichting DuckDB Foundation [lake query]
+  github.com/duckdb/duckdb-go-bindings v0.20001.0, Copyright 2018-2026 Stichting DuckDB Foundation [lake query]
+  github.com/go-viper/mapstructure/v2 v2.5.0, Copyright (c) 2013 Mitchell Hashimoto [lake query]
   github.com/buger/jsonparser v1.1.2, Copyright (c) 2016 Leonid Bugaev [gateway]
   github.com/cespare/xxhash/v2 v2.3.0, Copyright (c) 2016 Caleb Spare [gateway]
   github.com/invopop/jsonschema v0.14.0, Copyright (C) 2014 Alec Thomas [gateway]
