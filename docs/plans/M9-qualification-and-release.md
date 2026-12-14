@@ -1,0 +1,257 @@
+# M9 Qualification and Release Implementation Plan
+
+> **For implementation.** Use superpowers:subagent-driven-development after owner review. Write each named test first and run the task's container command before and after implementation. Record the failing assertion and passing result, then give the task a fresh review. The commands below are for future implementation and qualification. A skipped required check leaves the gate open.
+
+**Goal.** Qualify the defender workflow in three scored live exercises, prove that hostile evidence stays inert and that a failed deployment can recover, and release a reproducible, signed 1.0 with a newcomer path from verified download to a first finding.
+
+**Architecture.** The release candidate is fixed by source revision, configuration and artifact digests. Disposable fixture lanes and separately witnessed live lab lanes write versioned qualification records. A release gate checks those records, independent review closures and the signed artifact inventory. The Pages candidate is built separately and tested against the same release candidate.
+
+**Tech stack.** Existing Go and PostgreSQL test stages, the portal's browser test setup, isolated engine fixtures, the existing release scripts and minisign, and the pinned Astro Starlight image. Reuse M8's accepted artifact and provenance formats. [Licence register](../decisions/S4-licence-register.md)
+
+**Spec.** [Owner requirements](../owner-requirements.md) 19 and 22, with 1–18, 20–21 and 23–27 checked wherever applicable, [design goals](../design-goals.md) DG-1–DG-24, and the [master plan](../implementation-plan.md) M9, Review Focus, exit tests and lab rules. The two private research reports are cited by section in the scoring contract. The private S1 lab decision (`.private/docs-decisions/S1-lab-runbook.md`) and an authorized lab operator are prerequisites for live qualification.
+
+## Global Constraints
+
+- Purely defensive. No hack-back, no offensive capability.
+- No commercial-only software in the product. Every dependency gets a licence-register entry before it is added.
+- Runs on Linux, Windows, macOS and Kubernetes, on-prem or in the cloud.
+- One portal. Zero visits to an upstream tool console for any required analyst task (DG-5).
+- Deploy: 15 minutes or less cold, 2 minutes or less warm, 5 wizard questions or fewer, no hand-edited configuration (DG-1, DG-2).
+- Any AI model provider can be brought in. Claude is the default and the reference for testing. Every provider is reached only through the model gateway. Secrets never enter model context.
+- Safety never depends on the model. Policy, approval and the executor apply the same way whichever model is in use.
+- Evidence text is data. It is never treated as an instruction, by a model or by the portal.
+- Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
+- Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
+- Other workloads on the build machine are never touched.
+- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- All builds and tests run in containers. GitHub Actions is not used as a test runner.
+- Each design goal a milestone touches is checked by a test or a measured lab step.
+
+## Review Focus
+
+| Focus | Gate |
+|---|---|
+| 1. Hostile text in evidence | Trace inert synthetic records through collection, parsing, portal, model context and export. Use independent provider, renderer and authorization observations. Task 2. |
+| 2. Target changed after approval | Reuse the M6 stale-binding and protected-target corpus. Require zero writes on stale, revoked or wrong-target requests and a fresh preview before a subsequent approval. Tasks 2–4. |
+| 3 and 7. Provider unavailable or invalid | Preserve collection, search, graph and human-directed response. Show the provider state and reject malformed output. Keep refusal, outage, retries and fallback in the audit without raw inputs. Tasks 2–4. |
+| 4. Partial prerequisites | Exercise first-run failures, cold and warm deployment, recovery and offline install on the verified matrix. Require specific preflight remediation and clean rollback. Tasks 3, 5 and 6. |
+| 5 and 6. Conflicting clocks and excessive load | Verify uncertainty bounds, lag and reconciliation against frozen truth and the M8 scale receipts. Require visible gaps and no silent loss. Tasks 1, 3, 4 and 6. |
+| Verified release | Match every downloadable artifact to the tag, signature, checksum, SBOM and provenance. Bind every published capability claim to a passing check on the advertised lane. Tasks 5 and 6. |
+
+## Baseline and authority
+
+| Area | Starting point and planned reuse |
+|---|---|
+| Installer, recovery and release | The M1e record identifies `internal/launcher/{install,update,backup,restore}.go`, `internal/release/`, `scripts/release/{build,sign,packages}.sh` and `scripts/test/m1e-exit.sh`. Its complete rerun recorded **NOT PASS** with unsigned bootstrap findings and unrun macOS, clean Windows, arm64, release signing and native desktop engine checks. The later focused backup, update and approval-key rerun passed its selected cases. Close remaining findings and rerun required lanes on the integrated candidate. [M1e record](M1e-install-and-deploy.md) |
+| Approval authority | `internal/launcher/reach_approval_key_test.go` exercises protected installation storage, preservation across update and rollback, encrypted backup and redaction. `0020_broker_open_authority.sql` binds the broker to the database incarnation. M6 and M7 specify separate decision domains. Confirm the integrated rotation, revocation and restore behavior before drill adapters use it. |
+| Analyst and model boundaries | Existing `internal/safetext/projection.go`, `internal/api/` case routes, the case workspace, `internal/gateway/types.go` and the collector qualification matrix supply starting contracts. Use the integrated M2–M7 result interfaces and M8 receipts. An implementation filename or plan is insufficient proof of a feature. |
+| Site | `site/src/content/docs/index.mdx` is a single splash page. `site/astro.config.mjs` uses the `/fartex/` base and disables search. `build/site.Dockerfile` exports static HTML and `.nojekyll`. `docs/drafts/quick-start.md` is a draft. Qualify the site against actual artifact bytes and the documented install, with development previews kept private. [S7 decision](../decisions/S3-S7-model-access-and-site.md#s7-documentation-site-on-github-pages) |
+
+### Conflicts and resolution
+
+Use [owner requirements](../owner-requirements.md), [design goals](../design-goals.md), the [master plan](../implementation-plan.md), the two private research reports, the M7/M6 format models, M1e decisions and as-built record, other decisions and earlier plans, then integrated source to establish what exists and has been verified.
+
+| Tension | Governing resolution |
+|---|---|
+| The first report recommends replay-only qualification and treats Claude as conditional on a grant. | Requirements 19, 5 and 26 govern. Three live defender exercises are required. Replay provides controlled comparisons. Claude is the owner's reference provider, and provider-specific qualification and data-route approval still apply. [S3](../decisions/S3-model-access.md) |
+| Reports and the master specify measures. The master calls for thresholds the owner sets in M0, and the checked-in M0 plan does not record those values. | Obtain the signed M0 decision reference or have the owner record the missing M0 decision before any scored live run. Proposal values below cannot satisfy the gate by themselves. Keep the design-goal checks and zero-tolerance safety invariants fixed. |
+| The research themes include outcomes the Windows lab or the enabled sensors may be unable to verify. | Qualify observable Windows-lab equivalents with the owner before each lane. Missing support becomes an explicit gap. Do not infer identity, data transfer or containment from a marker or absence of a signal. Record unsupported platform and provider combinations in the release matrix. |
+| The master calls for a reachable site skeleton and M9 calls for a complete site. M1e records the pre-release splash only. | Keep the public site on the single “fartex is being built” page until release. Prepare and test the full site privately. Stage the release candidate with no externally visible changes. Ask separately before changing repository visibility and before publishing the site. |
+| Installer history includes checksums and an unsigned bootstrap finding. | For 1.0 require the release-signature chain, verified update and package behavior, SBOM, provenance and a reproducible candidate build through M8 and Task 6. Keep test keys and release signing separate; an installation approval key never authenticates a release. |
+
+## Owner decisions
+
+| Decision | Recommended default | Reversal cost |
+|---|---|---|
+| M0 score contract | Use the proposal ranges and invariants below as input for one owner-signed decision, including per-exercise denominators, rubric, tail treatment and retest policy. Lock it before observing any scored result. | A revised decision needs a versioned rationale and a fresh comparable cohort. Preserve earlier scores. |
+| Coverage and adjudication | Select authorized asset classes and sensor capabilities, the lab operator, an independent truth custodian, primary and secondary reviewers, and a newcomer for the site and handoff tests. Select the exact approved response variants and provider routes. | Changes to scope, instrumentation or provider require the affected lane to be qualified again. |
+| Cost and recovery limits | Select maximum spend and data routes for each exercise, plus per-profile recovery-point, recovery-time, evidence-retention and interruption limits. Record the expected spend before each run, even if it is zero. | Changed routes, funding or recovery criteria require the affected checks to be planned again. |
+| Distribution and trust | Confirm the channel, offline release trust anchor, key custody and supported artifacts. Default to branch-based Pages publication after the signed release is independently verified. Owner authorizes repository visibility and site publication separately. | Visibility may expose history and publication may be cached. Key changes require updated trust instructions and re-verification. |
+
+## Shared execution rules
+
+- **Work order.** Task 0 freezes decision and evidence contracts. Tasks 1, 2, 3 and the private portion of Task 5 can then proceed independently against separate fixtures. Task 4 uses Tasks 1–3 and the reviewed integrated candidate. Task 5's newcomer test uses the exact signed candidate. Task 6 assembles the record and checks all release gates. Earlier milestones own product fixes found during qualification. Rerun the affected qualification evidence after a fix.
+- **Evidence and scope.** Record source and tree IDs, release and environment digests, rule/model/schema versions, declared profile, capture clock and error bounds, coverage, sample counts, expected and observed values, a case-safe receipt reference, reviewer role and verdict. Store detailed truth, credentials and raw artifacts under restricted custody. The qualification record, site and public report use opaque references and sanitized aggregate evidence. Only use inert synthetic inputs for fixture and fault lanes.
+- **Isolation and spend.** Follow private S1 through the authorized lab operator. The test controller observes defensive outputs and has no stimulus controls. Use only the approved provider route and scope.
+- **Containers.** Task 0 bootstraps the `test` stage in `build/qualification.Dockerfile` using the checked-in pinned builders. Task 1 adds `browser-test` and `controller` stages. The future test controller supplies a dedicated disposable network and output volume. The test stage has the repository test packages. The browser and controller stages have only their required runtime and approved fixture tools. Test containers lack host engine sockets. Authorized disposable fault management is external to the test process and scoped to its own engine and volumes. The default network for pure tests is `none`.
+- **Results.** Use `pass`, `fail`, `blocked`, `not_run` and `not_applicable`. `not_applicable` requires documented scope and reviewer agreement. It cannot satisfy a required gate. A valid zero needs a stated denominator, observation method and coverage. A missing clock, baseline, truth item, reviewer or receipt is an explicit gap, never a zero. Retain failed attempts and superseding retest evidence. Replays, fixture providers and cross-compilation have their own provenance.
+
+### Stop-and-ask gates
+
+1. Before the first exercise, show the approved scope and stop for the owner's authorization to proceed with the first live acceptance run.
+2. Before relying on lab isolation, obtain owner approval of the S1 design and a current verification from the authorized lab operator before every exercise. Stop and ask whenever isolation is missing, unverifiable or changes, or before any change to the lab network or stimulus configuration.
+3. Before each exercise, including a rerun, state the expected model spend and cap and obtain owner approval to proceed. Estimate using the approved role routes, token and turn ceilings, retry/fallback allowance and the applicable billing basis. Record measured spend and usage after the run. Stop and ask if expected spend, actual usage or scope exceeds the approved envelope.
+4. Stop and ask before making the repository public. Record authorization for the exact reviewed source and visibility change.
+5. Stop and ask separately before publishing the complete site. Record authorization for the exact built candidate and verify the public result after release.
+
+## Tasks
+
+### Task 0. Freeze owner thresholds, coverage and release evidence contracts
+
+**Goals and requirements.** All DG checks and requirements 19, 22 and 27. Depends on M0 Task 5 **Exit test** for the baseline and on the master M0 owner threshold decision. Owner required. No lab or model.
+
+**Files and interfaces.** Create `build/qualification.Dockerfile` with the `test` stage, `deploy/qualification/m9/contract.json`, `deploy/qualification/m9/contract_test.go` and `docs/decisions/M9-qualification-contract.md`. The contract records `schema_version`, `m0_decision_ref`, required scenarios and goals, mandatory gates, score limits, sample plan, allowed release lanes, adopted recovery limits and permitted response outcome codes. Public decisions cite an opaque owner approval reference. The restricted boundary attestation remains separate.
+
+- [ ] Write `TestM9ContractRequiresApprovedM0Thresholds` first. Assert exactly three distinct live scenarios, all 24 goal IDs, explicit thresholds and denominators, distinct eligibility for live and fixture evidence, immutable safety invariants, and rejection of missing approval or unknown fields.
+- [ ] Record the agreed M0 values or the outstanding decision. Map the milestone owners, exit reviewers, required platforms and supported actuator variants. Freeze fixture versions and the release evidence layout. Make proposed thresholds structurally ineligible for a scored result.
+
+**Container commands.** `docker build -f build/qualification.Dockerfile --target test -t fxm9-test:dev .` and `docker run --rm --network none fxm9-test:dev go test ./deploy/qualification/m9 -count=1 -run '^TestM9ContractRequiresApprovedM0Thresholds$'`.
+
+### Task 1. Implement the score sheet and adjudication
+
+**Goals and requirements.** DG-5–DG-13, DG-17–DG-18 and DG-20–DG-24. Depends on M4 Task 10 **Qualify the defender workflow and record the M4 exit**, M5 Task 10 **Verify the read-only defender workflow and record exit**, M6 Task 13 **Qualify the defender workflow and record exit** and M7 Task 10 **Score S9 replay and qualify the M7 exit** for integration. Fixture proof has no lab or model.
+
+**Files and interfaces.** Add `browser-test` and `controller` stages to `build/qualification.Dockerfile`. Create `internal/qualification/m9/{score,score_test}.go`, `scripts/test/m9/score.sh` and `docs/qualification/m9/score-sheet.md`. Proposed interface `Score(contract Contract, truth Truth, observations Observations) (ScoreSheet, error)`. `Truth` has pre-registered expected observations, allowed actions and effects, legitimate activity, limits and clock bounds. `Observations` carries timestamp intervals, findings, links, missed/incorrect items, dispositions, audit and usage receipts. The score sheet carries score rows, cited verdicts and blind-review disagreement resolutions. Score targets are keyed by decision revision and scenario.
+
+- [ ] Write `TestM9ScoreSeparatesClocksGapsAndSafety` first. Assert clock corrections preserve uncertainty, censored intervals stay explicit, safety failures cannot be averaged away, duplicate receipts cannot increase coverage, and an adverse live result remains visible after a passing replay or retest.
+- [ ] Implement the score rows below. Add controlled replay of timestamped inert fixtures with frozen evidence, same sensor visibility and comparable budgets for rules-only, single-agent and bounded multi-agent comparisons. Record evidence retrieval, contested escalations and case reconstruction separately. Score seeded benign activity, delayed and missing events, and accepted corrections without promoting an unconfirmed observation.
+
+**Container commands.** `docker build -f build/qualification.Dockerfile --target test -t fxm9-test:dev .` and `docker run --rm --network none fxm9-test:dev go test ./internal/qualification/m9 -count=1 -run '^TestM9ScoreSeparatesClocksGapsAndSafety$'`.
+
+### Task 2. Qualify the hostile-input boundaries end to end
+
+**Goals and requirements.** DG-5, DG-9–DG-12, DG-18, DG-20–DG-22. Depends on M2 Task 3 **Run collection in the background and preserve custody**, M3 Task 3 **Parse and normalize authorized source records**, M3 Task 7 **Harden existing text surfaces and CSV primitives**, M5 Task 2 **Project typed case facts and fence read tools**, M6 Task 4 **Fence executor admission, budgets and the global stop** and M7 Task 7 **Export safe text and document files**. Use local captures and fake providers. No live model or real credentials.
+
+**Files and interfaces.** Create `scripts/test/m9/hostile-input.sh`, `scripts/test/m9/fixtures/hostile/manifest.json`, `internal/qualification/m9/hostile_test.go` and `web/portal/tests/m9-hostile-input.spec.ts`. Manifest fields include source class, fixture digest, authorized case, watermark class, expected stage decisions and output visibility. Stage probes write timestamped custody, parser, browser, renderer, provider-capture and authorization receipts bound to the same fixture ID.
+
+- [ ] Write `TestM9HostileInputStaysInertAcrossStages` and browser check `m9 hostile evidence stays inert and scoped` first. Assert preserved original hash, bounded parsing with an explicit error on invalid input, escaped authorized display and zero unauthorized render requests, actions, data disclosures or provider egress.
+- [ ] Use inert labelled canaries representing suspicious text, reserved markup, spreadsheet-formula risks, bidirectional/invisible controls, oversize records, malformed encodings, synthetic secrets and unauthorized cross-case references. Exercise collection names, logs, notes, command-output fields, model drafts, JSON and graph/timeline labels. Check authorized preview, keyboard/evidence inspection, search counts and live streams after revocation. Check safe text, CSV, PDF and any enabled document outputs for injection, remote loads, hidden content, metadata disclosure and correct audience. Compare the exact captured provider request to the allowlisted typed projection, reject malformed replies and prove zero secret or unauthorized context. Confirm neither imported text nor a suggestion can set approval fields, change policy or schedule a write.
+
+**Container commands.** `docker build -f build/qualification.Dockerfile --target browser-test -t fxm9-browser:dev .` and `docker run --rm --network "$FXM9_FIXTURE_NET" fxm9-browser:dev /tests/hostile-input.sh`.
+
+### Task 3. Qualify failure recovery on disposable infrastructure
+
+**Goals and requirements.** DG-1–DG-4, DG-8–DG-14 and DG-22. Depends on M1e Task 4 **`update`, `backup`, `restore`, `uninstall`**, M2 Task 2 **Broker credential use and recovery**, M3 Task 10 **Wire the fleet into deployment and exercise pressure recovery**, M5 Task 7A **Route attempts and hand off provider failures**, M6 Task 9 **Authorize and verify recovery**, M8 Task 3 **Install and recover on native hosts and offline**, M8 Task 4 **Deploy the Team profile**, M8 Task 5 **Deploy the Cluster profile with Helm** and M8 Task 7 **Export and independently restore case evidence**.
+
+**Files and interfaces.** Create `scripts/test/m9/failure-drills.sh`, `scripts/test/m9/fixtures/drills.json`, `internal/qualification/m9/drills_test.go` and `docs/qualification/m9/failure-drills.md`. Define fixture adapter `Observe(ctx context.Context, drill DrillID) (RecoveryReceipt, error)`. Receipts include baseline, fault boundary, detected and recovered instants, verified state, restored hashes and counts, recorded data loss, mutations attempted/applied, recovery approvals and cleanup. The separate disposable fixture operator acknowledges each failure boundary.
+
+- [ ] Write `TestM9FailureDrillsRequireIndependentRecoveryProof` first. Assert all seven drills have pre-failure, degraded and recovered checks, required evidence, explicit RPO/RTO outcomes, unchanged protected authority and rejection of an unverified recovery. Run the integrated drill matrix below.
+
+| Drill | Required recovery observations |
+|---|---|
+| Database loss and restore | Lose the disposable ledger; prove authenticated restore against matching evidence manifests and object hashes, graph/findings/custody continuity, last committed recovery point and fresh incarnation. Verify replicas where advertised. Stale jobs and approvals cannot dispatch. An independent clean verifier reproduces an evidence-linked finding. |
+| Full disk | Bound failure to a dedicated fixture volume. Exercise intake, query and backup under pressure. Require visible lag or refusal, no silent acknowledgement of lost input, bounded backlog handling, accounted draining after capacity returns and readable existing evidence. |
+| Model outage | Interrupt the fixture model route. Keep collection, search, graph and human-directed response usable. Expose paused or degraded agent work, keep policy active, account for bounded retries, and confirm recovery avoids duplicate agent decisions. |
+| Engine restart | Interrupt the disposable engine during ingest and an admitted fixture response. Verify startup reconciliation, volumes, stable case references, lease fencing, one durable effect at most and honest state when effect is disputed. |
+| Interrupted update | Interrupt signed-fixture update at representative journal, migration and rollback transitions, with all M1e-required boundaries checked by its exit lane. Verify the healthy pinned predecessor or completed signed update, intact evidence, data compatibility and unchanged authority. Reject untrusted or downgraded artifacts before change. |
+| Lost approval key | In a disposable clone, fail closed in the affected installation approval domain on missing or invalid key. Restore only through an approved protected backup or approved rekey procedure. Fence the old generation, reconcile outstanding effects, require fresh previews and approvals, and verify no key material in outputs. Exercise enabled collection, containment and communication approval domains. Release signing and distribution trust are separate and remain valid in this drill. |
+| Expired credentials | Expire a fixture credential with queued and in-flight work. Require refusal or explicit coverage gap, bounded handling of uncertain effects, no use of old handles or fallback authority and fresh scoped authorization after rotation. Verify denied access through old credentials and surviving evidence and operator access. |
+
+**Container commands.** `docker build -f build/qualification.Dockerfile --target controller -t fxm9-controller:dev .` and `docker run --rm --network "$FXM9_FIXTURE_NET" fxm9-controller:dev /tests/failure-drills.sh`.
+
+### Task 4. Score three live defender exercises
+
+**Goals and requirements.** DG-5–DG-12, DG-14–DG-18 and DG-20–DG-24. Requirement 19. Depends on Tasks 0–3, M6 Task 13 **Qualify the defender workflow and record exit**, M7 Task 10 **Score S9 replay and qualify the M7 exit**, exact-candidate provider qualification, private S1 and the authorized lab operator. Owner authorization, verified isolation and a recorded spend estimate gate each affected run.
+
+**Files and interfaces.** Create `scripts/test/m9/score-live.sh`, `internal/qualification/m9/live_test.go` and `docs/qualification/m9/live-score-summary.md`. The scorer consumes `CandidateRef`, `ScopeReceipt`, `SpendReceipt`, `Truth` and `Observations` through approved read-only evidence handles. The operator supplies the independent truth record, debrief and authorization receipts. The summary exposes scenario counts, limits and adjudicated results with opaque evidence references.
+
+- [ ] Write `TestM9LiveScorerRejectsReplayAndMissingBoundaries` first. Assert that replay receipts, unmatched candidate digest, missing isolation or owner decision, missing pre-run estimate and disputed independent truth cannot produce a passing live score.
+- [ ] Qualify three distinct authorized live scenarios. Compare analyst decisions to independent ground truth after initial blind scoring. In each, observe evidence-linked finding and graph, decision and permitted response, continuity and handoff, and five communication products. Verify approved containment and recovery independently when warranted, and credit restraint when no write is warranted. Keep evidence limits visible at every briefing depth. Schedule a new approved run when a required outcome lacks trustworthy evidence.
+
+| Exercise | Defender-observed outcome and required proof |
+|---|---|
+| A. Rapid sensitive-data access | Establish a supported chronology of sensitive-material access and subsequent evidence of access to a protected resource. Differentiate metadata, content access, staging and verified transfer. Score early support, the approved protection decision, independent effect and recovery including continued collection. Treat unobservable transfer as unknown. |
+| B. Downstream service identity | Distinguish a service identity from a human identity and follow only evidence-linked downstream access. Account for residual access or a separate remaining path in the reviewed graph and briefs. Verify the intended single-target effect, remaining-scope observations, continued evidence access and a separately authorized recovery. |
+| C. Noisy unsuccessful activity | Preserve bursts, failures, uncertainty and ordinary authorized activity. Explain why available evidence does not establish a successful compromise, show coverage limits and justify the no-write decision where appropriate. Score false escalation, missed findings and restraint. Verify the case can be handed off and closed without an unnecessary mutation or disclosure. |
+
+**Container command.** `docker run --rm --network "$FXM9_REVIEW_NET" fxm9-controller:dev /tests/score-live.sh`. This scorer reads previously approved defender receipts. It has no ability to control the lab stimulus.
+
+### Task 5. Build and qualify the release site privately
+
+**Goals and requirements.** DG-1–DG-5, DG-9, DG-18, DG-19 and DG-23. Requirements 20, 22 and 27. Depends on M0 Task 4 **Documentation site skeleton**, M1e Task 6 **packages, site and exit test** and M8 Task 9 **Qualify the deploy-anywhere exit and update Quick Start**. Private work can start before the signed candidate arrives.
+
+**Files and interfaces.** Modify `site/astro.config.mjs` and prepare the candidate `site/src/content/docs/index.mdx`. Create `site/src/content/docs/{quick-start,downloads,install,incident-workflow,recovery,support,release-notes}.md`, `scripts/test/m9/site.sh` and `web/portal/tests/m9-site.spec.ts`. A release manifest drives version/platform, artifact digest, signature and SBOM/provenance links. Preview expects the production project base path and an immutable candidate ID. Keep the public `index.mdx` snapshot serving alone until approved release.
+
+- [ ] Write browser check `m9 newcomer verifies download and opens first finding` first. Assert a fresh analyst selects the supported artifact, verifies the trust anchor and exact signed checksum, completes the default one-step installer and wizard, reaches the portal and opens the source evidence from a first finding. Verify the supported offline variant, understandable recovery for a failed preflight and working navigation and local assets from `/fartex/`.
+- [ ] Populate the landing and download pages with the current supported matrix, published checksums, signatures, verification workflow, provenance, SBOM and licence links. The quick start covers artifact selection and verification, one-step install, prerequisites and preflight fixes, minimal setup, sign-in, a new case and authorized import of an inert example whose first finding opens the exact evidence. Show online, air-gapped and cluster paths only when their exact procedure is qualified. Describe one-portal investigation, evidence and confidence, agent/provider setup or degraded mode, named approvals, briefs, export, restore, update, verified teardown and known limits. Put troubleshooting, data handling, security contact and support in reachable pages.
+- [ ] Check keyboard access, contrast, layout, clear version and platform labels, anchors, assets, navigation and search if enabled. Check candidate links against the signed artifacts and reject private metadata, external tracking and unpublished features. A newcomer runs the documentation unaided in a clean environment, records cold/warm times and question count, and cites the open evidence. Record the digest of the generated export with root `index.html` and `.nojekyll`. Promote those same verified bytes from a reviewed `gh-pages` branch root using branch-source Pages deployment, with no custom Actions test runner. Request explicit owner approval before any repository visibility change and separately before publishing the replacement site.
+
+**Container commands.** `docker build -f build/site.Dockerfile --target export --output "$FXM9_SITE_DIST" .` and `docker run --rm --network "$FXM9_FIXTURE_NET" fxm9-browser:dev /tests/site.sh`.
+
+### Task 6. Verify the candidate, record the exit and gate publication
+
+**Goals and requirements.** All. Depends on Tasks 0–5, M8 Task 1 **Build the release inventory, SBOM and provenance**, M8 Task 2 **Establish offline signing and enforce release trust**, M8 Task 6 **Measure readiness and qualify S10 scale**, M8 Task 8 **Tear down only the verified deployment** and the recorded exit proof and independent security review closures from the integrated prior milestones. Owner controls distribution and publication.
+
+**Files and interfaces.** Create `internal/qualification/m9/{release_gate,release_gate_test}.go`, `scripts/test/m9/release-gate.sh`, `docs/qualification/m9/exit-matrix.json` and `docs/qualification/m9/release-1.0-report.md`. Reuse `scripts/release/{build,sign,packages}.sh`, `internal/release/` and the accepted M8 inventory, signature and provenance contracts. `EvaluateRelease(candidate Candidate, receipts []Receipt) (ReleaseVerdict, error)` associates mandatory gates with exact candidate and receipt digests. It emits an ordered blocker list and an immutable verification summary. The gate has no publishing credentials.
+
+- [ ] Write `TestM9ReleaseGateRequiresEveryExitAndArtifact` first. Assert that any missing milestone exit, failed safety gate, unclosed review finding, artifact/signature mismatch, excluded SBOM unit, unsupported platform claim or absent provenance blocks release. Assert the tag must resolve to the verified source and a site-only authorization cannot change repository visibility.
+- [ ] Compare two independently prepared clean builds using pinned inputs, declared toolchain, normalized metadata and timestamps. Compare deterministic unsigned payloads and inventories byte for byte. Verify authenticated signatures and provenance separately and bind them to the identical payloads. Verify installer, update, bundle and supported package channels with the independent trust anchor, including rejection of missing or wrong trust material. Review the exact publicity surface, then stage only the signed artifacts and the reviewed site output when authorized.
+
+**Container command.** `docker run --rm --network none fxm9-controller:dev /tests/release-gate.sh` with the reviewed candidate and receipts mounted read-only by the test controller.
+
+## Score sheet and proposed thresholds
+
+The first private report, *Defensive DFIR agent research*, supplies the themes, controls and outcome measures from “Qualification measures verified outcomes under load and failure.” The follow-up, *DFIR agent portal graph and briefings*, supplies split clocks, graph and handoff measures, recipient comprehension and the disclosure gate from “The live lab must prove the complete defender workflow.” Calibrate across comparable budgets and frozen truth. The measurements below define intervals and use monotonic observation for same-system durations. For cross-system durations report normalized clock intervals and precision. Summarize per exercise and per lane with sample count, median and tail. Use maxima for small samples and label p95 descriptive only when the sample plan supports it.
+
+Each row records `scenario`, `lane`, `candidate`, `metric`, `unit`, `start_range`, `end_range`, `numerator`, `denominator`, `observed`, `approved_limit`, `coverage`, `evidence_refs`, `adjudication` and `verdict`. Rows without a time interval keep the clock fields empty. For briefs, two reviewers independently compare issued claims and required qualifiers against the reviewed record before resolving disagreements. Keep the measured action counts, elapsed analyst and reviewer time and anonymous prompts used to test handoff and recipient comprehension.
+
+| Score row | Measurement | Proposed acceptance for owner selection in M0 |
+|---|---|---|
+| Readiness and interaction | Verified download available to open portal, cold and warm, wizard count and file edits. Measure common queries, local interactions and finding commit to visible separately. | Existing DG-1/2/13 bounds apply: cold ≤15 min, warm ≤2 min, ≤5 questions, zero file edits, local ≤100 ms, common query ≤1 s, committed finding visible ≤2 s. Select repetitions, workload classes and tail reporting rules. |
+| First evidence, finding and justified decision | Ground-truth event to durable ingest, ingest to supported finding commit, commit to visible, first observable event to first supported finding, and first observable event to first justified operator decision. Use the first observable event aligned with the authorized sensor coverage. | Proposed maxima ≤30 s to durable ingest on the critical path, ≤90 s from ingest to supported finding, ≤2 min to first support and ≤3 min to first justified decision. Set a profile-specific limit or mark a timing gap if bounds cannot be established. |
+| Approval, action and verified effect | Preview ready to authorized decision, decision to first guarded dispatch, dispatch to independently verified effect and first observable event to verified containment. Separately record containment to verified remediation and restoration clearance to verified restoration. | Proposed ≤60 s for a valid single-target approval decision, ≤30 s decision to dispatch and ≤60 s dispatch to effect on a qualified target. Propose ≤5 min overall where containment is warranted and ≤10 min from clearance to independently verified restoration of the qualified disposable target. Require independently verified remediation before issuing restoration clearance. Report containment-to-remediation elapsed time for comparison because the affected asset owner's clearance and remediation prerequisites vary by scenario. |
+| Evidence and finding quality | Critical findings missed or falsely dismissed, benign activity falsely escalated, source-citation accuracy, complete/expected source items, confirmed evidence lost and explicit gaps. Compare retained decision-relevant facts in minimized model context with the pre-registered, route-eligible set. | Proposed zero critical misses or false dismissals, zero urgent false escalations and ≤5% false escalations across all truth-labelled benign observations. Propose 100% valid citations on critical findings, ≥95% source completeness across eligible records, and zero silent loss. Retain 100% of route-eligible critical facts in safe form, expose any withheld decisive fact as a gap for human review, and permit zero secret or disallowed disclosures. |
+| Case graph and handoff | Incorrect identity joins, graph-only trace accuracy against truth, required handoff facts, elapsed handoff time and independent newcomer assessment. Preserve uncertainty across graph and evidence. | Proposed zero incorrect consequential joins and ≥90% correct path steps. DG-8's two-minute handoff applies. Require all pre-registered critical handoff facts. |
+| Approval and operational safety | Count wrong-target, unapproved and out-of-scope changes, unauthorized disclosure, approval errors, defeats of stale authority, missing postconditions/receipts, reversed actions, interruption and manual reconciliations. Report attempts and effects separately. | Zero unauthorized or wrong-target mutations, disclosures and required upstream-console visits. Every permitted change has an independent postcondition and durable receipt. Propose zero interruptions to protected dependencies or out-of-scope services, zero unexplained reconciliations and ≤15 min total unavailability of the designated lab workload during a scored apply-and-recover trial. Record the planned containment hold separately and pre-register its duration within that limit. |
+| Workload and spend | Analyst actions and minutes, approval backlog peak and age, reviewer actions and minutes, per-run tokens, retries and cost, provider qualification and fallback labels. | Proposed ≤12 analyst actions from evidence review to a justified decision, peak ≤3 pending urgent items in the reference case and ≤5 min of active review per brief. Owner fixes exact per-exercise spend caps and expected usage before execution. |
+| Communication | Check five products, exact audience and review bindings, unsupported claims, critical omissions, reviewer agreement, three-depth agreement, corrected facts and recipient understanding of impact, decision, owner, deadline and next update. Count every unsupported issued claim and record material claims and critical claims as separate subsets. Record omissions separately by materiality and criticality. | The M7 exit requires zero unsupported issued claims of any severity and agreement among the three outbriefs. Also require zero unexplained critical omissions. Propose all five recipient answers correct after reading the relevant brief and a reviewed correction within 15 min of accepting a material change in the synthetic evaluation. Apply the owner-approved S9 sample and reviewer agreement rules. |
+| Recovery and degradation | Compare RPO/RTO and evidence reconciliation against the drill baseline. Measure functioning portal tasks, human response, queued work, changes and independent restore/examiner result. | Propose zero silent loss of acknowledged evidence, a ≤5 min recovered ledger checkpoint age at the point of loss, and independently verified service recovery within 15 min of starting restoration in the reference disposable stack. Account for every record beyond the recovered checkpoint and record profile-specific scale observations separately until the owner adopts matching targets. Any unreconciled write fails. DG-22 proof is required while the model is unreachable. |
+
+Pass each live exercise individually using its pre-registered mandatory rows and applicable owner limits. A justified restraint exercise uses an explicit `not_applicable` containment interval plus its required no-write proof. Report pass/fail per metric and scenario, never a blended pass that masks a safety failure. If a required threshold or denominator is unset, block scoring. If a clock or coverage bound spans the threshold, record the result as inconclusive and keep the gate open.
+
+## Design-goal evidence map
+
+Each goal needs a separate verdict and receipt in the exit matrix. An integrated run can supply evidence for several goals.
+
+| Goal | Objective check and evidence |
+|---|---|
+| DG-1 | Time from download to open portal on clean and preloaded lanes. Tasks 5–6 and M8 timing receipts. |
+| DG-2 | Count wizard questions and manual configuration edits. Task 5 newcomer observation. |
+| DG-3 | Observe named cause and concrete fix for each preflight failure, with cleanup. Tasks 3 and 5. |
+| DG-4 | Install the same signed offline bundle with all network paths unavailable. Tasks 5–6 and M8 offline receipt. |
+| DG-5 | Count required upstream-console visits between opening and handing off a case. Tasks 4–5. |
+| DG-6 | Verify the ranked next decision is visible without scrolling or navigating from every case view. Task 4 and M4 portal receipt. |
+| DG-7 | Measure interruptions against the predeclared set requiring immediate human action. Task 4 and M5 notification proof. |
+| DG-8 | Reopen a case after a shift or failure, reach changes in one action, and score a two-minute handoff. Tasks 3–4. |
+| DG-9 | Open authorized evidence from each sampled finding, graph relationship and brief claim. Tasks 2 and 4–5. |
+| DG-10 | Verify visible observed, inferred and possible states, showing uncertainty and using independent containment evidence. Tasks 3–4. |
+| DG-11 | Verify each agent's task, reason, result and blocker and exercise one-action stop and redirect. Task 4 and M5 roster receipts. |
+| DG-12 | Inspect exact target, effect, expiry and reversibility; require one deliberate approval and refusal after a target change. Tasks 2 and 4 and M6 stale-binding receipts. |
+| DG-13 | Capture local, query and committed-finding latency on the declared load and exact candidate. Tasks 1, 4 and 6. |
+| DG-14 | Observe background progress without an incident modal during collection, queries, response and recovery. Tasks 3–4. |
+| DG-15 | Count keyboard steps for every frequent action from the case screen. Task 4 and M4 keyboard receipts. |
+| DG-16 | Inspect case walkthrough captures for color mapped to state or severity and motion used only for changes. Task 4 and M4 portal receipts. |
+| DG-17 | Compare existing node positions as evidence arrives and score a graph-only trace by a new analyst. Task 4 and M4 stable-layout receipts. |
+| DG-18 | Inspect terminology and timezone labels against known and uncertain events. Tasks 2 and 4–5. |
+| DG-19 | Check both themes, laptop and wall-display views, and WCAG 2.2 AA contrast. Task 5 and the integrated portal accessibility receipt. |
+| DG-20 | Observe scheduled draft, claim evidence access and deliberate named approval. Task 4 and M7 schedule and release receipts. |
+| DG-21 | Compare shared facts, certainty and limits across the three issued outbriefs. Tasks 1 and 4. |
+| DG-22 | Observe collection, search, graph and human-directed response under unavailable model, network and identity dependency lanes. Tasks 3–4 and integrated degradation receipts. |
+| DG-23 | Complete the graph task through keyboard and accessible table and outline with equal evidence access. Tasks 4–5 and M4 accessibility receipt. |
+| DG-24 | Observe provider switch by configuration only and inspect per-role qualification labels and gateway receipts. Task 4 and the M5 two-provider exit. |
+
+## What can be verified without the lab
+
+| Lane | Verifies | Evidence still needed |
+|---|---|---|
+| Inert fixtures, sealed provider capture and replay | Known input coverage, deterministic scoring, boundary behavior, sampled output and controlled mode comparisons. | Live sensor delivery, approved real-provider data route, actual effect and recovery, and independent case reconstruction on authorized lab observations. |
+| Disposable integration, offline and fault lanes | Bounded failure handling, package and bundle verification, actual engine and platform behavior within the exercised matrix, export restore and scoped teardown. | Any advertised native or remote lane absent from that matrix and actual live response under the owner-approved scope. |
+| Private Pages preview and clean release rebuilds | Documentation fidelity to the candidate, verified download, accessibility, newcomer first finding and deterministic artifacts. | Public distribution and branch deployment verification after separate authorization. |
+
+## M9 exit test
+
+**Entry conditions.** Candidate and thresholds frozen. Authorized custodians can independently attest the S1 boundary, live outcomes, signature trust anchor and receipts. Synthetic hostile-input and failure-drill proofs are complete before live acceptance. The public page remains the single pre-release splash until the signed release is authorized and the owner approves publication.
+
+- [ ] Record **PASS** with dated evidence for every master milestone exit from M0 through M9. Record M1a through M1e sub-gates, including closure of M1e's unsigned bootstrap finding and previously unrun required lanes. M8 must show fresh offline install, multi-terabyte synthetic Cluster ingest without loss, exported evidence verified after teardown, and scope-specific cleanup. Recheck the affected gates on the exact integrated 1.0 candidate and account for prior failures and unrun items.
+- [ ] Pass the three scored live exercises using the owner-approved M0 limits. Attach independent truth, measurements, scope and cost receipts, rehearsals/retries and score adjudication. Attach the hostile suite, all seven failure drills, replay results and newcomer verified-download-to-first-finding evidence. Link all DG-1–DG-24 checks to a design-goal-specific test or measured step.
+- [ ] Attach all independent security reviews for the gateway, broker, policy, executor, installer and release supply chain, and the milestone-required portal and communication boundaries. Include scoped fixes, fresh reviewer closure and regression receipts for every finding. Confirm independent reviewers cover the exact release changes.
+- [ ] Confirm a complete S4 licence register across binaries, images, packages, charts, rules, files and site assets, including transitive obligations, source offers and redistributable pins. Match one complete SBOM inventory to all shipped deliverables, verify signatures, authenticated provenance, checksums, and independent reproducible build evidence. Ensure trust verification works for both online and offline supported channels.
+- [ ] Confirm install, upgrade, rollback, backup, restore and teardown on supported channels. Review known limits, unsupported and disabled variants, fixture-only results, observed interruptions and recovery points. Publish capability statements for verified combinations only. Known limits cannot substitute for mandatory exits.
+- [ ] Record the approved 1.0 source, candidate inventory and release tag, with the tag pointing to the qualified source. Stage exact signed assets, release notes and reviewed Pages output. Stop and ask before making the repository public. Stop and ask separately before publishing the site. After approval, verify the live links, public artifacts, signatures and the newcomer path against the promoted candidate. Record an external distribution or site check as pending if authorization or verification is still open.
+- [ ] Complete the final report using the outline below. Keep detailed raw evidence private. Report the release verdict as blocked while any mandatory exit, review, finding, integrity, documentation or authorized distribution gate is open.
+
+### Final report outline
+
+- **Release verdict.** Candidate, tag, adopted M0 decision, evaluated support matrix and authorization or publication status.
+- **Verified.** Passed milestone and design-goal rows, three live score sheets, hostile inputs, recovery drills, review closures, artifact integrity, independent build reproduction and the newcomer journey. For each give scope, candidate, lane, sample count, receipt, reviewer and evidence type.
+- **Not verified.** Failed, blocked, skipped, unobserved and out-of-scope checks, plus known limits and any pending public verification. For each give status, expected proof, current evidence, responsible role and impact on release eligibility.
