@@ -440,6 +440,12 @@ func allowedDumpObject(object string) bool {
 			"analysis_renew(uuid, uuid, uuid, text, text, text, bigint)",
 			"analysis_finish(uuid, uuid, uuid, text, text, text, bigint, text, text, timestamp with time zone)":
 			return true
+		case "lake_publish_segment(uuid, uuid, uuid, text, text, text, bigint, jsonb, jsonb)",
+			"lake_pending_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb)",
+			"lake_activate_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb, text)",
+			"lake_read_generation(uuid, uuid, uuid, text)", "lake_invalidate_generation()",
+			"lake_valid_coverage(jsonb)", "lake_require_activation()":
+			return true
 		case "reach_read_memberships(uuid, uuid)", "reach_case_access(uuid, uuid)", "reach_read_targets(uuid, uuid)",
 			"reach_agent_lease(uuid, uuid, text, integer)", "reach_read_agent_targets(uuid, uuid, text, integer, text, text)",
 			"reach_read_requests(uuid, uuid, uuid, uuid)", "reach_emit_pending()", "reach_evidence_visible(uuid, uuid[])",

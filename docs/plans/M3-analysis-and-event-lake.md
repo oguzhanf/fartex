@@ -372,3 +372,46 @@ The default whole-module suite passed 2,231 tests and subtests across 46 package
 The tagged suite reached the ledger package before the host interruption. The resumed `fartex_fake` run completed the ledger package and the six following packages. The resumed checks recorded 349 passing tests and subtests, zero failures and one Git-index skip. The resumed tests ran sequentially with `go test -p 1`, `GOMAXPROCS=2`, `GOGC=50`, two CPUs and a 2 GiB container cap. Peak container memory was 1.46 GiB.
 
 Whole-module `go vet -p 1` passed for Linux, Windows and Darwin amd64 in both build modes in a separate container at the same resource limits. Task 3 uses the existing ledger schema. Cleanup left zero `fxm3n` containers, networks, volumes or images.
+
+### Task 4
+
+Task 4 uses the recommended default while Task 0 awaits owner acceptance. The writer uses the measured pure-Go `github.com/parquet-go/parquet-go v0.33.1` pin. The normal Go build stays at `CGO_ENABLED=0`. The raw object and custody SHA-256 remain the record. Segments can be rebuilt from that object and the recorded parser, OCSF schema and mapping versions. The Parquet layout uses the version 1 footer contract.
+
+- The writer binds a normalization lease, source object and mapping generation before accepting rows. It validates source identity and exact locators and preserves claimed, observed and ingested times. Nullable UTC microseconds and a separate nanosecond remainder retain the estimate and uncertainty bounds. Zstd row groups are capped at 122,880 rows and approximately 16 MiB of projected data, with internal batches of up to 4,096 rows. Batching calls differently produces the same receipt for the same rows and build specification.
+- A receipt records the file SHA-256, byte and row counts, inclusive canonical locator range, source digest and size, versions and clock statistics. The writer syncs the staged file, renames it at a generated content-bound key and syncs the parent before returning. It checks row and byte limits independently of disk pressure. ENOSPC and the reserve floor record a fenced `storage_pressure` retry. The writer enforces at least 1 GiB and honors the measured reserve supplied by the caller, with 10% as the recommended starting policy. Staging follows the caller's cancellation, and PostgreSQL decides lease expiry and scope at manifest writes.
+- Migration `0022_m3_lake_manifest.sql` adds `lake_generations` and `lake_segments` and seven guarded functions. Publication and activation verify the file receipt while holding storage-key transaction locks. Activation reconciles contiguous ordinals and coverage, makes the generation current and completes the normalization intent with its scoped invalidation in one transaction. A generation-and-attempt receipt resolves a lost commit response. Authorized links can resolve retained generations. Retiring source authority hides affected generations before cleanup.
+- The bounded sweep accepts generated candidates, enforces a grace period and uses an owner guard that checks for manifest references under the same storage-key lock. The caller supplies active staging, reader and legal hold protection. Task 10 owns scheduled cleanup and worker wiring. Task 5 owns DuckDB interoperability and request-level reader protection.
+
+| Go module | Selection | Licence |
+|---|---|---|
+| `github.com/parquet-go/parquet-go` | Direct, `v0.33.1` | Apache-2.0 with MIT notices in embedded code |
+| `github.com/andybalholm/brotli` | Indirect, `v1.3.0` | MIT for the used codec |
+| `github.com/google/uuid` | Newly pinned indirect, `v1.6.0` | BSD-3-Clause |
+| `github.com/klauspost/compress` | Indirect, `v1.20.5` | BSD-3-Clause, Apache-2.0 and MIT by file |
+| `github.com/parquet-go/bitpack` | Indirect, `v1.1.1` | Apache-2.0 |
+| `github.com/parquet-go/jsonlite` | Indirect, `v1.5.7` | MIT |
+| `github.com/pierrec/lz4/v4` | Indirect, `v4.1.35` | BSD-3-Clause and BSD-2-Clause |
+| `github.com/twpayne/go-geom` | Indirect, `v1.6.1` | BSD-2-Clause |
+| `golang.org/x/sys` | Existing indirect updated to `v0.48.0` | BSD-3-Clause |
+| `google.golang.org/protobuf` | Newly pinned indirect, `v1.36.12` | BSD-3-Clause |
+
+The dependency-test checksums also retain `github.com/hexops/gotextdiff v1.0.3`, `github.com/DATA-DOG/go-sqlmock v1.5.2` and `github.com/xyproto/randomstring v1.0.5` under BSD-3-Clause, and `github.com/alecthomas/assert/v2 v2.10.0` and `github.com/alecthomas/repr v0.4.0` under MIT. The exact dependency graph passed the open-source licence gate. Upstream licence and patent texts are retained under `third_party/go-licenses/`, and `NOTICE` records the applicable attribution. [S4 candidate register](../decisions/S4-licence-register.md) · [Measured writer](../decisions/M3-event-lake.md)
+
+The tests-only runs failed on missing writer and ledger contracts. Inert writer interfaces failed readback and all injected ENOSPC and floor assertions. The fresh and 0021-upgrade database assertions found schema 21 and absent manifest functions. The restore test rejected the new function entries before the allowlist was extended. The final focused run passed the named tests with a disk-backed UTF-8 PostgreSQL 17.12 fixture. It exercised a real lost COMMIT acknowledgement, a concurrent sweep and publish, an incomplete generation, exact Parquet readback and byte-exact custody preservation.
+
+| Go test check | Passed tests and subtests | Failed | Skipped |
+|---|---:|---:|---:|
+| Task 4 plan selector | 51 | 0 | 0 |
+| `TestM2BackupDumpObjects` | 1 | 0 | 0 |
+| Whole module, default build | 2,283 | 0 | 15 |
+| Whole module, `fartex_fake` | 2,297 | 0 | 15 |
+| Race detector, analysis, Parquet, ledger and launcher | 681 | 0 | 0 |
+| Task 4 selector after restoring all mutations | 51 | 0 | 0 |
+
+Both whole-module builds covered 47 packages. The skips were optional kind, OpenSSH, Chainsaw and native EVTX fixture checks. Tests used the pinned Go 1.26.12 image with one Go runner at a time, a 2 GiB memory cap, two CPUs, `go test -p 1`, `GOMAXPROCS=2` and `GOGC=50`. The race detector enabled CGO in its runner. The development database was untouched.
+
+All 12 isolated guard mutations triggered their expected assertions. They covered case, evidence, mapping, scope, disk reserve, directory sync, payload checksum, custody digest, generation version consistency, ordinal continuity, public function execution and the sweep/publication lock. The mutations ran in disposable copies. `gofmt -l` was clean for all Go source directories and `go mod verify` passed.
+
+Whole-module `go vet -p 1` passed for Linux, Windows and Darwin amd64 in both build modes. The Windows and Darwin checks were cross-vet runs. Govulncheck v1.11.0 exited zero with no findings in reachable code or imported packages. The only module-level advisory was the existing `GO-2026-5932` in the unused `golang.org/x/crypto/openpgp` package. [Go vulnerability advisory](https://pkg.go.dev/vuln/GO-2026-5932)
+
+Cleanup left zero `fxm3p` containers, networks, volumes or image tags. Task 5 interoperability, Task 10 deployment and a physical crash or disk-exhaustion exercise remain unverified.

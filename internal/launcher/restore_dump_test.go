@@ -42,6 +42,13 @@ func TestM2BackupDumpObjects(t *testing.T) {
 		"FUNCTION public analysis_finish(uuid, uuid, uuid, text, text, text, bigint, text, text, timestamp with time zone) fartex",
 		"FUNCTION public analysis_progress(uuid, uuid) fartex",
 		"VIEW public agent_model_evidence fartex",
+		"FUNCTION public lake_publish_segment(uuid, uuid, uuid, text, text, text, bigint, jsonb, jsonb) fartex",
+		"FUNCTION public lake_pending_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb) fartex",
+		"FUNCTION public lake_activate_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb, text) fartex",
+		"FUNCTION public lake_read_generation(uuid, uuid, uuid, text) fartex",
+		"FUNCTION public lake_invalidate_generation() fartex",
+		"FUNCTION public lake_valid_coverage(jsonb) fartex",
+		"FUNCTION public lake_require_activation() fartex",
 	} {
 		if err := validateDumpList("1; 1259 100 " + object + "\n"); err != nil {
 			t.Errorf("backup rejected %q: %v", object, err)
@@ -59,6 +66,7 @@ func TestM2BackupDumpObjects(t *testing.T) {
 		"FUNCTION public credential_broker_incarnation(text) fartex",
 		"FUNCTION public analysis_renew(uuid, uuid, uuid, text, text, text, integer) fartex",
 		"FUNCTION public analysis_unknown() fartex",
+		"FUNCTION public lake_activate_generation(uuid, uuid, uuid, text, text, text, integer, text, jsonb, text) fartex",
 		"FUNCTION other_schema reach_immutable() fartex",
 		"VIEW public agent_model_unknown fartex",
 		"VIEW public agent_model_evidence other_owner",

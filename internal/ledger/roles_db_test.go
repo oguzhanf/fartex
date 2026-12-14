@@ -145,6 +145,8 @@ var matrix = map[string]decision{
 	"analysis_readers":      {},
 	"analysis_revisions":    {},
 	"analysis_sources":      {},
+	"lake_generations":      {},
+	"lake_segments":         {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
