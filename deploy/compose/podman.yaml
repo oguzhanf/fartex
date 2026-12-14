@@ -58,3 +58,22 @@ services:
       - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
       - /run/private:size=1m,U,mode=0700,noexec,nosuid,nodev
       - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+
+x-fartex-analysis:
+  services:
+    analysis-init:
+      tmpfs:
+        - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+    analysis:
+      tmpfs:
+        - /scratch:size=256m,U,mode=0700,noexec,nosuid,nodev
+        - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+    lake-query:
+      tmpfs:
+        - /tmp:size=384m,U,mode=0700,noexec,nosuid,nodev
+        - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
+    yara:
+      tmpfs:
+        - /tmp:size=16m,U,mode=0700,noexec,nosuid,nodev
+        - /scratch:size=32m,U,mode=0700,noexec,nosuid,nodev
+        - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev

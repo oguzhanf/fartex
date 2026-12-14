@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -52,6 +53,7 @@ func run() error {
 			return fmt.Errorf("OS confinement self-test: %w", err)
 		}
 		report["os_denied"] = map[string]bool{"outside_file": true, "socket": true}
+		report["confined_duckdb"] = true
 		return json.NewEncoder(os.Stdout).Encode(report)
 	case len(os.Args) == 2 && os.Args[1] == "--scan":
 		return enterStage("--scan-confined")
@@ -70,11 +72,28 @@ func run() error {
 		if err := verifyConfinement(); err != nil {
 			return err
 		}
-		return checkProbeFiles()
+		if err := checkProbeFiles(); err != nil {
+			return err
+		}
+		// Exercise DuckDB startup, configuration locking and a Parquet read
+		// after re-exec with both OS restrictions active. Only spill is writable.
+		dir, err := os.Getwd()
+		if err != nil {
+			return lakequery.ErrUnavailable
+		}
+		_, err = runner.SelfTest(context.Background(), filepath.Join(dir, "spill"))
+		return err
 	case len(os.Args) == 3 && os.Args[1] == "--socket":
-		return serveSocket(os.Args[2])
+		return serveSocket(os.Args[2], os.Stdin)
+	case len(os.Args) == 5 && os.Args[1] == "--socket" && os.Args[3] == "--key-file":
+		key, err := os.Open(os.Args[4])
+		if err != nil {
+			return lakequery.ErrUnavailable
+		}
+		defer key.Close()
+		return serveSocket(os.Args[2], key)
 	default:
-		return fmt.Errorf("usage: fartex-lake-query --self-test | --socket /run/lake/query.sock")
+		return fmt.Errorf("usage: fartex-lake-query --self-test | --socket /run/lake/query.sock [--key-file FILE]")
 	}
 }
 
@@ -128,6 +147,14 @@ func restrictStage(dir, spill, binary string) error {
 		allowStagePath(rules, "/lib64/ld-linux-x86-64.so.2", executable) != nil {
 		return lakequery.ErrUnavailable
 	}
+	// DuckDB reads its own resource limits during startup. In the private
+	// cgroup v2 namespace these files are at the mount root. The chroot
+	// fixture omits both mounts. Grant no directory access or writes.
+	for _, path := range []string{"/proc/self/cgroup", "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/cpu.max"} {
+		if err := allowStagePath(rules, path, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil && err != unix.ENOENT {
+			return lakequery.ErrUnavailable
+		}
+	}
 	for _, libDir := range []string{"/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64"} {
 		for _, name := range []string{"libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2",
 			"librt.so.1", "libgcc_s.so.1", "libstdc++.so.6"} {
@@ -179,7 +206,7 @@ func probeConfinement(ctx context.Context) error {
 	}
 	cmd := exec.CommandContext(ctx, binary, "--sandbox-probe")
 	cmd.Dir = dir
-	cmd.Env = []string{"TMPDIR=" + dir, "HOME=" + dir, "LC_ALL=C", "TZ=UTC"}
+	cmd.Env = []string{"TMPDIR=" + dir, "HOME=" + dir, "LC_ALL=C", "TZ=UTC", "GOMAXPROCS=2"}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -195,6 +222,17 @@ func checkProbeFiles() error {
 	}
 	if !os.IsPermission(err) {
 		return lakequery.ErrUnavailable
+	}
+	// Where mounted, unrelated procfs and cgroup files must remain unreadable.
+	for _, path := range []string{"/proc/self/status", "/sys/fs/cgroup/memory.current"} {
+		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err == nil {
+			unix.Close(fd)
+			return lakequery.ErrUnavailable
+		}
+		if err != unix.EACCES && err != unix.ENOENT {
+			return lakequery.ErrUnavailable
+		}
 	}
 	body, err := os.ReadFile("allowed")
 	if err != nil || string(body) != "fixture" {
@@ -269,11 +307,11 @@ func openDuckDB() (*sql.DB, error) {
 	return db, nil
 }
 
-func serveSocket(path string) error {
+func serveSocket(path string, input io.Reader) error {
 	if !filepath.IsAbs(path) || !filepath.IsAbs(os.TempDir()) {
 		return lakequery.ErrUnavailable
 	}
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 67))
+	raw, err := io.ReadAll(io.LimitReader(input, 67))
 	if err != nil || len(raw) >= 67 {
 		return lakequery.ErrUnavailable
 	}
@@ -297,6 +335,21 @@ func serveSocket(path string) error {
 	}
 	defer os.RemoveAll(tempRoot)
 	addr := &net.UnixAddr{Name: path, Net: "unix"}
+	if old, err := os.Lstat(path); err == nil {
+		if old.Mode().Type() != os.ModeSocket {
+			return lakequery.ErrUnavailable
+		}
+		conn, err := net.DialTimeout("unix", path, time.Second)
+		if err == nil {
+			conn.Close()
+			return lakequery.ErrUnavailable
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) || os.Remove(path) != nil {
+			return lakequery.ErrUnavailable
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return lakequery.ErrUnavailable
+	}
 	listener, err := net.ListenUnix("unix", addr)
 	if err != nil {
 		return lakequery.ErrUnavailable

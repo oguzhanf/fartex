@@ -33,15 +33,28 @@ func checkAnalysisUpgrade(t *testing.T) {
 		t.Fatal("upgrade changed legacy job")
 	}
 	want := map[string][]string{
-		"analysis_protect_job": {}, "analysis_protect_scope": {}, "analysis_scope_live": {}, "analysis_dirty": {},
-		"analysis_dispatch": {}, "analysis_live": {},
-		"analysis_check_intake": {"fartex_api"}, "analysis_admit": {"fartex_api"}, "analysis_progress": {"fartex_api"},
-		"analysis_claim": {"fartex_normalizer", "fartex_scanner"}, "analysis_renew": {"fartex_normalizer", "fartex_scanner"},
-		"analysis_finish": {"fartex_normalizer", "fartex_scanner"},
+		"analysis_protect_job()":                                       {},
+		"analysis_protect_scope()":                                     {},
+		"analysis_scope_live(uuid, uuid, bigint)":                      {},
+		"analysis_dirty(uuid, uuid)":                                   {},
+		"analysis_dispatch(text)":                                      {},
+		"analysis_live(uuid, uuid, uuid, text, text, text, bigint)":    {},
+		"analysis_check_intake(uuid, bigint, bigint, bigint, boolean)": {"fartex_api"},
+		"analysis_admit(uuid, uuid, text, text, bigint)":               {"fartex_api"},
+		"analysis_progress(uuid, uuid)":                                {"fartex_api"},
+		"analysis_claim(text, text, bigint, bigint, boolean)":          {"fartex_normalizer", "fartex_scanner"},
+		"analysis_renew(uuid, uuid, uuid, text, text, text, bigint)":   {"fartex_normalizer", "fartex_scanner"},
+		"analysis_finish(uuid, uuid, uuid, text, text, text, bigint, text, text, timestamp with time zone)": {"fartex_normalizer", "fartex_scanner"},
+		"analysis_fleet_pressure(text, boolean)":                                                            {"fartex_normalizer", "fartex_scanner"},
+		"analysis_fleet_ready()":                                                                            {"fartex_normalizer", "fartex_scanner"},
+		"analysis_orphan_guard(text)":                                                                       {"fartex_normalizer"},
+		"analysis_reconcile(integer, uuid, uuid)":                                                           {"fartex_api", "fartex_collector", "fartex_normalizer"},
+		"analysis_reconcile_brokered(uuid, uuid, text)":                                                     {"fartex_custody"},
+		"analysis_work_source(uuid, uuid, uuid, text, text, text, bigint)":                                  {"fartex_normalizer", "fartex_scanner"},
 	}
 	for name, db := range map[string]*ledger.DB{"fresh": fresh, "upgraded": upgraded} {
 		t.Run(name, func(t *testing.T) {
-			rows, err := db.Query(t.Context(), `SELECT p.proname,p.prosecdef,
+			rows, err := db.Query(t.Context(), `SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')',p.prosecdef,
 				p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())],
 				EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
 					WHERE a.grantee=0 AND a.privilege_type='EXECUTE'),
@@ -61,7 +74,7 @@ func checkAnalysisUpgrade(t *testing.T) {
 					t.Fatal(err)
 				}
 				allowed, known := want[name]
-				if !known || definer != (name != "analysis_protect_job") || !pinned || public || !slices.Equal(allowed, roles) {
+				if !known || definer != (name != "analysis_protect_job()") || !pinned || public || !slices.Equal(allowed, roles) {
 					t.Errorf("%s has definer=%t pinned=%t public=%t executors=%v", name, definer, pinned, public, roles)
 				}
 				seen[name] = true
@@ -99,6 +112,7 @@ func checkAnalysisUpgrade(t *testing.T) {
 					kind, other = other, kind
 				}
 				refused(t, worker, "worker claims from another lane", `SELECT analysis_claim($1,'fixture-worker',8589934592,0,true)`, other)
+				refused(t, worker, "worker pauses another lane", `SELECT analysis_fleet_pressure($1,true)`, other)
 				var lease *queueLease
 				if err := worker.QueryRow(t.Context(), `SELECT analysis_claim($1,'fixture-worker',8589934592,0,true)`, kind).Scan(&lease); err != nil || lease != nil {
 					t.Errorf("worker could not claim its own empty lane: %+v, %v", lease, err)

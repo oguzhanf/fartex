@@ -15,9 +15,12 @@ import (
 	"strings"
 )
 
-// Services are the images that Fartex builds itself. Each is published as
+// Services are the base images that Fartex builds itself. Each is published as
 // <registry>/fartex-<service>.
 var Services = []string{"api", "collector", "detect", "gateway", "agents"}
+
+// AnalysisServices are available as a complete optional release set on amd64.
+var AnalysisServices = []string{"analysis", "lake-query", "yara"}
 
 // PlaceholderKey is the public key that the bootstraps and the launcher carry
 // until the owner publishes a real minisign key. It never verifies anything.
@@ -61,15 +64,17 @@ func ParseInfo(version, registry, images, bundles string) (Info, error) {
 		return info, errors.New("the compiled-in registry is not valid")
 	}
 	if images != "" {
+		seen := make(map[string]bool, len(Services)+len(AnalysisServices))
 		for _, entry := range strings.Split(images, ",") {
 			service, ids, ok := strings.Cut(entry, "=")
 			manifest, config, ok2 := strings.Cut(ids, "/")
-			if !ok || !ok2 || !validService(service) || !digestPattern.MatchString(manifest) || !digestPattern.MatchString(config) {
+			if !ok || !ok2 || seen[service] || !validService(service) || !digestPattern.MatchString(manifest) || !digestPattern.MatchString(config) {
 				return info, fmt.Errorf("the compiled-in image list is not valid: %q", entry)
 			}
+			seen[service] = true
 			info.Images = append(info.Images, Image{Service: service, Manifest: manifest, Config: config})
 		}
-		if len(info.Images) != len(Services) {
+		if !info.HasDigests() || (len(seen) != len(Services) && len(seen) != len(Services)+len(AnalysisServices)) {
 			return info, errors.New("the compiled-in image list is incomplete")
 		}
 	}
@@ -91,11 +96,23 @@ func validService(name string) bool {
 			return true
 		}
 	}
+	for _, service := range AnalysisServices {
+		if service == name {
+			return true
+		}
+	}
 	return false
 }
 
 // HasDigests says whether this is a release build, with image digests.
-func (i Info) HasDigests() bool { return len(i.Images) == len(Services) }
+func (i Info) HasDigests() bool {
+	for _, service := range Services {
+		if _, ok := i.Image(service); !ok {
+			return false
+		}
+	}
+	return true
+}
 
 // Image returns the image of a service.
 func (i Info) Image(service string) (Image, bool) {

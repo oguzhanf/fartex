@@ -27,7 +27,7 @@ func pendingRestore(home string) bool {
 }
 
 // updateFiles are the state files that an update changes and that rollback puts back.
-var updateFiles = []string{"state.json", "compose.env", "kit.yaml", "podman.yaml", ownershipFile, "endpoint.yaml", "model.yaml"}
+var updateFiles = []string{"state.json", "compose.env", "kit.yaml", "podman.yaml", ownershipFile, "endpoint.yaml", "model.yaml", analysisFile, analysisPodmanFile}
 
 func (l *Launcher) cmdUpdate(ctx context.Context, args []string) int {
 	var o installOptions
@@ -194,11 +194,14 @@ func (l *Launcher) update(ctx context.Context, o installOptions) int {
 		fmt.Fprintf(l.out, "Fartex %s is installed, and this program is older (%s). Fartex does not go back to an older version, because the data was changed for the newer one. Use the newer launcher, or restore a backup into a clean install of the older version.\n", old, target)
 		return 1
 	}
-	items := l.imageItems(target, o.registry)
+	items := l.imageItems(target, o.registry, inst.state.Analysis)
 	run.items, run.port, run.old, run.oldInst = items, inst.port(), old, inst
 
 	needPull := false
 	for _, item := range items {
+		if item.optional {
+			continue
+		}
 		if id, present := l.imageID(ctx, item.local); !present || !item.accepts(id) {
 			needPull = true
 		}
@@ -308,7 +311,7 @@ func (u *updateRun) execute(ctx context.Context) error {
 		if _, ok := l.imageID(ctx, item.pullRef); ok || item.pullRef == "" {
 			data["pulledExisted"] = "true"
 		}
-		if err := u.step("image", item.local, data, func(map[string]string) error { return u.ensureImage(ctx, item) }); err != nil {
+		if err := u.step("image", item.local, data, func(map[string]string) error { return u.ensureSelectedImage(ctx, item) }); err != nil {
 			return err
 		}
 	}
@@ -333,6 +336,8 @@ func (u *updateRun) execute(ctx context.Context) error {
 		if pins := l.releaseImagePins(); pins != nil {
 			st.ImageConfigs = pins.configs
 			st.ImageManifests = pins.manifests
+			st.AnalysisConfigs = pins.analysisConfigs
+			st.AnalysisManifests = pins.analysisManifests
 		}
 		local := u.opts.bundle != ""
 		next.useLocalImages = &local

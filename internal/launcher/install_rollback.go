@@ -184,7 +184,7 @@ func (l *Launcher) undoStep(ctx context.Context, home string, step journalStep, 
 			}
 		}
 		if !pre["secrets"] {
-			for _, name := range append([]string{ownerSecret, reachApprovalSecret}, roleSecretNames[:]...) {
+			for _, name := range append([]string{ownerSecret, reachApprovalSecret}, allRoleSecretNames()...) {
 				_ = os.Remove(filepath.Join(home, secretsDirName, name))
 			}
 			removeDotTemp(filepath.Join(home, secretsDirName))
@@ -224,7 +224,7 @@ func (l *Launcher) undoStep(ctx context.Context, home string, step journalStep, 
 	case "stack":
 		pre := strings.Split(step.Data["volumes"], ",")
 		var ours []string
-		for _, v := range fartexVolumes {
+		for _, v := range allFartexVolumes() {
 			if !slices.Contains(pre, v) {
 				ours = append(ours, v)
 			}
@@ -241,7 +241,7 @@ func (l *Launcher) undoStep(ctx context.Context, home string, step journalStep, 
 func removeDotTemp(dir string) {
 	entries, _ := os.ReadDir(dir)
 	known := append(slices.Clone(stateNames), ownerSecret, reachApprovalSecret)
-	known = append(known, roleSecretNames[:]...)
+	known = append(known, allRoleSecretNames()...)
 	for _, e := range entries {
 		if e.IsDir() {
 			continue

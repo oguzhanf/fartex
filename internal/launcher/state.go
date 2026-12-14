@@ -74,9 +74,12 @@ type savedState struct {
 	Runtime     string `json:"runtime,omitempty"`
 	RuntimePath string `json:"runtimePath,omitempty"`
 	// Engines can identify a release image by its configuration or manifest.
-	ImageConfigs   [5]string `json:"imageConfigs,omitzero"`
-	ImageManifests [5]string `json:"imageManifests,omitzero"`
-	InstallID      string    `json:"installId,omitempty"`
+	ImageConfigs      [5]string `json:"imageConfigs,omitzero"`
+	ImageManifests    [5]string `json:"imageManifests,omitzero"`
+	Analysis          bool      `json:"analysis,omitempty"`
+	AnalysisConfigs   [3]string `json:"analysisConfigs,omitzero"`
+	AnalysisManifests [3]string `json:"analysisManifests,omitzero"`
+	InstallID         string    `json:"installId,omitempty"`
 }
 
 type installation struct {
@@ -88,6 +91,7 @@ type installation struct {
 	droppedAddress string
 	// useLocalImages, when set, changes the LocalImages choice of the saved state.
 	useLocalImages *bool
+	useAnalysis    *bool
 	// useRuntime is set when saving the engine selected for a start.
 	useRuntime containerRuntime
 	imagePins  *imagePins
@@ -341,6 +345,9 @@ func saveInstallation(home string, inst installation, port int, release string, 
 	if inst.useLocalImages != nil {
 		state.LocalImages = *inst.useLocalImages
 	}
+	if inst.useAnalysis != nil {
+		state.Analysis = *inst.useAnalysis
+	}
 	if validRuntime(inst.useRuntime.executable) && filepath.IsAbs(inst.useRuntime.path) {
 		state.Runtime = inst.useRuntime.executable
 		state.RuntimePath = inst.useRuntime.path
@@ -348,6 +355,8 @@ func saveInstallation(home string, inst installation, port int, release string, 
 	if inst.imagePins != nil {
 		state.ImageConfigs = inst.imagePins.configs
 		state.ImageManifests = inst.imagePins.manifests
+		state.AnalysisConfigs = inst.imagePins.analysisConfigs
+		state.AnalysisManifests = inst.imagePins.analysisManifests
 	}
 	switch {
 	case endpoint.clear:
@@ -371,13 +380,16 @@ func saveInstallation(home string, inst installation, port int, release string, 
 			return inst, err
 		}
 	}
-	if err := ensureSecretFiles(home, &inst); err != nil {
+	if err := ensureSecretFiles(home, &inst, state.Analysis); err != nil {
 		return inst, err
 	}
 	if err := writeStateFile(home, "kit.yaml", []byte(kitText(state.LocalImages)), false); err != nil {
 		return inst, err
 	}
 	if err := writeStateFile(home, podmanFile, []byte(kit.Podman), false); err != nil {
+		return inst, err
+	}
+	if err := saveAnalysisOverlay(home, state.Analysis, state.InstallID); err != nil {
 		return inst, err
 	}
 	if state.InstallID != "" {

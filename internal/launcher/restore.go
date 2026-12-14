@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -92,6 +94,10 @@ func (l *Launcher) cmdRestore(ctx context.Context, args []string) int {
 		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
 		return 1
 	}
+	if _, err := validateLakeBackup(filepath.Join(parts, partLake)); err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
+		return 1
+	}
 	installed := strings.TrimPrefix(inst.state.Images.API, apiImage)
 	if meta.Version != installed {
 		fmt.Fprintf(l.out, "The backup is from Fartex %s, but Fartex %s is installed here. A backup can be restored only into the same version. Install that version (or restore, then update). Nothing was changed.\n", meta.Version, installed)
@@ -150,6 +156,10 @@ func (l *Launcher) verifyBackupCommand(home, file, secretsTo string, options bac
 		return 1
 	}
 	if err := validateEvidenceFile(filepath.Join(parts, partEvidence)); err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s.\n", err)
+		return 1
+	}
+	if _, err := validateLakeBackup(filepath.Join(parts, partLake)); err != nil {
 		fmt.Fprintf(l.out, "The backup was refused: %s.\n", err)
 		return 1
 	}
@@ -236,6 +246,11 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 			return err
 		}
 	}
+	lakeFile := filepath.Join(parts, partLake)
+	withLake, err := validateLakeBackup(lakeFile)
+	if err != nil {
+		return err
+	}
 	secrets := inst.secrets()
 	run := func(args ...string) error {
 		r := l.compose(ctx, home, args...)
@@ -264,6 +279,9 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 		return err
 	}
 	if _, err := dump.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err := l.stopAnalysis(ctx, home); err != nil {
 		return err
 	}
 	if err := run("stop", "api", "collector", "detect", "gateway", "agents", "velociraptor"); err != nil {
@@ -319,6 +337,18 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 			return fmt.Errorf("the evidence could not be restored: %s", firstLine(redact(r.stderr, secrets...)))
 		}
 	}
+	if withLake {
+		if !l.hasLakeVolume(ctx) {
+			fmt.Fprintln(l.out, "The backup contains a derived lake. Its volume is unavailable in this installation.")
+		} else if err := l.restoreLake(ctx, inst, lakeFile); err != nil {
+			fmt.Fprintln(l.out, err.Error())
+		}
+	}
+	if withLake || inst.state != nil && inst.state.Analysis {
+		if err := l.reconcileRestoredLake(ctx, home, inst); err != nil {
+			fmt.Fprintln(l.out, err.Error())
+		}
+	}
 	port := inst.port()
 	if err := run("up", "-d"); err != nil {
 		return err
@@ -327,6 +357,103 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 	defer cancel()
 	if ready, failed := l.waitReady(startup, home, portalURL(port), port); !ready {
 		return fmt.Errorf("the %s service did not become ready after the restore", failed)
+	}
+	return nil
+}
+
+var restoredLakeKey = regexp.MustCompile(`^[0-9a-f]{64}-[0-9a-f]{64}\.parquet$`)
+var restoredEvidenceKey = regexp.MustCompile(`^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$`)
+
+func validateLakeBackup(name string) (bool, error) {
+	file, err := os.Open(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.New("the derived lake backup could not be opened")
+	}
+	defer file.Close()
+	reader := tar.NewReader(file)
+	seen := map[string]bool{}
+	for {
+		hdr, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return true, nil
+		}
+		if err != nil || hdr.Typeflag != tar.TypeReg || !restoredLakeKey.MatchString(hdr.Name) ||
+			hdr.Linkname != "" || len(hdr.PAXRecords) > 1 ||
+			(len(hdr.PAXRecords) == 1 && hdr.PAXRecords["path"] != hdr.Name) || seen[hdr.Name] ||
+			hdr.Size <= 0 || hdr.Size > 1<<30 || len(seen) >= 1_000_000 {
+			return false, errors.New("the derived lake backup contains an unsafe entry")
+		}
+		seen[hdr.Name] = true
+		digest := sha256.New()
+		if _, err := io.Copy(digest, reader); err != nil || hex.EncodeToString(digest.Sum(nil)) != hdr.Name[65:129] {
+			return false, errors.New("a derived lake object did not match its content digest")
+		}
+	}
+}
+
+func (l *Launcher) restoreLake(ctx context.Context, inst installation, archive string) error {
+	file, err := os.Open(archive)
+	if err != nil {
+		return errors.New("The derived lake archive could not be opened.")
+	}
+	defer file.Close()
+	// Objects are content addressed. Keep data outside the restored manifest
+	// for the normal orphan sweep, and replace only entries in the archive.
+	result := l.streamCommand(ctx, file, io.Discard, lakeToolArgs(inst, false, "tar", "--no-same-owner", "--no-same-permissions",
+		"--unlink-first", "-xf", "-", "-C", "/data/lake")...)
+	if !result.ok() {
+		return errors.New("The derived lake could not be extracted. Event queries may report incomplete coverage.")
+	}
+	return nil
+}
+
+func (l *Launcher) reconcileRestoredLake(ctx context.Context, home string, inst installation) error {
+	const query = `SELECT DISTINCT x.hash, x.path FROM (
+		SELECT s.segment->>'SHA256' AS hash, 'lake/' || (s.segment->>'StorageKey') AS path
+		FROM lake_segments s JOIN lake_generations g ON (s.case_id,s.evidence_id,s.generation_id)=(g.case_id,g.evidence_id,g.id)
+		WHERE g.active
+		UNION
+		SELECT e.sha256, 'evidence/' || e.stored_at FROM evidence e
+		JOIN lake_generations g ON (g.case_id,g.evidence_id)=(e.case_id,e.id) WHERE g.active
+	) x LIMIT 10001`
+	result := l.compose(ctx, home, "exec", "-T", "ledger", "psql", "-w", "-U", "fartex", "-d", "fartex", "-At", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-c", query)
+	if !result.ok() {
+		return errors.New("The restored lake manifest could not be reconciled.")
+	}
+	var lake, evidence strings.Builder
+	for i, line := range strings.Split(strings.TrimSpace(result.stdout), "\n") {
+		if line == "" {
+			continue
+		}
+		hash, value, ok := strings.Cut(line, "\t")
+		if !ok || !validSHA256(hash) || i >= 10_000 {
+			return errors.New("The restored lake manifest exceeds reconciliation bounds or contains an invalid digest.")
+		}
+		dir, name, _ := strings.Cut(value, "/")
+		switch {
+		case dir == "lake" && restoredLakeKey.MatchString(name) && name[65:129] == hash:
+			fmt.Fprintf(&lake, "%s  /data/lake/%s\n", hash, name)
+		case dir == "evidence" && restoredEvidenceKey.MatchString(name) && strings.HasSuffix(name, "/"+hash):
+			fmt.Fprintf(&evidence, "%s  /data/evidence/%s\n", hash, name)
+		default:
+			return errors.New("The restored lake manifest contains an invalid object path.")
+		}
+	}
+	for _, check := range []struct {
+		list *strings.Builder
+		args []string
+	}{
+		{&lake, lakeToolArgs(inst, true, "sha256sum", "--check", "--strict", "--quiet", "-")},
+		{&evidence, evidenceToolArgs(inst, true, "sha256sum", "--check", "--strict", "--quiet", "-")},
+	} {
+		if check.list.Len() > 0 {
+			if r := l.streamCommand(ctx, strings.NewReader(check.list.String()), io.Discard, check.args...); !r.ok() {
+				return errors.New("An object referenced by the restored lake is missing or damaged. Event queries may report incomplete coverage.")
+			}
+		}
 	}
 	return nil
 }
@@ -446,6 +573,10 @@ func allowedDumpObject(object string) bool {
 			"analysis_claim(text, text, bigint, bigint, boolean)", "analysis_progress(uuid, uuid)",
 			"analysis_renew(uuid, uuid, uuid, text, text, text, bigint)",
 			"analysis_finish(uuid, uuid, uuid, text, text, text, bigint, text, text, timestamp with time zone)":
+			return true
+		case "analysis_work_source(uuid, uuid, uuid, text, text, text, bigint)", "analysis_reconcile(integer, uuid, uuid)",
+			"analysis_orphan_guard(text)", "analysis_fleet_ready()", "analysis_fleet_pressure(text, boolean)",
+			"analysis_reconcile_brokered(uuid, uuid, text)":
 			return true
 		case "lake_publish_segment(uuid, uuid, uuid, text, text, text, bigint, jsonb, jsonb)",
 			"lake_pending_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb)",

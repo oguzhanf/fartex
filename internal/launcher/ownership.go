@@ -25,10 +25,24 @@ func ownershipOverlay(id string) string {
 			fmt.Fprintf(&out, "  %s:\n    labels:\n      %s: \"%s\"\n", name, installOwnerLabel, id)
 		}
 	}
-	labels("services", append(slices.Clone(serviceNames[:]), initServices[:]...))
+	labels("services", slices.Concat(serviceNames[:], initServices[:]))
 	labels("networks", []string{"default", "detect", "agents_db", "gateway_net"})
 	labels("volumes", fartexVolumes)
 	return out.String()
+}
+
+// Keep optional labels with their definitions. Compose also reads ownership.yaml
+// with just the base kit, where a label-only service would have no image.
+func labelAnalysisOverlay(body, id string) (string, error) {
+	names := slices.Concat(analysisServices[:], []string{"analysis-init", "analysis_db", "scanner_db", lakeVolume, lakeIPCVolume})
+	for _, name := range names {
+		header := "\n  " + name + ":\n"
+		if strings.Count(body, header) != 1 {
+			return "", fmt.Errorf("expected one analysis resource named %s", name)
+		}
+		body = strings.Replace(body, header, header+"    labels:\n      "+installOwnerLabel+": \""+id+"\"\n", 1)
+	}
+	return body, nil
 }
 
 func modelComposeText(id string) string {

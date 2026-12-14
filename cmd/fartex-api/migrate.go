@@ -88,6 +88,44 @@ func migrateCommand(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
+// migrateAnalysisCommand provisions only the optional fleet's roles, after
+// the ordinary owner migration has completed. It has no schema write path.
+func migrateAnalysisCommand(ctx context.Context, out io.Writer) error {
+	ownerURL := os.Getenv("FARTEX_DB_OWNER_URL")
+	ownerPassword, err := procsec.LoadSecret(os.Getenv("FARTEX_DB_OWNER_PASSWORD_FILE"))
+	if err != nil || ownerURL == "" {
+		return errors.New("The analysis role setup could not read the database owner configuration.")
+	}
+	passwords := map[string]string{}
+	for role, env := range map[string]string{
+		ledger.RoleNormalizer: "FARTEX_ROLE_PASSWORD_FILE_NORMALIZER",
+		ledger.RoleScanner:    "FARTEX_ROLE_PASSWORD_FILE_SCANNER",
+	} {
+		password, err := ledger.ReadPasswordFile(os.Getenv(env))
+		if err != nil {
+			return fmt.Errorf("The password file of the database role %s could not be read.", role)
+		}
+		passwords[role] = password
+	}
+	database, err := ledger.OpenWithPassword(ctx, ownerURL, ownerPassword)
+	if err != nil {
+		return errors.New("The database connection settings for analysis role setup are invalid.")
+	}
+	defer database.Close()
+	want, err := ledger.LatestSchemaVersion()
+	if err != nil {
+		return errors.New("The required analysis schema version could not be determined.")
+	}
+	if err := waitForSchema(ctx, database, want, schemaWaitTimeout, schemaCheckInterval); err != nil {
+		return err
+	}
+	if err := ledger.SetRolePasswords(ctx, database.Pool, passwords); err != nil {
+		return errors.New("Fartex could not provision the two analysis roles.")
+	}
+	fmt.Fprintln(out, "The analysis database roles are ready.")
+	return nil
+}
+
 // waitForSchema waits until the ledger has the schema version this program is
 // built for. The service never migrates: the migrate step does, and the compose
 // file starts the services after it. The wait is for a restart in the middle of

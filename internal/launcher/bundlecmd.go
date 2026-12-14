@@ -230,7 +230,8 @@ func (l *Launcher) bundleCreate(ctx context.Context, args []string) int {
 	defer os.RemoveAll(work)
 	run := &installRun{l: l, opts: installOptions{registry: registry}, version: l.info.Version}
 	var sources []bundleSource
-	for _, item := range l.imageItems(l.info.Version, registry) {
+	_, hasAnalysis := l.info.Image("analysis")
+	for _, item := range l.imageItems(l.info.Version, registry, arch == "amd64" && hasAnalysis) {
 		item := item
 		if id, present := l.imageID(ctx, item.local); !present || !item.accepts(id) {
 			if err := run.pull(ctx, &item); err != nil {

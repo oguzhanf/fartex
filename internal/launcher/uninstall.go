@@ -43,7 +43,7 @@ func (l *Launcher) cmdUninstall(ctx context.Context, args []string) int {
 // open the data again.
 var dataFiles = []string{"secrets.env", "state.json", stateCreationFile, secretsDirName, modelDirName, modelStatusDirName, "backups"}
 
-var uninstallFiles = []string{"kit.yaml", podmanFile, ownershipFile, "compose.env", endpointFile, modelFile, "answers.json", installJournalName, updateJournalName}
+var uninstallFiles = []string{"kit.yaml", podmanFile, ownershipFile, "compose.env", endpointFile, modelFile, "answers.json", installJournalName, updateJournalName, analysisFile, analysisPodmanFile}
 
 func (l *Launcher) uninstall(ctx context.Context, home string, o uninstallOptions) int {
 	if !dirExists(home) {
@@ -159,7 +159,7 @@ func (l *Launcher) uninstall(ctx context.Context, home string, o uninstallOption
 	problems := 0
 	volumes := []string(nil)
 	if o.removeData {
-		volumes = fartexVolumes
+		volumes = allFartexVolumes()
 	}
 	if err := l.removeProject(ctx, home, volumes); err != nil {
 		fmt.Fprintf(l.out, "%v. Run: %s ps -a --filter label=%s\n", err, l.runtime.executable, composeProjectLabel)
@@ -241,7 +241,7 @@ func (l *Launcher) uninstall(ctx context.Context, home string, o uninstallOption
 }
 
 func removeStateData(home string) error {
-	secretNames := append([]string{ownerSecret, credentialSecret, backupMACKeyFile, reachApprovalSecret}, roleSecretNames[:]...)
+	secretNames := append([]string{ownerSecret, credentialSecret, backupMACKeyFile, reachApprovalSecret}, allRoleSecretNames()...)
 	for dir, names := range map[string][]string{
 		secretsDirName:     secretNames,
 		modelDirName:       {providerFileName, qualificationName},

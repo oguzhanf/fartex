@@ -33,6 +33,25 @@ func TestParseInfoWithoutDigestsIsADevBuild(t *testing.T) {
 	}
 }
 
+func TestParseInfoAnalysisImages(t *testing.T) {
+	image := "=" + m1 + "/" + c1
+	base := "api" + image + ",collector" + image + ",detect" + image + ",gateway" + image + ",agents" + image
+	analysis := ",analysis" + image + ",lake-query" + image + ",yara" + image
+	info, err := ParseInfo("0.1.0", "ghcr.io/oguzhanf", base+analysis, "")
+	if err != nil || !info.HasDigests() || info.Ref("lake-query") != "ghcr.io/oguzhanf/fartex-lake-query@"+m1 {
+		t.Fatalf("analysis release is not usable: %v", err)
+	}
+	for _, invalid := range []string{
+		base + ",analysis" + image,
+		base + ",api" + image,
+		strings.Replace(base, "gateway"+image, "analysis"+image, 1),
+	} {
+		if _, err := ParseInfo("0.1.0", "ghcr.io/oguzhanf", invalid, ""); err == nil {
+			t.Error("accepted a partial fleet or duplicate image")
+		}
+	}
+}
+
 func TestParseInfoRefusesBadValues(t *testing.T) {
 	for name, images := range map[string]string{
 		"short digest":  "api=sha256:abc/" + c1,

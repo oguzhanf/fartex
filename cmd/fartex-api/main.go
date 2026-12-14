@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,6 +23,7 @@ import (
 	"github.com/oguzhanf/fartex/internal/collector"
 	"github.com/oguzhanf/fartex/internal/detect/evtx"
 	"github.com/oguzhanf/fartex/internal/evidence"
+	"github.com/oguzhanf/fartex/internal/lakequery"
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/procsec"
 )
@@ -54,8 +58,15 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	var err error
-	if len(os.Args) > 1 && os.Args[1] == "migrate" {
-		err = migrateCommand(ctx, os.Stdout)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "migrate":
+			err = migrateCommand(ctx, os.Stdout)
+		case "migrate-analysis":
+			err = migrateAnalysisCommand(ctx, os.Stdout)
+		default:
+			err = run(ctx)
+		}
 	} else {
 		err = run(ctx)
 	}
@@ -129,6 +140,10 @@ func run(ctx context.Context) error {
 
 	handler := api.NewServer(database, envOrDefault("FARTEX_PORTAL_DIR", "/app/portal"), startedAt)
 	handler.SetAllowedHosts(api.ParseAllowedHosts(os.Getenv("FARTEX_ALLOWED_HOSTS")))
+	reader, lakeRoot := configuredEventReader(database)
+	if lakeRoot != nil {
+		defer lakeRoot.Close()
+	}
 	handler.SetBackend(api.Backend{
 		Auth:             &auth.Service{Store: database},
 		Ledger:           database,
@@ -137,6 +152,7 @@ func run(ctx context.Context) error {
 		BrokeredEvidence: brokeredStore,
 		Profiles:         profiles,
 		ModelStatusDir:   os.Getenv("FARTEX_MODEL_STATUS_DIR"),
+		EventReader:      reader,
 	})
 	// These limits suit small requests. The routes that stream (event stream,
 	// uploads and downloads of evidence) replace them with per-route deadlines.
@@ -186,6 +202,40 @@ func run(ctx context.Context) error {
 			bootstrapDone = nil
 		}
 	}
+}
+
+func configuredEventReader(database *ledger.DB) (api.EventReader, *os.Root) {
+	dir, socket := os.Getenv("FARTEX_LAKE_DIR"), os.Getenv("FARTEX_LAKE_QUERY_SOCKET")
+	keyFile := os.Getenv("FARTEX_LAKE_QUERY_KEY_FILE")
+	if dir == "" && socket == "" && keyFile == "" {
+		return nil, nil
+	}
+	if !filepath.IsAbs(dir) || !filepath.IsAbs(socket) || !filepath.IsAbs(keyFile) {
+		log.Print("Event search is unavailable because lake query configuration is incomplete.")
+		return nil, nil
+	}
+	keyText, err := ledger.ReadPasswordFile(keyFile)
+	key, decodeErr := hex.DecodeString(keyText)
+	if err != nil || decodeErr != nil || len(key) != 32 {
+		log.Print("Event search is unavailable because its IPC key could not be read.")
+		return nil, nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		clear(key)
+		log.Print("Event search is unavailable because its lake directory could not be opened.")
+		return nil, nil
+	}
+	endpoint := (&url.URL{Scheme: "unix", Path: socket}).String()
+	cursorKey := sha256.Sum256(append([]byte("fartex-lake-api-cursor/v1\x00"), key...))
+	return &lakequery.Client{Broker: &lakequery.Broker{
+		Authority: database, Root: root, CursorKey: cursorKey[:],
+		Engine: &lakequery.IPCClient{URL: endpoint, Key: key},
+		// Leave room in the 384 MiB query tmpfs for spill and metadata, and
+		// reserve the rest of its 1 GiB cgroup for the process and DuckDB.
+		Limits:        lakequery.Limits{MaxScanBytes: 256 << 20},
+		RecordRefusal: database.RecordQueryRefusal,
+	}}, root
 }
 
 // Keep optional capabilities on distinct volumes or directory trees.

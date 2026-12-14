@@ -581,6 +581,7 @@ func (db *DB) AddCollectedFile(ctx context.Context, collectionID, key string, me
 	if err != nil {
 		return EvidenceItem{}, false, err
 	}
+	db.reconcileAnalysisCommit(ctx, item.CaseID, item.ID)
 	return item, created, nil
 }
 

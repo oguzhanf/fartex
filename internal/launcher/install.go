@@ -140,12 +140,18 @@ type imageItem struct {
 	existed  bool
 	archive  string // path of the verified archive, when installing from a bundle
 	manifest release.Member
+	optional bool
 }
 
-func (l *Launcher) imageItems(version string, registry string) []imageItem {
+func (l *Launcher) imageItems(version string, registry string, analysis ...bool) []imageItem {
 	var items []imageItem
-	for _, service := range release.Services {
-		item := imageItem{name: "fartex-" + service, local: "fartex-" + service + ":" + version, own: true}
+	services := release.Services[:]
+	if len(analysis) > 0 && analysis[0] {
+		services = slices.Concat(services, analysisServices[:])
+	}
+	for _, service := range services {
+		item := imageItem{name: "fartex-" + service, local: "fartex-" + service + ":" + version, own: true,
+			optional: slices.Contains(analysisServices[:], service)}
 		if image, ok := l.info.Image(service); ok {
 			item.want = []string{image.Manifest, image.Config}
 			path := l.info.Registry
@@ -212,6 +218,11 @@ func (l *Launcher) install(ctx context.Context, home string, opts installOptions
 	if !found {
 		return l.noRuntime(ctx, home, opts)
 	}
+	analysis, err := l.analysisSelection(ctx, inst)
+	if err != nil {
+		fmt.Fprintln(l.out, err.Error())
+		return 1
+	}
 	if inst.state != nil && inst.state.Images.API != apiImage+version {
 		fmt.Fprintf(l.out, "Fartex %s is installed here, and this program is version %s. Run fartex update to change the version, or fartex uninstall to remove it.\n",
 			strings.TrimPrefix(inst.state.Images.API, apiImage), version)
@@ -227,9 +238,10 @@ func (l *Launcher) install(ctx context.Context, home string, opts installOptions
 		fmt.Fprintln(l.out, "An earlier install did not finish. Fartex continues it. To undo it instead, run fartex install --rollback.")
 	}
 	// A finished install that is healthy needs nothing.
-	if !resuming && inst.state != nil && len(j.records) > 0 {
+	if !resuming && inst.state != nil && inst.state.Analysis == analysis && len(j.records) > 0 {
 		url := portalURL(inst.state.Port)
 		if services, ok := l.services(ctx, home); ok && allHealthy(services) && secretsComplete(home) && l.ready(ctx, url) &&
+			(!analysis || analysisInstallReady(home, inst, services)) &&
 			(opts.port == 0 || opts.port == inst.state.Port) {
 			fmt.Fprintf(l.out, "Fartex is already installed and running at %s.\n", url)
 			l.signIn(ctx, home, url, opts.noOpen)
@@ -241,9 +253,12 @@ func (l *Launcher) install(ctx context.Context, home string, opts installOptions
 	if port == 0 {
 		port = inst.port()
 	}
-	items := l.imageItems(version, opts.registry)
+	items := l.imageItems(version, opts.registry, analysis)
 	needPull := false
 	for _, item := range items {
+		if item.optional {
+			continue
+		}
 		if id, present := l.imageID(ctx, item.local); !present || !item.accepts(id) {
 			needPull = true
 		}
@@ -284,7 +299,7 @@ func (l *Launcher) install(ctx context.Context, home string, opts installOptions
 	}
 	if !l.info.HasDigests() && opts.bundle == "" {
 		for _, item := range items {
-			if !item.own {
+			if !item.own || item.optional {
 				continue
 			}
 			if _, present := l.imageID(ctx, item.local); !present {
@@ -345,6 +360,17 @@ func (l *Launcher) install(ctx context.Context, home string, opts installOptions
 		fmt.Fprintln(l.out, "Fartex could not verify ownership of the project.")
 		return 1
 	}
+	if selected, err := l.analysisSelection(ctx, inst); err != nil || selected != analysis {
+		fmt.Fprintln(l.out, "The analysis configuration changed while the install plan was open. Run the install again.")
+		return 1
+	}
+	if !analysis && inst.state != nil && inst.state.Analysis {
+		if err := l.stopAnalysis(ctx, home); err != nil {
+			fmt.Fprintln(l.out, err.Error())
+			return 1
+		}
+	}
+	inst.useAnalysis = &analysis
 	j.after = l.journalHook()
 	run := &installRun{l: l, opts: opts, home: home, j: j, port: port, version: version, items: items, homeExisted: homeExisted, startedAt: time.Now()}
 	defer run.cleanupTemp()
@@ -352,6 +378,24 @@ func (l *Launcher) install(ctx context.Context, home string, opts installOptions
 		return run.fail(ctx, err)
 	}
 	return run.succeed(ctx)
+}
+
+func analysisInstallReady(home string, inst installation, services map[string]serviceStatus) bool {
+	if !analysisConfigured(home) {
+		return false
+	}
+	for _, name := range analysisSecretNames {
+		if inst.roleSecrets[name] == "" {
+			return false
+		}
+	}
+	for _, name := range analysisServices {
+		status := services[name]
+		if status.State != "running" || (status.Health != "" && status.Health != "healthy") {
+			return false
+		}
+	}
+	return true
 }
 
 func (l *Launcher) journalHook() func(int, string) {
@@ -495,7 +539,7 @@ func (r *installRun) step(op, key string, data map[string]string, fn func(map[st
 	return r.j.done(id)
 }
 
-var stateNames = []string{"state.json", "kit.yaml", "podman.yaml", ownershipFile, "compose.env", "secrets.env", "endpoint.yaml", "model.yaml", "answers.json"}
+var stateNames = []string{"state.json", "kit.yaml", "podman.yaml", ownershipFile, "compose.env", "secrets.env", "endpoint.yaml", "model.yaml", "answers.json", analysisFile, analysisPodmanFile}
 
 func listNames(dir string) []string {
 	entries, err := os.ReadDir(dir)
@@ -558,11 +602,26 @@ func (r *installRun) execute(ctx context.Context, inst installation) error {
 		if _, ok := l.imageID(ctx, item.pullRef); ok || item.pullRef == "" {
 			data["pulledExisted"] = "true"
 		}
-		if err := r.step("image", item.local, data, func(map[string]string) error { return r.ensureImage(ctx, item) }); err != nil {
+		if err := r.step("image", item.local, data, func(map[string]string) error { return r.ensureSelectedImage(ctx, item) }); err != nil {
 			return err
 		}
 	}
 	return r.startStack(ctx, inst)
+}
+
+func (r *installRun) ensureSelectedImage(ctx context.Context, item *imageItem) error {
+	if item.optional && r.opts.bundle != "" && item.archive == "" {
+		if id, present := r.l.imageID(ctx, item.local); !present || !item.accepts(id) {
+			fmt.Fprintf(r.l.out, "The optional image %s is absent from the bundle. Case and custody installation continues.\n", item.name)
+		}
+		return nil
+	}
+	err := r.ensureImage(ctx, item)
+	if err != nil && item.optional && ctx.Err() == nil {
+		fmt.Fprintf(r.l.out, "The optional image %s could not be prepared. Case and custody installation continues.\n", item.name)
+		return nil
+	}
+	return err
 }
 
 // filterNames drops names that are not state: the lock and the journal.

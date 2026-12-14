@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/oguzhanf/fartex/internal/release"
@@ -179,13 +180,26 @@ func (r *installRun) prepareBundle(ctx context.Context) error {
 			}
 			members[member.Ref] = member
 		}
-		if len(members) != len(r.items) {
-			return errors.New("the bundle does not contain the expected set of images")
+		// A full amd64 bundle can also install an ordinary kit. Leave its
+		// verified, unselected analysis images outside the container engine.
+		for ref, member := range members {
+			if slices.ContainsFunc(r.items, func(item imageItem) bool { return item.local == ref }) {
+				continue
+			}
+			service, _, _ := strings.Cut(ref, ":")
+			service = strings.TrimPrefix(service, "fartex-")
+			pin, known := l.info.Image(service)
+			if ref != "fartex-"+service+":"+r.version || !slices.Contains(analysisServices[:], service) || !known || pin.Config != member.Config || pin.Manifest != member.Manifest {
+				return errors.New("the bundle does not contain the expected set of images")
+			}
 		}
 		for i := range r.items {
 			item := &r.items[i]
 			member, ok := members[item.local]
 			if !ok {
+				if item.optional {
+					continue
+				}
 				return fmt.Errorf("the bundle is missing the expected image %s", item.name)
 			}
 			if item.own {

@@ -85,6 +85,7 @@ func scan(ctx context.Context, src io.Reader) yara.Response {
 	cmd := exec.CommandContext(ctx, enginePath, args...)
 	cmd.Dir = "/app"
 	cmd.Env = []string{"HOME=/nonexistent", "LANG=C", "TZ=UTC", "TMPDIR=/tmp", "RAYON_NUM_THREADS=1"}
+	cmd.Stdin = input
 	cmd.ExtraFiles = []*os.File{input}
 	cmd.Stdout = &boundedOutput{}
 	cmd.Stderr = &boundedOutput{}
@@ -97,10 +98,13 @@ func scan(ctx context.Context, src io.Reader) yara.Response {
 		}
 		return err
 	}
-	// Pdeathsig follows the OS thread which starts the scanner.
+	// Both Pdeathsig and the inherited Landlock domain follow the OS thread
+	// that starts the scanner. This one-shot process exits after the reply.
 	runtime.LockOSThread()
+	if err := confineEngineFiles(); err != nil {
+		return reply
+	}
 	err := cmd.Run()
-	runtime.UnlockOSThread()
 	if ctx.Err() != nil {
 		reply.Failure = "scan_timeout"
 		return reply
@@ -116,6 +120,62 @@ func scan(ctx context.Context, src io.Reader) yara.Response {
 	}
 	reply.Matches, reply.Failure = decodeEngine(out.buffer.Bytes(), size)
 	return reply
+}
+
+// The native parser shares a container with the trusted Go scan scheduler.
+// Confine its filesystem before exec so it cannot read originals, other
+// derived data or role credentials. The sealed anonymous input is inherited.
+func confineEngineFiles() error {
+	const abi1 = unix.LANDLOCK_ACCESS_FS_EXECUTE | unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
+		unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR | unix.LANDLOCK_ACCESS_FS_REMOVE_DIR |
+		unix.LANDLOCK_ACCESS_FS_REMOVE_FILE | unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
+		unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_SOCK | unix.LANDLOCK_ACCESS_FS_MAKE_FIFO |
+		unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK | unix.LANDLOCK_ACCESS_FS_MAKE_SYM
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
+		return errno
+	}
+	if abi < 3 {
+		return errors.New("YARA filesystem isolation requires Landlock ABI 3")
+	}
+	access := uint64(abi1 | unix.LANDLOCK_ACCESS_FS_REFER | unix.LANDLOCK_ACCESS_FS_TRUNCATE)
+	rules, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&access)), unsafe.Sizeof(access), 0)
+	runtime.KeepAlive(&access)
+	if errno != 0 {
+		return errno
+	}
+	defer unix.Close(int(rules))
+	const read = unix.LANDLOCK_ACCESS_FS_READ_FILE
+	const executable = read | unix.LANDLOCK_ACCESS_FS_EXECUTE
+	for _, rule := range []struct {
+		path   string
+		access uint64
+	}{{enginePath, executable}, {rulesPath, read}, {"/lib", executable}, {"/lib64", executable}} {
+		if err := allowEnginePath(rules, rule.path, rule.access); err != nil {
+			return err
+		}
+	}
+	_, _, errno = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, rules, 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func allowEnginePath(rules uintptr, path string, access uint64) error {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	attr := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(fd)}
+	_, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, rules, unix.LANDLOCK_RULE_PATH_BENEATH,
+		uintptr(unsafe.Pointer(&attr)), 0, 0, 0)
+	runtime.KeepAlive(&attr)
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 func stageInput(src io.Reader) (*os.File, int64, analysis.CoverageReason) {

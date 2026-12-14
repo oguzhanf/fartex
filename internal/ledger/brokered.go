@@ -142,7 +142,15 @@ func (b *BrokeredLedger) CommitBrokered(ctx context.Context, caseID string, e re
 	if err != nil || m.Status != "received" {
 		return evidence.ErrCustodyVerification
 	}
-	return b.record(ctx, caseID, e, receipt, nil)
+	if err := b.record(ctx, caseID, e, receipt, nil); err != nil {
+		return err
+	}
+	if analysisDeploymentEnabled() && m.Object != nil && m.Object.Restricted == nil {
+		check, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		defer cancel()
+		_, _ = b.authority.db.Exec(check, `SELECT analysis_reconcile_brokered($1,$2,$3)`, caseID, e.CollectionID, m.Object.SHA256)
+	}
+	return nil
 }
 
 func (b *BrokeredLedger) CheckpointBrokered(ctx context.Context, caseID string, e reach.Execution, checkpoint reach.Checkpoint, receipt evidence.SignedCustodyRecord) error {

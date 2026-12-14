@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -50,6 +51,7 @@ type backupMeta struct {
 const (
 	partLedger   = "ledger.dump"
 	partEvidence = "evidence.tar"
+	partLake     = "lake.tar"
 	partConfig   = "config.tar"
 	partSecrets  = "secrets.enc"
 )
@@ -57,6 +59,7 @@ const (
 // configFiles are the files of the state folder that hold no secret and that a
 // restore needs to start the same installation.
 var configFiles = []string{"state.json", "compose.env", "kit.yaml", "podman.yaml", "endpoint.yaml", "model.yaml",
+	analysisFile, analysisPodmanFile,
 	filepath.Join(modelDirName, providerFileName), filepath.Join(modelDirName, qualificationName)}
 
 type backupOptions struct {
@@ -223,6 +226,18 @@ func (l *Launcher) createBackup(ctx context.Context, home string, inst installat
 	}); err != nil {
 		return err
 	}
+	if inst.roleSecrets[analysisSecretNames[0]] != "" && l.hasLakeVolume(ctx) {
+		if err := add(partLake, func(w io.Writer) error {
+			r := l.streamCommand(ctx, nil, w, lakeToolArgs(inst, true, "bash", "-e", "-o", "pipefail", "-c",
+				"cd /data/lake; find . -maxdepth 1 -type f -name '*.parquet' -printf '%P\\0' | tar -cf - --null --verbatim-files-from --hard-dereference -T -")...)
+			if !r.ok() {
+				return errors.New("the derived lake could not be copied")
+			}
+			return nil
+		}); err != nil {
+			fmt.Fprintln(l.out, "The backup includes case and custody data. The derived lake could not be copied.")
+		}
+	}
 	if err := add(partConfig, func(w io.Writer) error { return writeConfigTar(w, home) }); err != nil {
 		return err
 	}
@@ -278,6 +293,11 @@ func (l *Launcher) createBackup(ctx context.Context, home string, inst installat
 		return werr
 	}
 	return os.Rename(file.Name(), out)
+}
+
+func (l *Launcher) hasLakeVolume(ctx context.Context) bool {
+	_, _, volumes, ok := l.projectResources(ctx)
+	return ok && slices.Contains(volumes, lakeVolume)
 }
 
 type countWriter struct{ n int64 }
@@ -486,6 +506,7 @@ func validBackupManifest(meta backupMeta) bool {
 	if meta.Secrets {
 		want[partSecrets] = 16 << 20
 	}
+	want[partLake] = (64 << 30) + (1 << 30)
 	for _, part := range meta.Parts {
 		cap, ok := want[part.Name]
 		if !ok || part.Size < 0 || part.Size > cap || !validSHA256(part.SHA256) {
@@ -493,5 +514,17 @@ func validBackupManifest(meta backupMeta) bool {
 		}
 		delete(want, part.Name)
 	}
+	delete(want, partLake)
 	return len(want) == 0
+}
+
+func lakeToolArgs(inst installation, readOnly bool, entrypoint string, command ...string) []string {
+	args := evidenceToolArgs(inst, readOnly, entrypoint, command...)
+	for i, arg := range args {
+		if strings.HasPrefix(arg, evidenceVolume+":/data/evidence") {
+			args[i] = strings.Replace(arg, evidenceVolume+":/data/evidence", lakeVolume+":/data/lake", 1)
+			break
+		}
+	}
+	return args
 }

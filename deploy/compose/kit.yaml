@@ -428,3 +428,172 @@ volumes:
   # Holds client.config.yaml only. A test client mounts this volume and no other.
   fartex-vr-client:
     name: fartex-vr-client
+
+# The launcher promotes these extension entries to a Compose overlay only when
+# analysis is enabled. The ordinary kit does not create these resources.
+x-fartex-analysis:
+  services:
+    ledger:
+      networks:
+        - analysis_db
+        - scanner_db
+    analysis-init:
+      image: fartex-api:${FARTEX_VERSION:?Fartex version is required}
+      profiles: [analysis]
+      command: ["migrate-analysis"]
+      restart: "no"
+      user: "65532:65532"
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges:true"]
+      read_only: true
+      mem_limit: 128m
+      memswap_limit: 128m
+      pids_limit: 32
+      depends_on:
+        ledger-init:
+          condition: service_completed_successfully
+      environment:
+        FARTEX_DB_OWNER_URL: postgresql://fartex@ledger:5432/fartex?sslmode=disable
+        FARTEX_DB_OWNER_PASSWORD_FILE: /run/secrets/db_owner
+        FARTEX_ROLE_PASSWORD_FILE_NORMALIZER: /run/secrets/db_normalizer
+        FARTEX_ROLE_PASSWORD_FILE_SCANNER: /run/secrets/db_scanner
+      secrets:
+        - db_owner
+        - db_normalizer
+        - db_scanner
+      networks:
+        - analysis_db
+    api:
+      environment:
+        FARTEX_LAKE_DIR: /data/lake
+        FARTEX_LAKE_QUERY_SOCKET: /run/fartex-lake/query.sock
+        FARTEX_LAKE_QUERY_KEY_FILE: /run/secrets/lake_query_key
+      secrets:
+        - lake_query_key
+      volumes:
+        - fartex-lake:/data/lake:ro
+        - fartex-lake-ipc:/run/fartex-lake:ro
+    collector:
+      environment:
+        FARTEX_ANALYSIS_ENABLED: "1"
+    analysis:
+      image: fartex-analysis:${FARTEX_VERSION:?Fartex version is required}
+      profiles: [analysis]
+      platform: linux/amd64
+      restart: unless-stopped
+      init: true
+      user: "65532:65532"
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges:true"]
+      read_only: true
+      pids_limit: 64
+      cpus: 1
+      mem_limit: 1024m
+      memswap_limit: 1024m
+      tmpfs:
+        - /scratch:size=256m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+      depends_on:
+        analysis-init:
+          condition: service_completed_successfully
+        api:
+          condition: service_started
+      environment:
+        FARTEX_DB_URL: postgresql://fartex_normalizer@ledger:5432/fartex?sslmode=disable
+        FARTEX_DB_PASSWORD_FILE: /run/secrets/db_normalizer
+        FARTEX_EVIDENCE_DIR: /data/evidence
+        FARTEX_LAKE_DIR: /data/lake
+        FARTEX_SCRATCH_DIR: /scratch
+      secrets:
+        - db_normalizer
+      volumes:
+        - fartex-evidence:/data/evidence:ro
+        - fartex-lake:/data/lake
+      networks:
+        - analysis_db
+    lake-query:
+      image: fartex-lake-query:${FARTEX_VERSION:?Fartex version is required}
+      profiles: [analysis]
+      platform: linux/amd64
+      restart: unless-stopped
+      init: true
+      user: "65532:65532"
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges:true"]
+      read_only: true
+      pids_limit: 64
+      cpus: 1
+      mem_limit: 1024m
+      memswap_limit: 1024m
+      # The broker admits 256 MiB of files in this memory-backed profile.
+      # 384 MiB covers staging, 48 MiB of spill and filesystem overhead.
+      tmpfs:
+        - /tmp:size=384m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+      command: ["--socket", "/run/fartex-lake/query.sock", "--key-file", "/run/secrets/lake_query_key"]
+      secrets:
+        - lake_query_key
+      volumes:
+        - fartex-lake-ipc:/run/fartex-lake
+      network_mode: none
+    yara:
+      image: fartex-yara:${FARTEX_VERSION:?Fartex version is required}
+      profiles: [analysis]
+      platform: linux/amd64
+      restart: unless-stopped
+      init: true
+      user: "65532:65532"
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges:true"]
+      read_only: true
+      pids_limit: 64
+      cpus: 1
+      mem_limit: 512m
+      memswap_limit: 512m
+      tmpfs:
+        - /tmp:size=16m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+        - /scratch:size=32m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+      entrypoint: ["/app/fartex-analysis"]
+      command: ["scan"]
+      depends_on:
+        analysis-init:
+          condition: service_completed_successfully
+        api:
+          condition: service_started
+      environment:
+        FARTEX_DB_URL: postgresql://fartex_scanner@ledger:5432/fartex?sslmode=disable
+        FARTEX_DB_PASSWORD_FILE: /run/secrets/db_scanner
+        FARTEX_EVIDENCE_DIR: /data/evidence
+        FARTEX_SCRATCH_DIR: /scratch
+        FARTEX_YARA_EXECUTABLE: /app/fartex-yara
+        FARTEX_LAKE_DIR: /data/lake
+        FARTEX_LAKE_QUERY_SOCKET: /run/fartex-lake/query.sock
+        FARTEX_LAKE_QUERY_KEY_FILE: /run/secrets/lake_query_key
+      secrets:
+        - db_scanner
+        - lake_query_key
+      volumes:
+        - fartex-evidence:/data/evidence:ro
+        - fartex-lake:/data/lake:ro
+        - fartex-lake-ipc:/run/fartex-lake:ro
+      networks:
+        - scanner_db
+  networks:
+    analysis_db:
+      internal: true
+    scanner_db:
+      internal: true
+  volumes:
+    fartex-lake:
+      name: fartex-lake
+    fartex-lake-ipc:
+      name: fartex-lake-ipc
+      driver_opts:
+        type: tmpfs
+        device: tmpfs
+        o: size=1m,mode=0700,uid=65532,gid=65532,noexec,nosuid,nodev
+  secrets:
+    db_normalizer:
+      file: ./secrets/db_normalizer
+    db_scanner:
+      file: ./secrets/db_scanner
+    lake_query_key:
+      file: ./secrets/lake_query_key

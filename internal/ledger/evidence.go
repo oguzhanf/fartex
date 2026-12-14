@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -91,7 +92,23 @@ func (db *DB) AddEvidence(ctx context.Context, caseID string, meta EvidenceMeta,
 	if err != nil {
 		return EvidenceItem{}, false, err
 	}
+	db.reconcileAnalysisCommit(ctx, item.CaseID, item.ID)
 	return item, created, nil
+}
+
+// Processing failures leave the committed original and its custody receipt
+// available. The worker periodically reconciles explicit grants missed here.
+func (db *DB) reconcileAnalysisCommit(ctx context.Context, caseID, evidenceID string) {
+	if !analysisDeploymentEnabled() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	_, _ = db.Exec(ctx, `SELECT analysis_reconcile(1,$1,$2)`, caseID, evidenceID)
+}
+
+func analysisDeploymentEnabled() bool {
+	return os.Getenv("FARTEX_ANALYSIS_ENABLED") == "1" || os.Getenv("FARTEX_LAKE_QUERY_SOCKET") != ""
 }
 
 // addEvidenceTx is AddEvidence inside a transaction that the caller owns, so a

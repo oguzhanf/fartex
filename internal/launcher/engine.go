@@ -41,7 +41,7 @@ func normalImageRef(ref string) string {
 }
 
 func localFartexService(ref string) string {
-	for _, service := range release.Services {
+	for _, service := range slices.Concat(release.Services[:], analysisServices[:]) {
 		if tag, ok := strings.CutPrefix(ref, "fartex-"+service+":"); ok && validImageTag.MatchString(tag) {
 			return service
 		}

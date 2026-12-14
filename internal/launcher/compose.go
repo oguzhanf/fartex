@@ -5,17 +5,119 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	kit "github.com/oguzhanf/fartex/deploy/compose"
+	"github.com/oguzhanf/fartex/internal/release"
 )
 
 const projectName = "fartex"
 
 var serviceNames = [...]string{"ledger", "api", "velociraptor", "collector", "detect", "gateway", "agents"}
+
+const (
+	analysisFile       = "analysis.yaml"
+	analysisPodmanFile = "analysis-podman.yaml"
+	lakeVolume         = "fartex-lake"
+	lakeIPCVolume      = "fartex-lake-ipc"
+)
+
+var analysisServices = release.AnalysisServices
+
+func allFartexVolumes() []string {
+	return slices.Concat(fartexVolumes, []string{lakeVolume, lakeIPCVolume})
+}
+
+// analysisOverlay promotes the optional Compose extension to a plain overlay.
+func analysisOverlay(source string) ([]byte, error) {
+	source = strings.ReplaceAll(source, "\r\n", "\n")
+	_, body, ok := strings.Cut(source, "\nx-fartex-analysis:\n")
+	if !ok {
+		return nil, errors.New("the kit lacks its analysis overlay")
+	}
+	var result strings.Builder
+	for _, line := range strings.Split(body, "\n") {
+		if line != "" && !strings.HasPrefix(line, "  ") {
+			return nil, errors.New("invalid analysis overlay indentation")
+		}
+		result.WriteString(strings.TrimPrefix(line, "  "))
+		result.WriteByte('\n')
+	}
+	return []byte(result.String()), nil
+}
+
+func saveAnalysisOverlay(home string, enabled bool, id string) error {
+	for name, source := range map[string]string{analysisFile: kit.Kit, analysisPodmanFile: kit.Podman} {
+		if !enabled {
+			if err := os.Remove(filepath.Join(home, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		body, err := analysisOverlay(source)
+		if err != nil {
+			return err
+		}
+		if name == analysisFile && id != "" {
+			labeled, err := labelAnalysisOverlay(string(body), id)
+			if err != nil {
+				return err
+			}
+			body = []byte(labeled)
+		}
+		if err := writeStateFile(home, name, body, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func analysisConfigured(home string) bool {
+	_, err := os.Stat(filepath.Join(home, analysisFile))
+	return err == nil
+}
+
+func (l *Launcher) analysisSelection(ctx context.Context, inst installation) (bool, error) {
+	enabled := inst.state != nil && inst.state.Analysis
+	switch l.getenv("FARTEX_ANALYSIS") {
+	case "":
+	case "1":
+		enabled = true
+	case "0":
+		enabled = false
+	default:
+		return false, errors.New("Set FARTEX_ANALYSIS to 1 to enable analysis or 0 to disable it.")
+	}
+	if enabled && l.engineArch(ctx) != "amd64" {
+		return false, errors.New("Analysis requires a Linux amd64 container engine. The arm64 analysis images were not built or verified. Set FARTEX_ANALYSIS=0 to use case and custody services without analysis.")
+	}
+	if enabled {
+		for _, name := range []string{lakeVolume, lakeIPCVolume} {
+			if _, err := l.checkResource(ctx, "volume", name); err != nil {
+				return false, fmt.Errorf("The analysis volume %s could not be verified. Case and custody can start with FARTEX_ANALYSIS=0.", name)
+			}
+		}
+	}
+	return enabled, nil
+}
+
+func (l *Launcher) stopAnalysis(ctx context.Context, home string) error {
+	if !analysisConfigured(home) {
+		return nil
+	}
+	args := append([]string{"stop"}, analysisServices[:]...)
+	if result := l.compose(ctx, home, args...); !result.ok() {
+		return errors.New("Fartex could not stop analysis services safely")
+	}
+	return nil
+}
 
 // initServices are the one-shot steps. They exit when they are done, so they are
 // not services that must be healthy. ledger-init migrates the ledger and sets the
@@ -95,6 +197,12 @@ func (l *Launcher) composeArgs(home string, args ...string) []string {
 			project = append(project, "--file", filepath.Join(home, podmanFile))
 		}
 	}
+	if analysisConfigured(home) {
+		project = append(project, "--file", filepath.Join(home, analysisFile), "--profile", "analysis")
+		if l.isPodman() {
+			project = append(project, "--file", filepath.Join(home, analysisPodmanFile))
+		}
+	}
 	// The endpoint overlay exists only while an endpoint address is saved. It
 	// is the one thing that publishes the Velociraptor frontend port.
 	if _, err := os.Stat(filepath.Join(home, endpointFile)); err == nil {
@@ -144,7 +252,83 @@ func (l *Launcher) compose(ctx context.Context, home string, args ...string) com
 			}
 		}
 	}
+	if len(args) == 2 && args[0] == "up" && args[1] == "-d" && analysisConfigured(home) {
+		// Compose otherwise treats a failure in an optional worker as a failure of
+		// the case and custody stack. Bring up the ordinary services first.
+		base := append(slices.Clone(args), serviceNames[:]...)
+		result := l.containerCommand(ctx, l.composeArgs(home, base...)...)
+		if result.ok() {
+			l.startAnalysis(ctx, home)
+		}
+		return result
+	}
 	return l.containerCommand(ctx, l.composeArgs(home, args...)...)
+}
+
+func (l *Launcher) startAnalysis(ctx context.Context, home string) bool {
+	inst, err := loadInstallation(home)
+	if err != nil || inst.state == nil || !inst.state.Analysis {
+		return false
+	}
+	if l.engineArch(ctx) != "amd64" {
+		fmt.Fprintln(l.out, "Analysis services require an amd64 container engine. Case and custody services remain available.")
+		return false
+	}
+	if !l.checkAnalysisImages(ctx, inst) {
+		fmt.Fprintln(l.out, "Analysis services are unavailable. Case and custody services are running.")
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	args := append([]string{"up", "-d", "--pull", "never"}, analysisServices[:]...)
+	if result := l.containerCommand(ctx, l.composeArgs(home, args...)...); !result.ok() {
+		fmt.Fprintln(l.out, "Analysis services could not start. Case and custody services are running.")
+		l.showComposeError(result.stderr, inst.secrets())
+		return false
+	}
+	return true
+}
+
+func (l *Launcher) analysisCommand(ctx context.Context, args []string) int {
+	if len(args) != 1 || (args[0] != "start" && args[0] != "stop") {
+		fmt.Fprintln(l.out, "Usage: fartex analysis start|stop")
+		return 2
+	}
+	home, inst, ok := l.installedHome(ctx)
+	if !ok {
+		return 1
+	}
+	lock, err := lockInstallation(home)
+	if err != nil {
+		return l.lockError()
+	}
+	defer lock.Close()
+	inst, err = loadInstallation(home)
+	if err != nil {
+		return l.stateError()
+	}
+	if inst.state == nil || !inst.state.Analysis || !analysisConfigured(home) {
+		fmt.Fprintln(l.out, "Analysis is disabled. Set FARTEX_ANALYSIS=1 and start Fartex on an amd64 engine with the fleet images installed.")
+		return 1
+	}
+	if args[0] == "stop" {
+		if err := l.stopAnalysis(ctx, home); err != nil {
+			fmt.Fprintln(l.out, err.Error())
+			return 1
+		}
+		fmt.Fprintln(l.out, "Analysis stopped. Case and custody services are still available.")
+		return 0
+	}
+	services, ok := l.services(ctx, home)
+	if !ok || !allHealthy(services) {
+		fmt.Fprintln(l.out, "Start Fartex before starting analysis services.")
+		return 1
+	}
+	if err := l.projectOwner(ctx, home, inst, false); err != nil || !l.startAnalysis(ctx, home) {
+		return 1
+	}
+	fmt.Fprintln(l.out, "Analysis services started.")
+	return 0
 }
 
 type serviceStatus struct {
@@ -245,7 +429,7 @@ func parseServices(output string) (map[string]serviceStatus, error) {
 	}
 	services := make(map[string]serviceStatus, len(rows))
 	for _, row := range rows {
-		if !(slices.Contains(serviceNames[:], row.Service) || isInitService(row.Service)) ||
+		if !(slices.Contains(serviceNames[:], row.Service) || slices.Contains(analysisServices[:], row.Service) || isInitService(row.Service)) ||
 			strings.HasPrefix(row.Name, "fartex-"+row.Service+"-run-") ||
 			strings.HasPrefix(row.Name, "fartex_"+row.Service+"_run_") {
 			continue

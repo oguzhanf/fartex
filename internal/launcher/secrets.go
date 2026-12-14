@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -30,13 +31,19 @@ const (
 // the containers.
 var roleSecretNames = [...]string{"db_api", "db_collector", "db_detect", "db_agents", "gateway_key"}
 
+var analysisSecretNames = [...]string{"db_normalizer", "db_scanner", "lake_query_key"}
+
+func allRoleSecretNames() []string {
+	return slices.Concat(roleSecretNames[:], analysisSecretNames[:])
+}
+
 // secrets lists the installation secrets that must be redacted from diagnostics.
 func (inst installation) secrets() []string {
 	var all []string
 	if inst.password != "" {
 		all = append(all, inst.password)
 	}
-	for _, name := range roleSecretNames {
+	for _, name := range allRoleSecretNames() {
 		if value := inst.roleSecrets[name]; value != "" {
 			all = append(all, value)
 		}
@@ -68,7 +75,7 @@ func validSecretValue(value string) bool {
 // password that its database account does not have.
 func loadRoleSecrets(home string) (map[string]string, error) {
 	secrets := map[string]string{}
-	for _, name := range roleSecretNames {
+	for _, name := range allRoleSecretNames() {
 		data, err := os.ReadFile(filepath.Join(home, secretsDirName, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -88,7 +95,7 @@ func loadRoleSecrets(home string) (map[string]string, error) {
 // ensureSecretFiles writes the four secret files. The owner file always has the
 // owner password of secrets.env. A role file that exists is never changed; a
 // missing one gets a new random value (first start after the upgrade).
-func ensureSecretFiles(home string, inst *installation) error {
+func ensureSecretFiles(home string, inst *installation, analysis ...bool) error {
 	dir := filepath.Join(home, secretsDirName)
 	// The folder is closed to other users of the host. The files are readable by
 	// anyone who can open the folder: Compose bind-mounts a single file and
@@ -108,7 +115,11 @@ func ensureSecretFiles(home string, inst *installation) error {
 	if inst.roleSecrets == nil {
 		inst.roleSecrets = map[string]string{}
 	}
-	for _, name := range roleSecretNames {
+	names := roleSecretNames[:]
+	if len(analysis) > 0 && analysis[0] {
+		names = allRoleSecretNames()
+	}
+	for _, name := range names {
 		if inst.roleSecrets[name] != "" {
 			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 				continue

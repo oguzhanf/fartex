@@ -61,3 +61,20 @@ COPY third_party/yara-licenses/ /licenses/yara/
 COPY third_party/go-licenses/golang.org_x_sys.LICENSE.txt third_party/go-licenses/golang.org_x_sys.PATENTS.txt /licenses/go/
 USER 65532:65532
 ENTRYPOINT ["/app/fartex-yara"]
+
+# The fleet variant keeps the same audited native engine and single-input
+# adapter. The Go queue supervisor runs alongside them in its DB-only lane.
+FROM supervisor AS fleet-supervisor
+COPY cmd/fartex-analysis/ ./cmd/fartex-analysis/
+COPY internal/ ./internal/
+COPY third_party/go-licenses/ /out/go-licenses/
+RUN go build -p 2 -mod=readonly -trimpath -buildvcs=false -o /out/fartex-analysis ./cmd/fartex-analysis \
+ && find /out/go-licenses -type d -exec chmod 0755 {} + \
+ && find /out/go-licenses -type f -exec chmod 0644 {} +
+
+FROM runtime AS fleet
+COPY --from=fleet-supervisor --chmod=0555 /out/fartex-analysis /app/fartex-analysis
+COPY --from=fleet-supervisor /out/go-licenses/ /licenses/go-licenses/
+COPY --chmod=0444 deploy/analysis/qualification-rules/sigma.yml /app/qualification-sigma.yml
+ENTRYPOINT ["/app/fartex-analysis"]
+CMD ["scan"]

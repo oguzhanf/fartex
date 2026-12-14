@@ -5,7 +5,7 @@
 - The main Fable session is the orchestrator. It plans, briefs subagents, reviews their results and reports to the user. It does not do the coding work itself.
 - Codex first. Every subagent task goes to `codex-delegate` first. Use a Claude agent (`worker`, `test-runner`, `browser-ops`, an opus agent, etc.) only when Codex fails or cannot do the task, and say so once when that happens.
 - Name every subagent with a prefix that gives its model and effort level, at the very start of the name: `<MODEL>-<EFFORT>-<task>`.
-  - Model: `SOL` = Codex, `H` = Haiku, `S` = Sonnet, `O` = Opus.
+  - Model: `AST` = Codex on Astra 6.3 (`gpt-6.3-astra`, the only Codex model to use; Sol 6.2 is retired), `H` = Haiku, `S` = Sonnet, `O` = Opus.
   - Effort: `low`, `med`, `high`, `xhigh`, `max`.
   - Examples: `SOL-high-add-auth`, `S-med-fix-lint`, `H-low-find-callers`.
   - When the Agent tool has no name field, put the prefix at the start of the description.

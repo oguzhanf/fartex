@@ -73,7 +73,7 @@ func New(runner Runner, out io.Writer) *Launcher {
 func (l *Launcher) Execute(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
-		case "install", "up", "down", "status", "doctor", "login-link", "preflight", "update", "backup", "restore", "model", "uninstall", "connect", "operator":
+		case "install", "up", "down", "status", "doctor", "login-link", "preflight", "update", "backup", "restore", "model", "uninstall", "connect", "operator", "analysis":
 			home, err := stateHome()
 			var access *stateAccessError
 			if args[0] != "doctor" && errors.As(err, &access) {
@@ -85,7 +85,7 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 			}
 		}
 		switch args[0] {
-		case "up", "down", "status", "login-link", "preflight", "update", "backup", "restore", "model", "operator":
+		case "up", "down", "status", "login-link", "preflight", "update", "backup", "restore", "model", "operator", "analysis":
 			if home, err := stateHome(); err == nil {
 				if inst, err := loadInstallation(home); err == nil {
 					if err := l.chooseRuntime(ctx, home, inst); err != nil {
@@ -100,6 +100,9 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 	}
 	if len(args) > 0 && args[0] == "operator" {
 		return l.operatorCommand(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "analysis" {
+		return l.analysisCommand(ctx, args[1:])
 	}
 	if code, handled := l.installerCommand(ctx, args); handled {
 		return code
@@ -165,6 +168,7 @@ func (l *Launcher) usage() int {
 		"  install [--yes] [--bundle FILE --sha256 HEX] [--host USER@SERVER]   install Fartex (guided, undoable)\n"+
 		"  doctor [--json] [--fix]                                             check this machine\n"+
 		"  up | down | status | login-link | connect                            start, stop, look at, sign in\n"+
+		"  analysis start|stop                                                control the enabled analysis fleet\n"+
 		"Look after it:\n"+
 		"  operator add|list|disable|link                                      manage local operator identities\n"+
 		"  update [--check]   backup   restore FILE   uninstall [--remove-data]\n"+
@@ -273,6 +277,12 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 	if err != nil {
 		return l.stateError()
 	}
+	analysis, err := l.analysisSelection(ctx, inst)
+	if err != nil {
+		fmt.Fprintln(l.out, err.Error())
+		return 1
+	}
+	inst.useAnalysis = &analysis
 	port := options.portFor(inst)
 	url := portalURL(port)
 	if inst.droppedAddress != "" {
@@ -299,7 +309,10 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 		fmt.Fprintln(l.out, check.Problem, check.Fix)
 		return 1
 	}
-	if allHealthy(services) && apiPort == port && !options.changesEndpoint(inst) && secretsComplete(home) && l.ready(ctx, url) {
+	if allHealthy(services) && apiPort == port && inst.state != nil && inst.state.Analysis == analysis && !options.changesEndpoint(inst) && secretsComplete(home) && l.ready(ctx, url) {
+		if analysis {
+			l.startAnalysis(ctx, home)
+		}
 		fmt.Fprintf(l.out, "Fartex is already running at %s.\n", url)
 		l.signIn(ctx, home, url, options.noOpen)
 		return 0
@@ -313,6 +326,12 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 	}
 	if !l.checkImage(ctx, inst) {
 		return 1
+	}
+	if !analysis && inst.state != nil && inst.state.Analysis {
+		if err := l.stopAnalysis(ctx, home); err != nil {
+			fmt.Fprintln(l.out, err.Error())
+			return 1
+		}
 	}
 	if inst.state == nil || inst.state.Images.API == apiImage+l.info.Version {
 		inst.imagePins = l.releaseImagePins()
@@ -444,8 +463,10 @@ func (l *Launcher) checkImage(ctx context.Context, inst installation) bool {
 }
 
 type imagePins struct {
-	configs   [5]string
-	manifests [5]string
+	configs           [5]string
+	manifests         [5]string
+	analysisConfigs   [3]string
+	analysisManifests [3]string
 }
 
 func (l *Launcher) releaseImagePins() *imagePins {
@@ -458,7 +479,30 @@ func (l *Launcher) releaseImagePins() *imagePins {
 		pins.configs[i] = pin.Config
 		pins.manifests[i] = pin.Manifest
 	}
+	for i, service := range analysisServices {
+		pin, _ := l.info.Image(service)
+		pins.analysisConfigs[i] = pin.Config
+		pins.analysisManifests[i] = pin.Manifest
+	}
 	return &pins
+}
+
+func (l *Launcher) checkAnalysisImages(ctx context.Context, inst installation) bool {
+	version := strings.TrimPrefix(inst.state.Images.API, apiImage)
+	for i, service := range analysisServices {
+		tag := "fartex-" + service + ":" + version
+		id, present := l.imageID(ctx, tag)
+		if !present {
+			fmt.Fprintf(l.out, "The optional image %s is missing. Install an amd64 release that includes analysis.\n", tag)
+			return false
+		}
+		config, manifest := inst.state.AnalysisConfigs[i], inst.state.AnalysisManifests[i]
+		if version != "dev" && (config == "" || manifest == "" || (id != config && id != manifest)) {
+			fmt.Fprintf(l.out, "The optional image %s does not match a pinned release digest.\n", tag)
+			return false
+		}
+	}
+	return true
 }
 
 func (l *Launcher) checkResources(ctx context.Context, home string, inst installation) bool {
@@ -709,6 +753,11 @@ func (l *Launcher) status(ctx context.Context, home string, inst installation) i
 	}
 	for _, service := range serviceNames {
 		fmt.Fprintf(l.out, "%s is %s.\n", service, services[service].description())
+	}
+	if inst.state != nil && inst.state.Analysis {
+		for _, service := range analysisServices {
+			fmt.Fprintf(l.out, "%s is %s.\n", service, services[service].description())
+		}
 	}
 	return 0
 }
