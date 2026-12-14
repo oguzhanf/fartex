@@ -151,9 +151,13 @@ var matrix = map[string]decision{
 	"lake_detection_legacy_refs": {},
 	"lake_detection_receipts":    {},
 	// Graph writes and actor-scoped reads go through guarded functions.
-	"graph_revisions":  {},
-	"graph_current":    {},
-	"graph_assertions": {},
+	"graph_revisions":    {},
+	"graph_current":      {},
+	"graph_assertions":   {},
+	"identity_claims":    {},
+	"identity_merges":    {},
+	"identity_reversals": {},
+	"identity_lineage":   {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A

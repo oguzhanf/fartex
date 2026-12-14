@@ -13,6 +13,7 @@ import (
 
 	"github.com/oguzhanf/fartex/internal/detect"
 	"github.com/oguzhanf/fartex/internal/detect/chainsaw"
+	"github.com/oguzhanf/fartex/internal/detect/normalize"
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
 )
@@ -311,8 +312,9 @@ func TestHostMismatchFlag(t *testing.T) {
 		computer string
 		want     bool
 	}{
-		{"same host, other form", "fs01", "FS01.corp.example", false},
-		{"other host", "ws09", "FS01.corp.example", true},
+		{"possible alias", "fs01", "FS01.corp.example", false},
+		{"unbound short sender", "ws09", "FS01.corp.example", false},
+		{"other host", "ws09.corp.example", "FS01.corp.example", true},
 		{"upload", "", "FS01.corp.example", false},
 		{"no computer", "ws09", "", false},
 		{"ip names are not split", "10.1.1", "10.1.1", false},
@@ -321,6 +323,64 @@ func TestHostMismatchFlag(t *testing.T) {
 		x.Computer = tc.computer
 		if got := detect.ToLedger(x, tc.expected).HostMismatch; got != tc.want {
 			t.Errorf("%s: mismatch = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestM4HostComparison(t *testing.T) {
+	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	next := end.Add(time.Hour)
+	scope := ledger.IdentityScope{Authority: "east", ObservationScope: "src", Vantage: "site"}
+	short := ledger.IdentityClaim{Kind: "short", Value: "ws", Scope: scope, EntityID: "same-id"}
+	long := ledger.IdentityClaim{Kind: "fqdn", Value: "ws.east.example", Scope: scope, EntityID: "same-id"}
+	if normalize.CompareHostClaims(short, long) != "unknown" {
+		t.Error("shared entity ID alone trusted as a binding")
+	}
+	binding := normalize.TrustedHostBinding{Short: "WS", Qualified: "ws.east.example", Scope: scope,
+		ValidFrom: start, ValidUntil: end, Evidence: ledger.SupportRef{Kind: "occurrence", ObjectID: "record", EvidenceID: "source", Locator: "1"}}
+	if normalize.CompareBoundHosts(short, long, binding, start) != "same" ||
+		normalize.CompareBoundHosts(short, long, binding, end) != "unknown" ||
+		normalize.CompareBoundHosts(short, long, binding, start.Add(-time.Second)) != "unknown" {
+		t.Error("trusted binding must apply only during its validity")
+	}
+	otherSource := long
+	otherSource.Scope.ObservationScope = "another-source"
+	if normalize.CompareHostClaims(long, otherSource) != "same" {
+		t.Error("same qualified name and authority split by observation scope")
+	}
+	if normalize.CompareBoundHosts(short, otherSource, binding, start) != "unknown" {
+		t.Error("trusted binding applied to a qualified name outside its observation scope")
+	}
+	binding.Scope.Authority = "west"
+	if normalize.CompareBoundHosts(short, long, binding, start) != "unknown" {
+		t.Error("cross-authority binding accepted")
+	}
+	ip := ledger.IdentityClaim{Kind: "address", Value: "10.0.0.5", Scope: scope, ValidFrom: &start, ValidUntil: &end}
+	other := ip
+	other.ValidFrom, other.ValidUntil = &end, &next
+	if normalize.CompareHostClaims(ip, other) != "unknown" {
+		t.Error("address reuse treated as host identity")
+	}
+	other = ip
+	other.Scope.Vantage = "remote"
+	if normalize.CompareHostClaims(ip, other) != "unknown" {
+		t.Error("address matched across vantages")
+	}
+	for _, tc := range []struct {
+		sender, event string
+		mismatch      bool
+	}{
+		{"ws.east.example", "ws.west.example", true},
+		{"ws.east.example", "WS.EAST.EXAMPLE.", false},
+		{"ws.east.example", "ws", false},
+		{"", "ws.east.example", false},
+		{"ws.east.example", "", false},
+	} {
+		m := ev("r1", 1)
+		m.Computer = tc.event
+		if got := detect.ToLedger(m, tc.sender).HostMismatch; got != tc.mismatch {
+			t.Errorf("sender %q, event %q mismatch = %t, want %t", tc.sender, tc.event, got, tc.mismatch)
 		}
 	}
 }

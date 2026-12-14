@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
@@ -39,7 +40,7 @@ const separator = "\x1f"
 var AllowedFields = []string{
 	"SubjectUserName", "SubjectDomainName", "TargetUserName", "TargetDomainName",
 	"LogonType", "IpAddress", "WorkstationName",
-	"NewProcessName", "ParentProcessName", "Image", "ParentImage",
+	"NewProcessName", "ParentProcessName", "Image", "ParentImage", "ProcessGuid", "ParentProcessGuid",
 	"CommandLine", "ParentCommandLine", "User",
 	"TargetFilename", "DestinationIp", "DestinationPort", "SourceIp", "Initiated",
 	"ServiceName", "ImagePath", "AccountName", "TaskName", "ScriptBlockText",
@@ -145,57 +146,84 @@ func entity(kind, key, shown string, attrs map[string]any) ledger.EntityInput {
 	return ledger.EntityInput{Kind: kind, Key: bound(key), Display: display(shown), Attrs: attrs}
 }
 
-// Host names a computer. The key is the lower-case first label of a name, or the
-// canonical text of an IP address. HOST1 and host1.corp.example are one host;
-// the full name is kept as the display of the first form seen. A name made only
-// of digits and dots that is not an IP address (10.1.1) is one name: it is not
-// cut at the first dot, and it says so (attribute form: dotted_numeric).
+// Host and HostKey are for callers without source context. Ingestion uses
+// HostWithScope to keep weak observations local to their source.
 func Host(name string) (ledger.EntityInput, bool) {
-	name = strings.TrimLeft(prep(name), `\`)
-	name = strings.TrimRight(name, ".")
-	if isPlaceholder(name) {
-		return ledger.EntityInput{}, false
-	}
-	if ip, ok := parseIP(name); ok {
-		return entity(ledger.EntityHost, ip, ip, nil), true
-	}
-	if dottedNumeric(name) {
-		return entity(ledger.EntityHost, name, name, map[string]any{"form": "dotted_numeric"}), true
-	}
-	label := name
-	if i := strings.IndexByte(name, '.'); i >= 0 {
-		label = name[:i]
-	}
-	if label == "" {
-		return ledger.EntityInput{}, false
-	}
-	return entity(ledger.EntityHost, escape(strings.ToLower(label), false), name, nil), true
+	return HostWithScope(name, ledger.IdentityScope{})
 }
 
-// HostKey is the key that Host gives a computer name, or "" when the name gives
-// no host. The detection worker uses it to compare the computer in an event with
-// the endpoint that the evidence was collected from.
+func HostWithScope(name string, scope ledger.IdentityScope) (ledger.EntityInput, bool) {
+	return ledger.HostWithScope(name, scope)
+}
+
 func HostKey(name string) string {
-	h, ok := Host(name)
-	if !ok {
-		return ""
-	}
+	h, _ := Host(name)
 	return h.Key
 }
 
-// dottedNumeric is true for text made only of digits and dots, with a dot in it.
-func dottedNumeric(name string) bool {
-	dots := 0
-	for i := 0; i < len(name); i++ {
-		switch c := name[i]; {
-		case c == '.':
-			dots++
-		case c >= '0' && c <= '9':
-		default:
-			return false
+// CompareHostClaims compares names, not physical machines. Even a matching
+// address at a common vantage is insufficient to establish host identity.
+func CompareHostClaims(left, right ledger.IdentityClaim) ledger.HostComparison {
+	a, okA := HostWithScope(left.Value, left.Scope)
+	b, okB := HostWithScope(right.Value, right.Scope)
+	if !okA || !okB || left.Scope.Authority != right.Scope.Authority {
+		return "unknown"
+	}
+	for _, claim := range []ledger.IdentityClaim{left, right} {
+		if claim.ValidFrom != nil && claim.ValidUntil != nil && !claim.ValidFrom.Before(*claim.ValidUntil) {
+			return "unknown"
 		}
 	}
-	return dots > 0
+	if left.ValidUntil != nil && right.ValidFrom != nil && !right.ValidFrom.Before(*left.ValidUntil) ||
+		right.ValidUntil != nil && left.ValidFrom != nil && !left.ValidFrom.Before(*right.ValidUntil) {
+		return "unknown"
+	}
+	form := a.Attrs["form"]
+	if form != b.Attrs["form"] || left.Kind != "" && left.Kind != form || right.Kind != "" && right.Kind != form {
+		return "unknown"
+	}
+	switch form {
+	case "fqdn":
+	case "short":
+		if left.Scope.ObservationScope == "" || left.Scope != right.Scope {
+			return "unknown"
+		}
+	default:
+		return "unknown"
+	}
+	if a.Key == b.Key {
+		return "same"
+	}
+	return "different"
+}
+
+// TrustedHostBinding must come from a verified authority. The detector has
+// no such source and never constructs this from event fields or entity IDs.
+type TrustedHostBinding struct {
+	Short, Qualified      string
+	Scope                 ledger.IdentityScope
+	ValidFrom, ValidUntil time.Time
+	Evidence              ledger.SupportRef
+}
+
+func CompareBoundHosts(short, qualified ledger.IdentityClaim, binding TrustedHostBinding, at time.Time) ledger.HostComparison {
+	ref := binding.Evidence
+	if binding.Scope.Authority == "" || binding.Scope.ObservationScope == "" ||
+		short.Scope != binding.Scope || qualified.Scope != binding.Scope ||
+		ref.Kind == "" || ref.ObjectID == "" || ref.EvidenceID == "" || ref.Locator == "" ||
+		binding.ValidFrom.IsZero() || at.Before(binding.ValidFrom) || !at.Before(binding.ValidUntil) {
+		return "unknown"
+	}
+	for _, c := range []ledger.IdentityClaim{short, qualified} {
+		if c.ValidFrom != nil && at.Before(*c.ValidFrom) || c.ValidUntil != nil && !at.Before(*c.ValidUntil) {
+			return "unknown"
+		}
+	}
+	if CompareHostClaims(short, ledger.IdentityClaim{Kind: "short", Value: binding.Short, Scope: binding.Scope}) == "same" &&
+		CompareHostClaims(qualified, ledger.IdentityClaim{Kind: "fqdn", Value: binding.Qualified, Scope: binding.Scope}) == "same" {
+		return "same"
+	}
+	return "unknown"
 }
 
 func parseIP(text string) (string, bool) {

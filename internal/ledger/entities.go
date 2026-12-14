@@ -111,6 +111,7 @@ func (db *DB) EntityFindings(ctx context.Context, entityID, caseID string, after
 type EntityNeighbour struct {
 	EdgeID    string          `json:"edge_id"`
 	EdgeKind  string          `json:"edge_kind"`
+	Label     string          `json:"label,omitempty"`
 	Direction string          `json:"direction"`
 	Certainty string          `json:"certainty"`
 	Count     int64           `json:"count"`

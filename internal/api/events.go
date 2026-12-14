@@ -206,8 +206,8 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 type analysisStreamState struct {
-	scope               string
-	published, pending  *time.Time
+	scope              string
+	published, pending *time.Time
 }
 
 func (state *analysisStreamState) changed(current analysis.Progress, now time.Time) bool {
@@ -233,6 +233,16 @@ func (state *analysisStreamState) changed(current analysis.Progress, now time.Ti
 }
 
 func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {
+	if event.Type == "graph.changed" {
+		// Never forward an event payload, including on historical replay.
+		if _, err := s.backend.Ledger.GraphAccessScope(ctx, event.CaseID, actor); err != nil {
+			if errors.Is(err, ledger.ErrNotFound) {
+				return "", nil, nil
+			}
+			return "", nil, err
+		}
+		return event.Type, []byte("{}"), nil
+	}
 	if !strings.HasPrefix(event.Type, "reach.") {
 		if !publicCaseEvent(event.Type) {
 			return "", nil, nil

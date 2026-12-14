@@ -14,6 +14,15 @@ import (
 // host_mismatch, the finding of the endpoint itself has not. An uploaded log has
 // no source endpoint, so none of its findings is flagged.
 func TestHostMismatchEndToEndFromACollectedLog(t *testing.T) {
+	checkCollectedHosts(t, "WS-ALPHA.corp.example", "ws-alpha.corp.example.", "OTHERPC.corp.example", "same")
+}
+
+func TestM4HostMismatchEndToEnd(t *testing.T) {
+	checkCollectedHosts(t, "WS-ALPHA.corp.example", "WS-ALPHA", "WS-ALPHA.branch.example", "unknown")
+}
+
+func checkCollectedHosts(t *testing.T, sender, unflagged, other, comparison string) {
+	t.Helper()
 	r := newRig(t)
 	ctx := context.Background()
 	item := r.addLog("collected.evtx", logBytes("collected"))
@@ -24,13 +33,13 @@ func TestHostMismatchEndToEndFromACollectedLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO endpoints (id, collector_client_id, hostname, os, first_seen_at, last_seen_at) VALUES ($1, 'C.1', 'WS-ALPHA', 'windows', now(), now())`, endpoint)
+	exec(`INSERT INTO endpoints (id, collector_client_id, hostname, os, first_seen_at, last_seen_at) VALUES ($1, 'C.1', $2, 'windows', now(), now())`, endpoint, sender)
 	exec(`INSERT INTO collections (id, case_id, endpoint_id, profile, status, limits, requested_by, requested_at) VALUES ($1, $2, $3, 'triage', 'done', '{}', 'op', now())`, coll, r.caseID, endpoint)
 	exec(`INSERT INTO collection_files (collection_id, key, original_path, status, evidence_id, at) VALUES ($1, 'k', 'p', 'stored', $2, now())`, coll, item.ID)
 
 	engine := &fakeEngine{run: func(ctx context.Context, path string, emit func(detect.Match) error) (detect.Stats, error) {
 		var stats detect.Stats
-		for i, computer := range []string{"WS-ALPHA.corp.example", "OTHERPC.corp.example"} {
+		for i, computer := range []string{unflagged, other} {
 			m := ev([]string{"same", "other"}[i], int64(i+1))
 			m.Computer = computer
 			if err := emit(m); err != nil {
@@ -56,7 +65,7 @@ func TestHostMismatchEndToEndFromACollectedLog(t *testing.T) {
 		return mismatch
 	}
 	if flag("same") {
-		t.Error("the finding of the endpoint itself is flagged")
+		t.Error("a matching or incomparable host was flagged")
 	}
 	if !flag("other") {
 		t.Error("the finding of another computer is not flagged")
@@ -77,5 +86,15 @@ func TestHostMismatchEndToEndFromACollectedLog(t *testing.T) {
 	}
 	if flag("uploaded-rule") {
 		t.Error("a finding of an uploaded log is flagged")
+	}
+	for _, tc := range []struct{ rule, sender, event, comparison string }{
+		{"same", sender, unflagged, comparison},
+		{"other", sender, other, "different"},
+		{"uploaded-rule", "", "ANYTHING.corp.example", "unknown"},
+	} {
+		if n := r.count(`SELECT count(*) FROM findings WHERE rule_id=$1 AND source->>'sender_host'=$2
+			AND source->>'event_host'=$3 AND source->>'host_comparison'=$4`, tc.rule, tc.sender, tc.event, tc.comparison); n != 1 {
+			t.Errorf("missing host provenance %+v", tc)
+		}
 	}
 }

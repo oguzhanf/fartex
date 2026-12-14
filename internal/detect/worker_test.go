@@ -14,6 +14,7 @@ import (
 
 	"github.com/oguzhanf/fartex/internal/detect"
 	"github.com/oguzhanf/fartex/internal/detect/evtx"
+	"github.com/oguzhanf/fartex/internal/detect/normalize"
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
@@ -498,7 +499,7 @@ func TestWorkerOnAJobForUnknownEvidenceFailsTheJobAndGoesOn(t *testing.T) {
 func TestMatchConversionUsesTheNormaliser(t *testing.T) {
 	m := ev("r1", 7)
 	dm := detect.ToLedger(m, "")
-	if dm.Host == nil || dm.Host.Key != "fs01" || dm.Severity != "high" || dm.RecordID != 7 || dm.EventID != 4688 {
+	if dm.Host == nil || dm.Host.Key != normalize.HostKey("fs01.corp.example") || dm.Severity != "high" || dm.RecordID != 7 || dm.EventID != 4688 {
 		t.Fatalf("converted = %+v", dm)
 	}
 	if len(dm.Tactics) != 1 || dm.Tactics[0] != "execution" || len(dm.Techniques) != 1 || dm.Techniques[0] != "T1059.001" {

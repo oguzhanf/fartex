@@ -65,6 +65,7 @@ type GraphNode struct {
 type GraphEdge struct {
 	ID        string     `json:"id"`
 	Kind      string     `json:"kind"`
+	Label     string     `json:"label,omitempty"`
 	Source    string     `json:"source"`
 	Target    string     `json:"target"`
 	Role      string     `json:"role,omitempty"`
@@ -99,10 +100,25 @@ func nodeID(kind, id string) string { return kind + ":" + id }
 
 // projectEdges adds only grounded activity. The old edges table aggregates
 // events across evidence families and cannot establish visibility or review.
-func (s *GraphSnapshot) projectEdges() {
+func (s *GraphSnapshot) projectEdges(aliases map[string]string) {
+	canonical := func(id string) string {
+		if root := aliases[id]; root != "" {
+			return root
+		}
+		return id
+	}
 	visible := make(map[string]bool, len(s.Nodes))
+	nodes := s.Nodes[:0]
 	for _, n := range s.Nodes {
 		visible[n.ID] = true
+		if canonical(n.ID) == n.ID {
+			nodes = append(nodes, n)
+		}
+	}
+	s.Nodes = nodes
+	for i := range s.Edges {
+		edge := &s.Edges[i]
+		edge.Source, edge.Target = canonical(edge.Source), canonical(edge.Target)
 	}
 	kept := s.Assertions[:0]
 	type relationship struct {
@@ -124,6 +140,8 @@ func (s *GraphSnapshot) projectEdges() {
 		if a.Review == "rejected" || a.Review == "superseded" {
 			continue
 		}
+		// Project a copy. Retained assertions always cite the physical entities.
+		a.SourceID, a.TargetID = canonical(a.SourceID), canonical(a.TargetID)
 		key := relationship{a.SourceID, a.TargetID, a.Predicate, a.Certainty, a.Review}
 		i, ok := indices[key]
 		if !ok {
@@ -173,6 +191,46 @@ func (db *DB) Graph(ctx context.Context, caseID string, maxNodes int) (GraphDocu
 		return readGraph(ctx, tx, caseID, maxNodes, &doc)
 	})
 	return doc, err
+}
+
+// LegacyGraphSnapshot reads scoped relationships and their live presentation
+// data under the same access snapshot. A zero limit skips raw findings,
+// entities and activity aggregates. Keep only authorized live rows.
+func (db *DB) LegacyGraphSnapshot(ctx context.Context, caseID, actorID string) (GraphSnapshot, GraphDocument, string, error) {
+	var snapshot GraphSnapshot
+	var live GraphDocument
+	var access string
+	err := db.withGraphRead(ctx, caseID, actorID, func(tx pgx.Tx, fingerprint string) error {
+		access = fingerprint
+		if err := loadGraphAt(ctx, tx, caseID, actorID, 0, &snapshot); err != nil {
+			return err
+		}
+		if err := readGraph(ctx, tx, caseID, 0, &live); err != nil {
+			return err
+		}
+		nodes := make(map[string]bool, len(snapshot.Nodes))
+		for _, n := range snapshot.Nodes {
+			nodes[n.ID] = true
+		}
+		kept := live.Nodes[:0]
+		for _, n := range live.Nodes {
+			if nodes[n.ID] {
+				kept = append(kept, n)
+			} else if access == "" {
+				access = "filtered"
+			}
+		}
+		live.Nodes, live.Edges = kept, nil
+		live.Truncated, live.DroppedNodes = false, 0
+		if access != "" {
+			live.Version, live.EndpointsOutside = 0, 0
+		}
+		return nil
+	})
+	if err != nil {
+		return GraphSnapshot{}, GraphDocument{}, "", err
+	}
+	return snapshot, live, access, nil
 }
 
 func readGraph(ctx context.Context, tx pgx.Tx, caseID string, maxNodes int, doc *GraphDocument) error {

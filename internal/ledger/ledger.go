@@ -17,7 +17,8 @@ type DB struct {
 	// at start by the programs that share the evidence volume.
 	blobCheck func(ctx context.Context, hash string) (bool, error)
 	// evtxCheck says whether the stored file for a hash is a Windows event log.
-	evtxCheck func(ctx context.Context, hash string) (bool, error)
+	evtxCheck  func(ctx context.Context, hash string) (bool, error)
+	graphReads graphReadReceipts
 }
 
 // Open creates the pool without waiting for the database to accept connections.

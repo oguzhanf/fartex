@@ -571,6 +571,9 @@ func allowedDumpObject(object string) bool {
 		return true
 	}
 	switch object {
+	case "ROW SECURITY public identity_claims fartex", "ROW SECURITY public identity_merges fartex",
+		"ROW SECURITY public identity_reversals fartex", "ROW SECURITY public identity_lineage fartex":
+		return true
 	case "ROW SECURITY public graph_assertions fartex", "ROW SECURITY public graph_revisions fartex",
 		"ROW SECURITY public graph_current fartex":
 		return true
@@ -599,6 +602,10 @@ func allowedDumpObject(object string) bool {
 		// PostgreSQL lists the input types in each function's TOC identity.
 		// Match those types as well as the name to exclude other overloads.
 		switch name {
+		case "identity_change(uuid, text, text, jsonb)", "identity_visible_merges(uuid, text, bigint)",
+			"identity_detect_claims(uuid, bigint, jsonb)",
+			"identity_check_claim(uuid, text, jsonb)", "identity_component(uuid, text)", "identity_evidence_visible(uuid, text, jsonb)":
+			return true
 		case "graph_capture(uuid, text, timestamp with time zone, jsonb)", "graph_capture_source()",
 			"graph_history(uuid, uuid, bigint)", "graph_head(uuid)", "graph_visible(uuid, uuid, uuid)",
 			"graph_node_kind(uuid, text)", "graph_direction(text, text, text)", "graph_assertion_direction()", "graph_refs(jsonb)",

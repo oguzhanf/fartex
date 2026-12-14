@@ -98,7 +98,7 @@
 
 ### Task 1. Version assertions and retain evidence lineage
 
-**Serves** DG-17, DG-23, DG-9 and DG-10. Owner 11, 12. **Owner-authorized exception for Task 1 backend work only.** Task 0 remains pending. M3 Task 1 **Define event identity, coverage and time**, Task 6 **Evaluate Sigma and YARA and preserve detection provenance** for native locators and lake lineage. Existing ingestion remains independently testable. No browser or lab.
+**Serves** DG-17, DG-23, DG-9 and DG-10. Owner 11, 12. **The orchestrator chose to do backend work for Tasks 1–3 before Task 0.** Task 0 remains pending. M3 Task 1 **Define event identity, coverage and time**, Task 6 **Evaluate Sigma and YARA and preserve detection provenance** for native locators and lake lineage. Existing ingestion remains independently testable. No browser or lab.
 
 **Files and interfaces.** Create `internal/ledger/{assertions,assertions_db_test,graph_history,graph_history_db_test}.go` and `internal/ledger/migrations/0025_m4_assertions.sql`. Update `internal/ledger/{detection_types,detection_batch,graph,events,roles,cases,collections,evidence,brokered,lake_detection}.go` and `cmd/fartex-api/migrate.go`. Consume `AddDetectionMatches(ctx context.Context, runID string, matches []DetectionMatch, maxEvents int) (AddMatchesResult, error)`, `lockCase(ctx context.Context, tx pgx.Tx, caseID string) error` and `analysis.ProvenBefore(a, b analysis.EventTime) bool`. This task has no TypeScript surface. Proposed ledger types and functions follow.
 
@@ -156,7 +156,7 @@ Use `appendGraphRevision` for standalone `RecordAssertions` writes and for exist
 
 #### As built. Task 1
 
-The orchestrator started this backend work while Task 0 remains open, because it does not depend on the renderer choice. The owner has not approved that order; it was reported to the owner as open to objection. M3 fleet occupied 0024, so [migration 0025](../../internal/ledger/migrations/0025_m4_assertions.sql) adds the graph ledger. Identity and handoff move to 0026 and 0027. This exception leaves the renderer decision, S6, browser qualification and subsequent task gates unchanged.
+The backend work is independent of the renderer choice. The owner has not approved the change in sequence. The renderer decision, S6 and browser qualification remain open. M3 fleet occupied 0024, so [migration 0025](../../internal/ledger/migrations/0025_m4_assertions.sql) adds the graph ledger. Identity uses 0026 and handoff reserves 0027.
 
 **Storage and access.** `graph_revisions` holds case checkpoints and deltas. `graph_assertions` holds immutable versions and their citations. `graph_current` holds the latest durable projection used to compute changes. All three tables have row security enabled and no direct runtime grants. The migration pins function search paths and revokes public execution. The restore allowlist and privilege tests cover all three tables and the following functions.
 
@@ -218,11 +218,35 @@ Use a versioned, bounded key. Normalize case and DNS trailing dots, preserve the
 
 Keep physical rows, assertions, findings and original foreign keys stable. A merge is an authority-checked, evidence-linked, revisioned equivalence overlay with deterministic canonical selection. Reject disjoint identities or conflicting validity, absent permissions, cross-case/kind input and stale inputs. Suspicion produces a Possible relation with evidence. Reversal appends a revision, recomputes affected components from active merge records, and restores original IDs, citation paths and independent aliases. Backfill prior rows from preserved source evidence and explicit locators with a deterministic generation key. Keep ambiguous first-label rows visible as legacy ambiguous, without routing their combined historical relationships onto any guessed host. Store old-to-new lineage and reconcile counts and unavailable portions before atomic cutover.
 
-- [ ] **Write first.** `TestM4HostAuthority` and `TestM4HostComparison` cover two domains with one short name, qualification and case, valid/invalid dotted numeric forms, address vantage/reuse, no guessed short/FQDN equality, trusted alias validity, forwarded and missing sender context, and two comparable different qualified claims.
-- [ ] **Write first.** `TestM4IdentityMergeReverse` covers authorization, competing concurrent review, retries, transitive merge/reversal, historical vs current visibility and identity under subsequent observations. `TestM4IdentityUpgrade` verifies recoverable legacy claims split from original evidence, unrecoverable claims stay visibly ambiguous, and related findings, records and counts reconcile without duplicated graph sources.
-- [ ] **Write first.** `TestM4HostMismatchEndToEnd` checks known-different vs unknown in worker commits and retains observable host provenance.
+- [x] **Write first.** `TestM4HostAuthority` and `TestM4HostComparison` cover two domains with one short name, qualification and case, valid/invalid dotted numeric forms, address vantage/reuse, no guessed short/FQDN equality, trusted alias validity, forwarded and missing sender context, and two comparable different qualified claims.
+- [x] **Write first.** `TestM4IdentityMergeReverse` covers authorization, competing concurrent review, retries, transitive merge/reversal, historical vs current visibility and identity under subsequent observations. `TestM4IdentityUpgrade` verifies recoverable legacy claims split from original evidence, unrecoverable claims stay visibly ambiguous, and related findings, records and counts reconcile without duplicated graph sources.
+- [x] **Write first.** `TestM4HostMismatchEndToEnd` checks known-different vs unknown in worker commits and retains observable host provenance.
 
 **Container command.** `docker run --rm --network "$FXM4_NET" -e FARTEX_TEST_DB_URL fxm4-db:dev go test ./internal/detect/normalize ./internal/detect ./internal/ledger -count=1 -p 1 -run '^TestM4(Host|Identity)'`
+
+#### As built. Task 2
+
+**Storage and access.** [Migration 0026](../../internal/ledger/migrations/0026_m4_identity.sql) adds three append-only tables for observations and review decisions (`identity_claims`, `identity_merges`, `identity_reversals`) and a fourth table, `identity_lineage`, for legacy occurrence reconciliation. All four have row security enabled and no direct runtime grants. The migration pins function search paths and revokes public execution.
+
+| Service roles with direct execution | Functions |
+|---|---|
+| `fartex_api` | `identity_change`, `identity_visible_merges` |
+| `fartex_detect` | `identity_detect_claims` |
+| None | `identity_evidence_visible`, `identity_component`, `identity_check_claim`, updated `graph_direction` |
+
+**Identity choices and limits.**
+
+- [HostWithScope](../../internal/ledger/identity_types.go) preserves the full qualified DNS name and authority in versioned keys. [Extraction](../../internal/detect/normalize/extract.go) scopes short names to the evidence item and addresses to the vantage and record. A valid Sysmon process GUID identifies an instance under its host. Path-only relationships remain inferred.
+- The [worker](../../internal/detect/worker.go) retains the sender, event host and `CompareHostClaims` result in occurrence provenance. Only `different` sets the mismatch flag. The worker has no trusted binding source for `CompareBoundHosts` and supplies no verified directory authority or ID. When a caller supplies both directory inputs, the detector records evidence-linked account aliases and the authority-scoped stable key across batches. Operator claims do not trigger automatic merges.
+- [RecordIdentityClaims, MergeEntities and ReverseEntityMerge](../../internal/ledger/identity.go) require the case creator with current access pending a reviewer-role decision. Under the case lock, new decisions check the expected revision, visible evidence and a reason. Merges reject incompatible kinds, conflicting stable identities and disjoint validity. A `possible_alias` assertion records a hypothesis only. Each change commits a revision and an empty `graph.changed` event. Replay rebuilds components from currently visible links active at that revision and selects the lowest ID in each. Reversal preserves original rows and citations.
+- The [upgrade](../../internal/ledger/identity_upgrade.go) marks original hosts as legacy ambiguous. It recovers a separate qualified host only when a retained occurrence supplies a matching first label, unambiguous `Computer` or `source_computer` and verified locator. It preserves existing relationships and records unrecovered occurrences and unsampled balances under deterministic keys. A count discrepancy rolls back the migration.
+
+**Verification.** All five named checks failed before implementation. Qualified hosts and their paths collapsed across domains, equivalent or incomparable names triggered mismatches, and a different computer went unflagged. The merge test could not compile without the new interface and the upgrade test found zero applications of 0026. The backup object check also rejected the new objects.
+
+Review reproduced three failures. Revoking A–B blocked reversal of a still-visible B–C link, detector batches lost account aliases, and JSON null attributes prevented legacy ambiguity marking. After correction the focused normalization, detection, ledger and launcher runs passed twice. Formatting passed.
+
+- [x] The tests caught all 15 deliberate mutations. The trusted binding mutation survived the first run. After the binding test was strengthened, it caught the mutation on rerun.
+- [x] The full ledger suite passed after the review fixes in 158.154 seconds.
 
 ### Task 3. Serve authorized revisioned graph snapshots and changes
 
@@ -276,10 +300,47 @@ export function fetchGraphAssertion(caseId: string, id: string, at: Revision, si
 
 Use `GraphDocNode` from `api.ts`. Register `GET /api/v1/cases/{id}/graph/projection`, `GET /api/v1/cases/{id}/graph/changes` and `GET /api/v1/cases/{id}/graph/assertions/{assertion}`, and scoped identity review routes `POST /api/v1/cases/{id}/graph/merges` and `POST /api/v1/cases/{id}/graph/merges/{merge}/reverse` using Task 2 inputs. Use explicit camel-case DTO keys matching TypeScript and bounded responses. Use typed product captions from a server-owned predicate catalogue, including provenance and groups, with no unknown relationship masquerading as observed activity. Old API paths retain their wire format and gain current-authorization regression checks. Snapshot the access-filtered graph and revision in one read. An opaque page cursor binds actor, scope fingerprint, revision, sort and filters. Keep invalidations on existing case SSE authorized and content-free. Accept legitimate revision jumps, return reset on a discontinuity/expired cursor or changed scope, and resnapshot without reusing scoped cached data. Check authorization before calculating visible counts/ETag and before serving a cached or historical view. Every graph representation excludes edges whose endpoints or required supporting references cannot be disclosed.
 
-- [ ] **Write first.** `TestM4GraphScope` denies anonymous, foreign case, restricted evidence, hidden counts/tags, forged cursor, unscoped merge reviewer and replay after revocation. Assert unavailable visible sources get an honest coverage state without disclosing hidden records.
-- [ ] **Write first.** `TestM4GraphDeltaConverges` races initial snapshot and changes, duplicates an invalidation, creates a gap and forces reconnect; contract reproduces the fresh visible graph and preserves legacy route shapes. Assert `graphApi.test.ts` test `drops stale scope and revision replies` preserves the newest request, cancels on case switch and processes reset.
+- [x] **Write first.** `TestM4GraphScope` denies anonymous, foreign case, restricted evidence, hidden counts/tags, forged cursor, unscoped merge reviewer and replay after revocation. Assert unavailable visible sources get an honest coverage state without disclosing hidden records.
+- [x] **Write first.** `TestM4GraphDeltaConverges` races snapshot reads and writes, checks duplicate and skipped invalidations, and verifies reset and resnapshot after a gap. The resulting graph matches a fresh visible graph. `TestM4GraphLegacyScope` checks the existing routes and case stream.
+- [ ] **Portal.** Verify reconnect and add the `graphApi.test.ts` test `drops stale scope and revision replies` to check newest-request handling, cancellation on case switch and reset.
 
 **Container commands.** `docker run --rm --network "$FXM4_NET" -e FARTEX_TEST_DB_URL fxm4-db:dev go test ./internal/api ./internal/ledger -count=1 -p 1 -run '^TestM4Graph'` and `docker run --rm fxm4-portal:dev npm test -- graphApi`
+
+#### As built. Task 3 backend
+
+The [HTTP handlers](../../internal/api/graph_projection.go) and [ledger projection](../../internal/ledger/graph_projection.go) reuse 0025 and 0026 without a new migration. The five routes share the prefix `/api/v1/cases/{id}/graph`. Revisions are positive decimal strings on the wire. Omitting `at` on the first projection page selects the head. `knownFrom` is the time of revision 1, which can be the upgrade checkpoint.
+
+| Route under the shared prefix | Contract |
+|---|---|
+| `GET /projection` | Accepts `at`, `focusId`, `whole`, `cursor` and `limit`. Focus selects the node and incident edges. With `whole=true` the focus must still be visible but does not narrow the graph. |
+| `GET /changes` | Supply `after` and the matching `scope` receipt. Optional `limit` bounds the delta. Apply upserts and removals, replace coverage and case status, then retain `through` and the new receipt. |
+| `GET /assertions/{assertion}` | Requires `at`. Returns the visible projected assertion, including its label, citations and any reasoning. |
+| `POST /merges` | Requires two entity IDs, reason, evidence, idempotency key and expected revision. |
+| `POST /merges/{merge}/reverse` | Requires reason and expected revision. Both decision responses omit the reviewer ID. |
+
+**Access and replay.** An active investigator needs current read membership for a registered case or creator status for an unregistered case. Identity decisions additionally require the case creator. Reads check membership and evidence visibility in a repeatable-read transaction, including historical reads. The handlers recheck the session, actor and membership fingerprint after encoding and send `no-store`. Legacy graph and entity views derive counts, tags and pages from visible data. Case SSE rechecks access and sends `graph.changed` with `{}` even during replay. Event IDs and graph revisions are separate.
+
+**Pages and changes.** The default limit is 500 primary rows and the maximum is 5,000. Pages return nodes, then assertions, then coverage. Edge endpoints accompany their edges outside that count. Coverage stays case-wide within the reader's scope even with a focus. Visible evidence without status or recorded coverage gets `unknown` with reason `unavailable`. Responses above 16 MiB return HTTP 413.
+
+- A signed cursor binds the case, actor, membership, visible snapshot, revision, position, filters and page size. An invalidated cursor returns HTTP 409 `graph_reset`. Only the last page of an unfocused snapshot issues a `scope` receipt. Focused results and pages with a continuation return an empty string.
+- HTTP changes always use `ReadScopedGraphChanges`. Omitting the receipt returns `reset: true` even if another tab read that revision. A changed scope, process restart, unavailable base, future revision or oversized delta also requires a fresh snapshot. Only the ledger convenience method `ReadGraphChanges` can reuse an unambiguous receipt from its in-memory cache of up to 1,024 case, actor and revision keys. It caches no graph data.
+- The ledger compares two complete visible projections in one transaction, so revision jumps are valid. The delta budget includes all current coverage. Page limits bound output while each read still builds the full visible projection.
+
+**Labels and provenance.** `GraphPredicateLabel` supplies directional captions for activity, provenance, possible aliases and groups. The projection excludes unknown predicates and missing endpoints. It represents visible collection, evidence and finding joins as observed, unreviewed assertions with deterministic IDs. An `involves` join with more than 32 supporting references cites the finding, with individual supports available separately. Each snapshot stamps these joins with its own revision and recording time as a witness to the relationship. Even unchanged joins can therefore fill a delta and force a reset. `showText` renders controls in object IDs and locators safely, which can prevent an exact round trip of the raw citation.
+
+**Verification.** The initial ledger tests could not compile without the projection interfaces and the new HTTP reads returned 404. Legacy tests reproduced a missing invalidation, foreign reads and a stale 304 after withdrawal. Further tests caught unbounded finding citations and unsafe coverage and evidence text. The focused API and ledger checks passed after fixes. Tests caught all 15 deliberate mutations across projection (6), HTTP (6) and legacy routes (3).
+
+The last review reproduced double counting of one original source, HTTP resume without a receipt and premature receipts on focused or incomplete pages. The corrected focused runs passed in 3.206 seconds for API and 4.592 seconds for ledger. Formatting passed.
+
+**Final suites.** The API build with `CGO_ENABLED=0` and Linux `go vet ./...` passed. `gofmt` was clean.
+
+| Suite | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Default | 2,513 | 0 | 27 |
+| `fartex_fake` | 2,527 | 0 | 27 |
+| API with race detector | 206 | 0 | 0 |
+
+**Open work.** The requested portal scope was limited to [TypeScript declarations](../../web/portal/src/graphApi.ts), including the receipt fields. Runtime fetch functions, event integration, reconnect handling and the portal test remain open.
 
 ### Task 4. Render an anchored, labelled live graph
 

@@ -319,14 +319,9 @@ func (w *Worker) process(ctx context.Context, job *ledger.Job) (*finish, string,
 		return nil, run.ID, err
 	}
 
-	// The host name that the evidence should carry: the endpoint it was collected
-	// from. A computer name in an event that differs from it is flagged.
-	expectedHost := ""
-	if run.SourceEndpoint != "" {
-		if host, ok := normalize.Host(run.SourceEndpoint); ok {
-			expectedHost = host.Key
-		}
-	}
+	// Even on a collected log, a forwarded event may name a different host.
+	// Never supply the sender's DNS authority as if it belonged to that event.
+	scope := ledger.IdentityScope{ObservationScope: item.ID, Vantage: item.ID}
 
 	var buffer []ledger.DetectionMatch
 	var (
@@ -368,7 +363,7 @@ func (w *Worker) process(ctx context.Context, job *ledger.Job) (*finish, string,
 		return nil
 	}
 	emit := func(m Match) error {
-		buffer = append(buffer, ToLedger(m, expectedHost))
+		buffer = append(buffer, toLedgerScoped(m, run.SourceEndpoint, scope))
 		if len(buffer) >= w.batchSize() {
 			return flush()
 		}
@@ -421,18 +416,23 @@ func partialMessage(stats Stats, backstopDropped, written int, findingsLimited b
 	return strings.Join(parts, " ")
 }
 
-// ToLedger turns an engine match into what the ledger stores: the finding facts,
-// and the entities and edges that the event family gives. expectedHost is the
-// host key of the endpoint that the evidence was collected from ("" when it was
-// uploaded): a computer name that is another host is flagged.
-func ToLedger(m Match, expectedHost string) ledger.DetectionMatch {
+// ToLedger accepts a sender name or an empty string for an upload.
+func ToLedger(m Match, sender string) ledger.DetectionMatch {
+	return toLedgerScoped(m, sender, ledger.IdentityScope{})
+}
+
+func toLedgerScoped(m Match, sender string, scope ledger.IdentityScope) ledger.DetectionMatch {
 	tactics, techniques := SplitTags(m.Tags)
-	extracted := normalize.Extract(normalize.Event{Channel: m.Channel, EventID: m.EventID, Computer: m.Computer, Fields: m.Fields})
+	comparison := normalize.CompareHostClaims(ledger.IdentityClaim{Value: sender, Scope: scope},
+		ledger.IdentityClaim{Value: m.Computer, Scope: scope})
+	extracted := normalize.ExtractWithScope(normalize.Event{Channel: m.Channel, EventID: m.EventID, Computer: m.Computer,
+		Fields: m.Fields, RecordID: m.RecordID}, scope)
 	return ledger.DetectionMatch{
 		RuleID: m.RuleID, Title: m.Title, Severity: SeverityOf(m.Level), Authors: m.Authors, References: m.References,
 		Tactics: tactics, Techniques: techniques, Channel: m.Channel, EventID: m.EventID, RecordID: m.RecordID,
 		HappenedAt: m.Time, TimeAsClaimed: m.TimeAsClaimed,
-		HostMismatch: expectedHost != "" && extracted.Host != nil && extracted.Host.Key != expectedHost,
-		Host:         extracted.Host, Fields: m.Fields, Links: extracted.Links, Edges: extracted.Edges,
+		HostMismatch: comparison == "different", HostComparison: comparison,
+		SenderHost: sender, EventHost: m.Computer,
+		Host: extracted.Host, Fields: m.Fields, Links: extracted.Links, Edges: extracted.Edges,
 	}
 }

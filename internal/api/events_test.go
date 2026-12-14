@@ -69,7 +69,8 @@ func (f *dbFixture) openStream(caseID, lastEventID string) *sseStream {
 	return stream
 }
 
-// next returns the next real event, skipping comments, or fails after wait.
+// next reads the pre-M4 stream. Graph invalidations are checked separately
+// against their ledger IDs in TestM4GraphLegacyScope.
 func (s *sseStream) next(t *testing.T, wait time.Duration) (sseEvent, bool) {
 	t.Helper()
 	timer := time.After(wait)
@@ -79,7 +80,7 @@ func (s *sseStream) next(t *testing.T, wait time.Duration) (sseEvent, bool) {
 			if !ok {
 				return sseEvent{}, false
 			}
-			if event.Comment != "" {
+			if event.Comment != "" || event.Type == "graph.changed" {
 				continue
 			}
 			return event, true
@@ -107,7 +108,7 @@ func TestEventStreamResume(t *testing.T) {
 		}
 	}
 	var all []int64
-	// Graph revision invalidations remain ledger-only until the graph stream is exposed.
+	// Verify resume ordering for the original event types.
 	rows, err := f.db.Query(context.Background(), `SELECT id FROM case_events WHERE case_id = $1 AND type <> 'graph.changed' ORDER BY id`, caseID)
 	if err != nil {
 		t.Fatal(err)

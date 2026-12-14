@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/oguzhanf/fartex/internal/analysis"
+	"github.com/oguzhanf/fartex/internal/safetext"
 )
 
 // AddMatchesResult says what one batch changed.
@@ -499,7 +500,38 @@ func (b *batch) write(input []DetectionMatch, matchedEvents, maxEvents int, resu
 			SourceID: "evidence:" + b.evidenceID, State: "partial", ReasonCode: "graph_limit",
 		})
 	}
-	_, err = appendGraphRevision(ctx, tx, b.caseID, "detect", b.at, b.change)
+	rev, err := appendGraphRevision(ctx, tx, b.caseID, "detect", b.at, b.change)
+	if err != nil || rev == 0 {
+		return err
+	}
+	return b.writeDirectoryAliases(rev, fresh, entityIDs)
+}
+
+// Read aliases from each observation before the entity's first display
+// spelling obscures renames, including multiple names within one batch.
+func (b *batch) writeDirectoryAliases(rev GraphRevision, fresh []DetectionMatch, entityIDs map[EntityRef]string) error {
+	var aliases []IdentityClaim
+	for _, m := range fresh {
+		for _, link := range m.Links {
+			e := link.Entity
+			authority, _ := e.Attrs["directory_authority"].(string)
+			if e.Kind != EntityAccount || authority == "" {
+				continue
+			}
+			id, ok := entityIDs[EntityRef{Kind: e.Kind, Key: e.Key}]
+			if !ok {
+				continue // Entity limit reached.
+			}
+			aliases = append(aliases, IdentityClaim{
+				EntityID: "entity:" + id, Kind: "account", Value: scrub(e.Display, 512),
+				Scope: IdentityScope{Authority: authority}, Evidence: b.support[keyOf(m)],
+			})
+		}
+	}
+	if len(aliases) == 0 {
+		return nil
+	}
+	_, err := b.tx.Exec(b.ctx, `SELECT identity_detect_claims($1,$2,$3)`, b.caseID, rev, aliases)
 	return err
 }
 
@@ -567,8 +599,16 @@ func (b *batch) resolveFindings(groups []*findingGroup, entityIDs map[EntityRef]
 				id := entityIDs[g.hostKey]
 				hostID = &id
 			}
-			source := mustJSON(map[string]any{"engine": "chainsaw", "engine_version": b.engineVersion, "ruleset_version": b.rulesetVersion,
-				"rule_id": g.rule, "run_id": b.runID})
+			provenance := map[string]any{"engine": "chainsaw", "engine_version": b.engineVersion, "ruleset_version": b.rulesetVersion,
+				"rule_id": g.rule, "run_id": b.runID}
+			switch m.HostComparison {
+			case "same", "different", "unknown":
+				provenance["sender_host"] = safetext.Display(m.SenderHost)
+				provenance["event_host"] = safetext.Display(m.EventHost)
+				provenance["host_comparison"] = m.HostComparison
+				m.HostMismatch = m.HostComparison == "different"
+			}
+			source := mustJSON(provenance)
 			pending.Queue(
 				`INSERT INTO findings (id, case_id, ref, kind, title, severity, certainty, summary, occurred_at, uncertainty_s, source, created_by, created_at,
 				                       rule_id, rule_authors, rule_refs, tactics, techniques, host_entity_id, evidence_id, run_id, first_seen, last_seen, occurrence_count, host_mismatch)
@@ -630,7 +670,7 @@ func (b *batch) writeOccurrences(groups []*findingGroup) error {
 		for _, m := range g.matches {
 			// A retained match key still identifies the native record when the
 			// occurrence sample is full. Never invent an occurrence ID.
-			if len(m.Edges) != 0 {
+			if len(m.Edges) != 0 || len(m.Links) != 0 {
 				b.support[keyOf(m)] = SupportRef{Kind: "match", ObjectID: b.runID + ":" + m.RuleID, EvidenceID: b.evidenceID, Locator: m.Channel + ":" + recordText(m.RecordID)}
 			}
 			if room <= 0 {

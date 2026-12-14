@@ -297,6 +297,12 @@ func checkGraphPrivileges(t *testing.T, db *ledger.DB) {
 	}
 	api := grant{true, []string{ledger.RoleAPI}}
 	want := map[string]grant{
+		"identity_change(uuid, text, text, jsonb)":                   api,
+		"identity_detect_claims(uuid, bigint, jsonb)":                {true, []string{ledger.RoleDetect}},
+		"identity_visible_merges(uuid, text, bigint)":                api,
+		"identity_check_claim(uuid, text, jsonb)":                    {},
+		"identity_component(uuid, text)":                             {},
+		"identity_evidence_visible(uuid, text, jsonb)":               {},
 		"graph_visible(uuid, uuid, uuid)":                            api,
 		"graph_node_kind(uuid, text)":                                {},
 		"graph_direction(text, text, text)":                          {},
@@ -318,7 +324,8 @@ func checkGraphPrivileges(t *testing.T, db *ledger.DB) {
 			WHERE a.grantee=0 AND a.privilege_type='EXECUTE'),
 		ARRAY(SELECT r.rolname::text FROM pg_roles r
 			WHERE r.rolname LIKE 'fartex\_%' AND has_function_privilege(r.oid,p.oid,'EXECUTE') ORDER BY r.rolname)
-		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.proname LIKE 'graph\_%'`)
+		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace
+		AND (p.proname LIKE 'graph\_%' OR p.proname LIKE 'identity\_%')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,6 +347,10 @@ func checkGraphPrivileges(t *testing.T, db *ledger.DB) {
 	}
 	for name := range want {
 		t.Errorf("required graph function missing: %s", name)
+	}
+	if n := count(t, db, `SELECT count(*) FROM pg_class WHERE relnamespace=current_schema()::regnamespace
+		AND relname IN ('identity_claims','identity_merges','identity_reversals','identity_lineage') AND relrowsecurity`); n != 4 {
+		t.Errorf("%d identity tables have row security, want 4", n)
 	}
 	if n := count(t, db, `SELECT count(*) FROM pg_class WHERE relnamespace=current_schema()::regnamespace
 		AND relname IN ('graph_assertions','graph_revisions','graph_current') AND relrowsecurity`); n != 3 {

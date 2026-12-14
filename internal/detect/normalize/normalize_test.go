@@ -8,10 +8,97 @@ import (
 	"github.com/oguzhanf/fartex/internal/ledger"
 )
 
+func TestM4HostAuthority(t *testing.T) {
+	scope := ledger.IdentityScope{Authority: "east", ObservationScope: "source-a", Vantage: "site-a"}
+	key := func(name string, s ledger.IdentityScope) string {
+		t.Helper()
+		h, ok := HostWithScope(name, s)
+		if !ok || len(h.Key) > MaxKeyBytes || !strings.HasPrefix(h.Key, "v2:") {
+			t.Fatalf("invalid scoped host %q: %+v", name, h)
+		}
+		return h.Key
+	}
+	other := scope
+	other.Authority = "west"
+	if key("ws.east.example", scope) == key("ws.east.example", other) {
+		t.Error("DNS authority dropped")
+	}
+	other = scope
+	other.ObservationScope = "source-b"
+	if key("ws", scope) == key("ws", other) || key("ws.east.example", scope) != key("WS.EAST.EXAMPLE.", other) {
+		t.Error("observation scope must separate unaffiliated short names only")
+	}
+	other = scope
+	other.Vantage = "site-b"
+	if key("10.0.0.5", scope) == key("10.0.0.5", other) || key("::ffff:10.0.0.5", scope) != key("10.0.0.5", scope) {
+		t.Error("IP vantage or canonical address lost")
+	}
+	if key("10.0.0.500", scope) == key("10.0.0.501", scope) || key("10.0.0.5", scope) == key("10.0.0.005", scope) {
+		t.Error("invalid dotted numeric host folded into another claim")
+	}
+	long := strings.Repeat("s", 600)
+	if key(long+"a", scope) == key(long+"b", scope) {
+		t.Error("bounded key dropped distinguishing suffix")
+	}
+	process := func(host, guid string) ledger.EntityInput {
+		t.Helper()
+		r := ExtractWithScope(Event{Computer: host, Channel: channelSysmon, EventID: 1,
+			Fields: SelectFields(map[string]any{"Image": "app.exe", "ProcessGuid": guid})}, scope)
+		if r.Host == nil || len(r.Links) != 1 || len(r.Edges) != 1 || r.Edges[0].Dst.Key != key(host, scope) {
+			t.Fatalf("missing scoped process or edge %+v", r)
+		}
+		if guid == "" && r.Edges[0].Certainty != "inferred" {
+			t.Error("path-only reference treated as observed instance")
+		}
+		return r.Links[0].Entity
+	}
+	observe := func(authority, account string, record uint64) Result {
+		return ExtractWithScope(Event{Computer: "10.0.0.5", Channel: "Security", EventID: 4624, RecordID: record,
+			DirectoryAuthority: authority, DirectoryID: "stable-id", Fields: fieldsOf("TargetUserName", account, "IpAddress", "10.1.2.3")}, scope)
+	}
+	one, renamed, foreign := observe("a", "alice", 1), observe("a", "bob", 2), observe("b", "alice", 1)
+	if one.Host == nil || renamed.Host == nil || one.Host.Key == renamed.Host.Key || len(one.Links) != 2 ||
+		len(renamed.Links) != 2 || len(foreign.Links) != 2 || one.Links[1].Entity.Key == renamed.Links[1].Entity.Key {
+		t.Fatal("reused address without lease merged across records")
+	}
+	if one.Links[0].Entity.Key != renamed.Links[0].Entity.Key || one.Links[0].Entity.Key == foreign.Links[0].Entity.Key ||
+		renamed.Links[0].Entity.Attrs["alias"] != "bob" {
+		t.Error("directory authority, stable ID or alias lost")
+	}
+	const guid = "00000001-0000-0000-0000-000000000001"
+	p := process("ws", guid)
+	if p.Key == process("ws", "").Key || p.Key == process("other", guid).Key ||
+		p.Key == process("ws", "00000001-0000-0000-0000-000000000002").Key {
+		t.Error("process instance collapsed across path, host or GUID")
+	}
+	if HostKey("WS.East.example.") != HostKey("ws.east.example") {
+		t.Error("case or DNS root dot changed the qualified key")
+	}
+	for _, other := range []string{"ws", "ws.west.example"} {
+		if HostKey("ws.east.example") == HostKey(other) {
+			t.Errorf("qualified host collapsed onto %q", other)
+		}
+	}
+	extract := func(name string) Result {
+		return Extract(Event{Computer: name, Channel: channelSysmon, EventID: 11,
+			Fields: fieldsOf("Image", "program.exe", "TargetFilename", "document.txt")})
+	}
+	a, b := extract("ws.east.example"), extract("ws.west.example")
+	if len(a.Links) != 2 || len(b.Links) != 2 {
+		t.Fatal("missing program or file")
+	}
+	for i, link := range a.Links {
+		if link.Entity.Key == b.Links[i].Entity.Key {
+			t.Errorf("%s path collapsed across two qualified hosts", link.Role)
+		}
+	}
+}
+
 // Review Focus 4: the same account or host written in different forms.
 func TestHostKey(t *testing.T) {
 	same := [][]string{
-		{"HOST1", "host1", "host1.corp.example", "HOST1.CORP.EXAMPLE.", " \\\\Host1 "},
+		{"HOST1", "host1", " \\\\Host1 "},
+		{"host1.corp.example", "HOST1.CORP.EXAMPLE."},
 		{"10.0.0.5", "::ffff:10.0.0.5"},
 		{"2001:DB8::1", "2001:db8:0:0:0:0:0:1"},
 	}
@@ -33,11 +120,11 @@ func TestHostKey(t *testing.T) {
 	if a.Key == b.Key || a.Key == ip.Key {
 		t.Error("different hosts share a key")
 	}
-	if ip.Kind != ledger.EntityHost || ip.Key != "10.0.0.5" {
+	if ip.Kind != ledger.EntityHost || ip.Display != "10.0.0.5" {
 		t.Errorf("an IP address as a host name: %+v", ip)
 	}
-	if fqdn, _ := Host("Host1.Corp.Example"); fqdn.Key != "host1" || fqdn.Display != "Host1.Corp.Example" {
-		t.Errorf("the key is the first label and the display is the name as written: %+v", fqdn)
+	if fqdn, _ := Host("Host1.Corp.Example"); fqdn.Key == a.Key || fqdn.Display != "Host1.Corp.Example" {
+		t.Errorf("qualified key and original display required: %+v", fqdn)
 	}
 }
 
@@ -119,7 +206,7 @@ func TestProcessAndFileKeysAreScopedToTheHost(t *testing.T) {
 		t.Errorf("display = %q", p1.Display)
 	}
 	f1, _ := File(h1, `C:\Windows\Temp\a.tmp`)
-	if f1.Kind != ledger.EntityFile || !strings.HasPrefix(f1.Key, "host1\x1f") {
+	if f1.Kind != ledger.EntityFile || !strings.HasPrefix(f1.Key, h1.Key+"\x1f") {
 		t.Errorf("file = %+v", f1)
 	}
 	a1, _ := Address("10.0.0.5")
@@ -246,7 +333,7 @@ func hasEdge(r Result, kind, srcKind, dstKind string) bool {
 func TestExtractLogon4624(t *testing.T) {
 	r := Extract(Event{Channel: "Security", EventID: 4624, Computer: "fs01.offsec.lan",
 		Fields: fieldsOf("TargetUserName", "alice", "TargetDomainName", "OFFSEC", "IpAddress", "10.1.2.3", "LogonType", "3", "WorkstationName", "WS7")})
-	if r.Host == nil || r.Host.Key != "fs01" {
+	if r.Host == nil || r.Host.Key != HostKey("fs01.offsec.lan") {
 		t.Fatalf("host = %+v", r.Host)
 	}
 	if !hasEdge(r, ledger.EdgeLoggedOnTo, ledger.EntityAccount, ledger.EntityHost) {
@@ -336,7 +423,7 @@ func TestExtractServiceTaskAndScriptLinkEntitiesWithoutEdges(t *testing.T) {
 // Unknown event families still give the host.
 func TestExtractUnknownFamilyGivesTheHost(t *testing.T) {
 	r := Extract(Event{Channel: "Application", EventID: 1234, Computer: "Server9.corp", Fields: fieldsOf("Image", "C:\\x.exe")})
-	if r.Host == nil || r.Host.Key != "server9" || len(r.Edges) != 0 || len(r.Links) != 0 {
+	if r.Host == nil || r.Host.Key != HostKey("server9.corp") || len(r.Edges) != 0 || len(r.Links) != 0 {
 		t.Errorf("unknown family: %+v", r)
 	}
 	none := Extract(Event{Channel: "Application", EventID: 1, Computer: "-"})

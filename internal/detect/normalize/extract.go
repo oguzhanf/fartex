@@ -1,6 +1,8 @@
 package normalize
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
@@ -11,6 +13,10 @@ type Event struct {
 	Channel  string
 	EventID  int
 	Computer string
+	RecordID uint64
+	// DirectoryID identifies the account of this event only when supplied
+	// with a verified directory authority. Neither is read from Fields.
+	DirectoryID, DirectoryAuthority string
 	// Fields are the allow-listed fields (see SelectFields).
 	Fields map[string]string
 }
@@ -33,12 +39,25 @@ const (
 // Extract applies the extractor of the event's family. An event of a family
 // that has no extractor still gives its host.
 func Extract(ev Event) Result {
+	return ExtractWithScope(ev, ledger.IdentityScope{})
+}
+
+func ExtractWithScope(ev Event, scope ledger.IdentityScope) Result {
 	var r Result
-	if host, ok := Host(ev.Computer); ok {
+	// Without a lease interval an address is a claim for this record only.
+	addressScope := scope
+	if scope.ObservationScope != "" {
+		addressScope.ObservationScope = fmt.Sprintf("%q:%q:%d", scope.ObservationScope, ev.Channel, ev.RecordID)
+	}
+	if host, ok := HostWithScope(ev.Computer, scope); ok {
+		if host.Attrs["form"] == "address" {
+			host, _ = HostWithScope(ev.Computer, addressScope)
+		}
 		r.Host = &host
 	}
-	b := builder{res: &r, fields: ev.Fields}
 	channel := strings.ToLower(ev.Channel)
+	b := builder{res: &r, fields: ev.Fields, sysmon: channel == channelSysmon, addressScope: addressScope,
+		directoryID: ev.DirectoryID, directoryAuthority: ev.DirectoryAuthority}
 	switch {
 	case channel == "security" && ev.EventID == 4624:
 		b.logon()
@@ -63,13 +82,29 @@ func Extract(ev Event) Result {
 }
 
 type builder struct {
-	res    *Result
-	fields map[string]string
+	res                             *Result
+	fields                          map[string]string
+	sysmon                          bool
+	addressScope                    ledger.IdentityScope
+	directoryID, directoryAuthority string
 }
 
 func (b *builder) field(name string) string { return b.fields[name] }
 
 func (b *builder) link(role string, e ledger.EntityInput) ledger.EntityRef {
+	switch e.Kind {
+	case ledger.EntityAccount:
+		if !isPlaceholder(strings.TrimSpace(b.directoryAuthority)) && !isPlaceholder(strings.TrimSpace(b.directoryID)) {
+			e.Key = fmt.Sprintf("v2:directory:%x", sha256.Sum256([]byte(fmt.Sprintf("%q:%q", b.directoryAuthority, b.directoryID))))
+			e.Attrs["alias"] = e.Display
+			e.Attrs["directory_authority"] = b.directoryAuthority
+		}
+	case ledger.EntityAddress:
+		if b.addressScope != (ledger.IdentityScope{}) {
+			h, _ := HostWithScope(e.Display, b.addressScope)
+			e.Key = h.Key
+		}
+	}
 	for _, l := range b.res.Links {
 		if l.Entity.Kind == e.Kind && l.Entity.Key == e.Key {
 			return ref(e)
@@ -89,13 +124,15 @@ func (b *builder) edge(src, dst ledger.EntityRef, kind string) {
 		}
 	}
 	certainty := "observed"
-	if byPath(src.Kind) || byPath(dst.Kind) {
+	if byPath(src) || byPath(dst) {
 		certainty = "inferred"
 	}
 	b.res.Edges = append(b.res.Edges, ledger.EdgeInput{Src: src, Dst: dst, Kind: kind, Certainty: certainty})
 }
 
-func byPath(kind string) bool { return kind == ledger.EntityProcess || kind == ledger.EntityFile }
+func byPath(e ledger.EntityRef) bool {
+	return e.Kind == ledger.EntityFile || e.Kind == ledger.EntityProcess && !strings.HasPrefix(e.Key, "v2:instance:")
+}
 
 func (b *builder) hostRef() (ledger.EntityRef, bool) {
 	if b.res.Host == nil {
@@ -136,6 +173,23 @@ func (b *builder) process(role string, image string) (ledger.EntityRef, bool) {
 		return ledger.EntityRef{}, false
 	}
 	p, ok := Process(*b.res.Host, image)
+	if b.sysmon {
+		guid := b.field("ProcessGuid")
+		if role == "parent" {
+			guid = b.field("ParentProcessGuid")
+		}
+		if len(guid) == 38 && guid[0] == '{' && guid[37] == '}' {
+			guid = guid[1:37]
+		}
+		guid = strings.ToLower(guid)
+		if ledger.ValidID(guid) && guid != "00000000-0000-0000-0000-000000000000" {
+			if !ok {
+				image = guid
+			}
+			p = entity(ledger.EntityProcess, "v2:instance:"+b.res.Host.Key+separator+guid, image, map[string]any{"instance": guid})
+			ok = true
+		}
+	}
 	if !ok {
 		return ledger.EntityRef{}, false
 	}

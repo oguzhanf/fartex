@@ -15,18 +15,18 @@ func TestNumericDottedHostNamesAreNotSplit(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q gave no host", name)
 		}
-		if h.Kind != ledger.EntityHost || h.Key != name || h.Display != name {
+		if h.Kind != ledger.EntityHost || h.Key != HostKey(name) || h.Display != name {
 			t.Errorf("%q: key %q display %q", name, h.Key, h.Display)
 		}
 		if h.Attrs["form"] != "dotted_numeric" {
 			t.Errorf("%q: attrs %v", name, h.Attrs)
 		}
 	}
-	// A real address stays an address-form host; names with letters still use the first label.
-	if h, _ := Host("10.1.1.1"); h.Key != "10.1.1.1" || h.Attrs["form"] != nil {
+	// A real address stays an address-form host; qualified names keep the domain.
+	if h, _ := Host("10.1.1.1"); h.Display != "10.1.1.1" || h.Attrs["form"] != "address" {
 		t.Errorf("IPv4 address: %+v", h)
 	}
-	if h, _ := Host("1host.corp.example"); h.Key != "1host" {
+	if h, _ := Host("1host.corp.example"); h.Key == HostKey("1host") {
 		t.Errorf("name with letters: %+v", h)
 	}
 	a, _ := Host("10.1.1")
@@ -35,7 +35,7 @@ func TestNumericDottedHostNamesAreNotSplit(t *testing.T) {
 		t.Error("10.1.1 and 10.1.2 share a key")
 	}
 	// The key function used for an endpoint name is the same.
-	if HostKey("10.1.1") != "10.1.1" || HostKey("FS01.corp.example") != "fs01" || HostKey("-") != "" {
+	if HostKey("10.1.1") != a.Key || HostKey("FS01.corp.example") == HostKey("fs01") || HostKey("-") != "" {
 		t.Errorf("HostKey: %q %q %q", HostKey("10.1.1"), HostKey("FS01.corp.example"), HostKey("-"))
 	}
 }

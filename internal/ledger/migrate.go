@@ -74,6 +74,9 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, maxVersion int) (applied i
 				// An upgrade is visible only once every existing case has a baseline.
 				return checkpointGraphs(ctx, tx)
 			}
+			if err == nil && migration.version == 26 {
+				return upgradeIdentities(ctx, tx)
+			}
 			return err
 		})
 		if err != nil {

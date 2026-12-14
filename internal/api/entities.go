@@ -1,9 +1,12 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/http"
-	"strconv"
-	"time"
+	"sort"
+	"strings"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
 )
@@ -47,79 +50,119 @@ func (s *Server) getEntity(w http.ResponseWriter, r *http.Request) {
 		writeLedgerError(w, err, "entity")
 		return
 	}
-	if !s.caseExists(w, r, entity.CaseID, "entity") {
-		return
-	}
-	query := r.URL.Query()
-	var afterFinding *ledger.PageKey
-	if cursor := query.Get("findings_cursor"); cursor != "" {
-		parts, ok := decodeCursor(cursor, 3)
-		at, okTime := time.Time{}, false
-		if ok {
-			at, okTime = parseMicro(parts[1])
-		}
-		if !ok || parts[0] != id || !okTime || !ledger.ValidID(parts[2]) {
-			badRequest(w, cursorMessage)
-			return
-		}
-		afterFinding = &ledger.PageKey{At: at, ID: parts[2]}
-	}
-	var afterNeighbour *ledger.NeighbourKey
-	if cursor := query.Get("neighbours_cursor"); cursor != "" {
-		parts, ok := decodeCursor(cursor, 3)
-		count, err := int64(0), error(nil)
-		if ok {
-			count, err = strconv.ParseInt(parts[1], 10, 64)
-		}
-		if !ok || parts[0] != id || err != nil || count < 0 || !ledger.ValidID(parts[2]) {
-			badRequest(w, cursorMessage)
-			return
-		}
-		afterNeighbour = &ledger.NeighbourKey{Count: count, ID: parts[2]}
-	}
-
 	ctx := r.Context()
-	findings, moreFindings, err := s.backend.Ledger.EntityFindings(ctx, id, entity.CaseID, afterFinding, entityFindingsPageSize)
+	actor := sessionFrom(ctx).Operator.ID
+	access, err := s.backend.Ledger.GraphAccessScope(ctx, entity.CaseID, actor)
 	if err != nil {
 		writeLedgerError(w, err, "entity")
 		return
 	}
-	totalFindings, err := s.backend.Ledger.EntityFindingCount(ctx, id, entity.CaseID)
+	snapshot, err := s.backend.Ledger.GraphAt(ctx, entity.CaseID, actor, 0)
 	if err != nil {
 		writeLedgerError(w, err, "entity")
 		return
 	}
-	neighbours, moreNeighbours, err := s.backend.Ledger.EntityNeighbours(ctx, id, entity.CaseID, afterNeighbour, entityNeighboursPageSize)
-	if err != nil {
-		writeLedgerError(w, err, "entity")
+	nodes, edges := legacyGraph(snapshot)
+	key := "entity:" + id
+	n := nodes[key]
+	if n == nil {
+		writeNotFound(w, "entity")
 		return
 	}
-	totalNeighbours, err := s.backend.Ledger.EntityNeighbourCount(ctx, id, entity.CaseID)
-	if err != nil {
-		writeLedgerError(w, err, "entity")
-		return
+	response := entityResponse{EntityDetail: ledger.EntityDetail{
+		ID: id, CaseID: entity.CaseID, Kind: showText(n.EntityKind), Display: showText(n.Label),
+		Attrs: shownJSON(n.Attrs), FirstSeen: n.FirstSeen, LastSeen: n.LastSeen,
+	}}
+	roles := make(map[string][]string)
+	neighbours := []ledger.EntityNeighbour{}
+	for _, e := range edges {
+		if e.Kind == ledger.EdgeInvolves && e.Target == key {
+			roles[e.Source] = append(roles[e.Source], e.Role)
+			continue
+		}
+		if e.Source != key && e.Target != key || e.Count == nil {
+			continue
+		}
+		other, direction := nodes[e.Target], "out"
+		if e.Source != key {
+			other, direction = nodes[e.Source], "in"
+		}
+		if other.Kind != ledger.NodeEntity {
+			continue
+		}
+		neighbours = append(neighbours, ledger.EntityNeighbour{
+			EdgeID: e.ID, EdgeKind: e.Kind, Label: e.Label, Direction: direction, Certainty: e.Certainty,
+			Count: *e.Count, FirstSeen: e.FirstSeen, LastSeen: e.LastSeen,
+			Entity: ledger.NeighbourEntity{ID: strings.TrimPrefix(other.ID, "entity:"), Kind: showText(other.EntityKind), Display: showText(other.Label)},
+		})
 	}
+	findings := []ledger.EntityFinding{}
+	for source, names := range roles {
+		f := nodes[source]
+		if f.Kind != ledger.NodeFinding || f.At == nil {
+			continue
+		}
+		item := ledger.EntityFinding{ID: strings.TrimPrefix(source, "finding:"), Title: showText(f.Label),
+			Severity: showTextPtr(f.Severity), Certainty: showTextPtr(f.Certainty), Roles: names, CreatedAt: *f.At}
+		if f.Ref != "" {
+			ref := showText(f.Ref)
+			item.Ref = &ref
+		}
+		findings = append(findings, item)
+	}
+	sort.Slice(findings, func(i, j int) bool {
+		if findings[i].CreatedAt.Equal(findings[j].CreatedAt) {
+			return findings[i].ID > findings[j].ID
+		}
+		return findings[i].CreatedAt.After(findings[j].CreatedAt)
+	})
+	sort.Slice(neighbours, func(i, j int) bool {
+		if neighbours[i].Count == neighbours[j].Count {
+			return neighbours[i].EdgeID > neighbours[j].EdgeID
+		}
+		return neighbours[i].Count > neighbours[j].Count
+	})
 
-	entity.Display = showText(entity.Display)
-	entity.Attrs = shownJSON(entity.Attrs)
-	response := entityResponse{EntityDetail: entity,
-		Findings:   entityFindingsPage{Items: findings, Total: totalFindings},
-		Neighbours: entityNeighboursPage{Items: neighbours, Total: totalNeighbours}}
-	for i := range response.Findings.Items {
-		response.Findings.Items[i].Title = showText(response.Findings.Items[i].Title)
+	// Bind page positions to this ordered, visible result and operator.
+	// Never page unfiltered rows or report totals from the raw aggregates.
+	sum := sha256.New()
+	if err := json.NewEncoder(sum).Encode([]any{actor, access, entity.CaseID, id, snapshot.Revision, findings, neighbours}); err != nil {
+		writeLedgerError(w, err, "entity")
+		return
 	}
-	for i := range response.Neighbours.Items {
-		response.Neighbours.Items[i].Entity.Display = showText(response.Neighbours.Items[i].Entity.Display)
+	scope := sum.Sum(nil)
+	query := r.URL.Query()
+	response.Findings.Total, response.Neighbours.Total = len(findings), len(neighbours)
+	response.Findings.Items, response.Findings.NextCursor, ok = legacyPage(findings, scope, "findings", query.Get("findings_cursor"), entityFindingsPageSize)
+	if !ok {
+		badRequest(w, cursorMessage)
+		return
 	}
-	if moreFindings && len(findings) > 0 {
-		last := findings[len(findings)-1]
-		c := encodeCursor(id, formatTime(last.CreatedAt), last.ID)
-		response.Findings.NextCursor = &c
-	}
-	if moreNeighbours && len(neighbours) > 0 {
-		last := neighbours[len(neighbours)-1]
-		c := encodeCursor(id, strconv.FormatInt(last.Count, 10), last.EdgeID)
-		response.Neighbours.NextCursor = &c
+	response.Neighbours.Items, response.Neighbours.NextCursor, ok = legacyPage(neighbours, scope, "neighbours", query.Get("neighbours_cursor"), entityNeighboursPageSize)
+	if !ok {
+		badRequest(w, cursorMessage)
+		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func legacyPage[T any](items []T, scope []byte, kind, cursor string, size int) ([]T, *string, bool) {
+	token := func(offset int) string {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%x/%s/%d", scope, kind, offset))))
+	}
+	start := 0
+	if cursor != "" {
+		for start = size; start < len(items) && token(start) != cursor; start += size {
+		}
+		if start >= len(items) {
+			return nil, nil, false
+		}
+	}
+	end := min(start+size, len(items))
+	var next *string
+	if end < len(items) {
+		value := token(end)
+		next = &value
+	}
+	return items[start:end], next, true
 }

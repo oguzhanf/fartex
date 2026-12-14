@@ -121,29 +121,37 @@ func appendGraphRevision(ctx context.Context, tx pgx.Tx, caseID, actorID string,
 func (db *DB) GraphAt(ctx context.Context, caseID, actorID string, at GraphRevision) (GraphSnapshot, error) {
 	var snapshot GraphSnapshot
 	err := pgx.BeginTxFunc(ctx, db.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var body []byte
-		err := tx.QueryRow(ctx, `SELECT * FROM graph_history($1,$2,$3)`, caseID, actorID, at).
-			Scan(&snapshot.Revision, &snapshot.RecordedAt, &snapshot.Reconstructed, &body)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(body, &snapshot); err != nil {
-			return err
-		}
-		snapshot.RecordedAt = snapshot.RecordedAt.UTC()
-		snapshot.CaseID = caseID
-		snapshot.Assertions, err = readAssertions(ctx, tx, caseID, actorID, snapshot.Revision)
-		if err != nil {
-			return err
-		}
-		snapshot.projectEdges()
-		return nil
+		return loadGraphAt(ctx, tx, caseID, actorID, at, &snapshot)
 	})
 	if err != nil {
 		return GraphSnapshot{}, err
 	}
 	return snapshot, nil
+}
+
+func loadGraphAt(ctx context.Context, tx pgx.Tx, caseID, actorID string, at GraphRevision, snapshot *GraphSnapshot) error {
+	var body []byte
+	err := tx.QueryRow(ctx, `SELECT * FROM graph_history($1,$2,$3)`, caseID, actorID, at).
+		Scan(&snapshot.Revision, &snapshot.RecordedAt, &snapshot.Reconstructed, &body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, snapshot); err != nil {
+		return err
+	}
+	snapshot.RecordedAt = snapshot.RecordedAt.UTC()
+	snapshot.CaseID = caseID
+	snapshot.Assertions, err = readAssertions(ctx, tx, caseID, actorID, snapshot.Revision)
+	if err != nil {
+		return err
+	}
+	aliases, err := identityProjection(ctx, tx, caseID, actorID, snapshot.Revision)
+	if err != nil {
+		return err
+	}
+	snapshot.projectEdges(aliases)
+	return nil
 }

@@ -90,9 +90,10 @@ type DetectionMatch struct {
 	// TimeAsClaimed is the event time as the log wrote it, set only when the time
 	// is outside the range that is believed (HappenedAt is then the zero time).
 	TimeAsClaimed string
-	// HostMismatch is true when the computer name in the event is not the endpoint
-	// that the evidence was collected from.
-	HostMismatch bool
+	// A different name can indicate forwarding. Unknown never sets the flag.
+	HostMismatch          bool
+	HostComparison        HostComparison
+	SenderHost, EventHost string
 	// Host is the computer that wrote the event. It may be nil.
 	Host *EntityInput
 	// Fields are the allow-listed fields of the event, each already cut.
