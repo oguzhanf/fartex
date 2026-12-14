@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -33,8 +34,8 @@ FIXTURE_GROUPS = {
 ADDITIONAL = {
     "m2-install-and-upgrade": ["M1-upgrade", "rollback"],
     "m2-source-matrix": ["windows", "AD", "macOS", "real-API", "source-access-review"],
-    "m2-secret-canaries-and-outages": ["audit-outage", "gateway-traces"],
-    "m2-custody-restore": ["hold-and-finding", "restored-grants"],
+    "m2-secret-canaries-and-outages": ["audit-outage", "fake-gateway-traffic", "gateway-traces"],
+    "m2-custody-restore": ["hold-protected-read", "restored-finding", "restored-grants"],
 }
 CHECKS = ["m2-analyst-walkthrough", "m2-authorized-live-exit"]
 CHECKS.extend(name for groups in (FIXTURE_GROUPS, ADDITIONAL) for group in groups.values() for name in group)
@@ -108,10 +109,11 @@ def run(*args, timeout=600, **kwargs):
                           stdout=subprocess.PIPE, **kwargs).stdout
 
 
-def pinned(file):
-    manifest = REL / "SHA256SUMS"
-    require(os.statvfs(REL).f_flag & os.ST_RDONLY and not manifest.is_symlink())
-    require(file.is_file() and not file.is_symlink() and file.parent == REL)
+def pinned(file, root=None):
+    root = REL if root is None else root
+    manifest = root / "SHA256SUMS"
+    require(os.statvfs(root).f_flag & os.ST_RDONLY and not manifest.is_symlink())
+    require(file.is_file() and not file.is_symlink() and file.parent == root)
     hashes = [m[1] for line in manifest.read_text().splitlines()
               if (m := re.fullmatch(r"([a-f0-9]{64}) [ *](.+)", line)) and m[2] == file.name]
     with file.open("rb") as stream:
@@ -143,8 +145,8 @@ def request(path, code=200, data=None, cookie="", content="application/json", ra
         conn.close()
 
 
-def login(*args):
-    link = run(FX, *args).decode()
+def login(*args, launcher=None):
+    link = run(launcher or FX, *args).decode()
     token, = re.findall(r"^Sign in: .*/login#token=([A-Za-z0-9_-]{43})$", link, re.M)
     return request("/api/v1/session/login", 204, {"token": token})
 
@@ -202,6 +204,70 @@ def stopped(service):
         require(run("docker", "inspect", "-f", "{{.State.Running}}", cid).strip() == b"true")
 
 
+@contextmanager
+def unreadable(path):
+    # Never read, copy or replace the secret. Restore the same inode on failure.
+    require(not path.is_symlink() and path.is_file())
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        mode = stat.S_IMODE(info.st_mode)
+        require(mode in (0o400, 0o440, 0o444, 0o600, 0o640, 0o644))
+        os.fchmod(fd, 0)
+        try:
+            yield
+        finally:
+            os.fchmod(fd, mode)
+            require(stat.S_IMODE(os.fstat(fd).st_mode) == mode)
+    finally:
+        os.close(fd)
+
+
+def startup_outage(name, cid):
+    file, expected = {
+        "api": ("db_api", b"database password file could not be read"),
+        "connectors": ("broker_key", b"connector configuration unavailable or invalid"),
+        "gateway": ("gateway_key", b"could not prepare its gateway key file"),
+    }[name]
+    require(Path("/fxhome/secrets").resolve() == Path("/fxhome/secrets"))
+    with stopped(name):
+        with unreadable(Path("/fxhome/secrets") / file):
+            run("docker", "start", cid)
+            try:
+                require(run("docker", "wait", cid, timeout=30).strip() == b"1")
+            finally:
+                run("docker", "stop", "--time", "10", cid)
+    deadline = time.monotonic() + 90
+    while run("docker", "inspect", "-f", "{{.State.Health.Status}}", cid).strip() != b"healthy":
+        require(time.monotonic() < deadline)
+        time.sleep(1)
+    return expected
+
+
+def audit_sql(statement):
+    return run("docker", "exec", "-i", service_id("ledger"), "psql", "-XqtA",
+               "-U", "fartex", "-d", "fartex", "-v", "ON_ERROR_STOP=1",
+               input=statement.encode()).strip()
+
+
+def reject_unaudited_approval(path, reviewer):
+    # The fixture case has no other request. The same approval must succeed
+    # after removing the fault, ruling out an unrelated permanent denial.
+    audit_sql("ALTER TABLE audit_log ADD CONSTRAINT fixture_no_approval "
+              "CHECK (action <> 'reach.approved') NOT VALID")
+    try:
+        request(path + "/approve", 500, {"revision": 1}, reviewer)
+        require(audit_sql("""
+            SELECT (SELECT count(*) FROM reach_decisions WHERE kind='approved')
+                 + (SELECT count(*) FROM audit_log WHERE action='reach.approved')
+                 + (SELECT count(*) FROM case_events WHERE type='reach.approved')
+                 + (SELECT count(*) FROM jobs WHERE kind='reach.collect')
+        """) == b"0")
+    finally:
+        audit_sql("ALTER TABLE audit_log DROP CONSTRAINT fixture_no_approval")
+
+
 def approval(owner, case):
     reviewer = login("operator", "add", "--approver", "reviewer")
     actor = request("/api/v1/session", cookie=owner)["operator"]["id"]
@@ -231,6 +297,7 @@ def approval(owner, case):
     path = requests + "/" + row["id"]
     request(path + "/approve", 403, {"revision": 1}, owner)
     request(path + "/approve", 409, {"revision": 2}, reviewer)
+    reject_unaudited_approval(path, reviewer)
     accepted = request(path + "/approve", 200, {"revision": 1}, reviewer)
     require(accepted["state"] == "approved" and accepted["collection_id"])
     # The disabled broker must leave work queued, with no result or receipt.
@@ -280,9 +347,20 @@ def upload(owner, case):
 
 
 def verify(owner, evidence):
+    prior = request(evidence + "/custody", cookie=owner)
+    require(prior["chain_valid"] is True and not prior["file_verify_failed_at"])
     require(request(evidence + "/content", cookie=owner, raw=True) == ORIGINAL)
-    chain = request(evidence + "/custody", cookie=owner)
-    require(chain["chain_valid"] is True and chain["file_verified_at"] and not chain["file_verify_failed_at"])
+    # The API flushes the body before committing its read receipt. Wait only
+    # for that append. Never accept an older completed read or a changed prefix.
+    deadline = time.monotonic() + 10
+    while True:
+        chain = request(evidence + "/custody", cookie=owner)
+        require(chain["chain_valid"] is True and not chain["file_verify_failed_at"])
+        if chain["items"] != prior["items"]:
+            break
+        require(time.monotonic() < deadline)
+        time.sleep(0.1)
+    require(chain["file_verified_at"] and chain["items"][:-1] == prior["items"])
     require(chain["items"][0]["prev_hash"] == hashlib.sha256(ORIGINAL).hexdigest())
     last = chain["items"][-1]
     require(last["action"] == "read" and last["detail"]["outcome"] == "completed"
@@ -338,7 +416,13 @@ class Driver:
         require(bad.returncode != 0 and re.search(b"checksum|does not match|refused", bad.stdout, re.I))
         require(not run("docker", "ps", "-aq").strip())
         self.passed()
-        for check in ("offline-cold", "warm"):
+        upgrade = self.lane == "m2-install-and-upgrade" and Path("/m1").is_dir()
+        if upgrade:
+            self.begin("M1-upgrade")
+            from historical import upgrade_m1
+            self.details["M1-upgrade"] = upgrade_m1(bundle, digest)
+            self.passed()
+        for check in (("warm",) if upgrade else ("offline-cold", "warm")):
             self.begin(check)
             started = time.monotonic()
             output = run(*cmd, digest)
@@ -370,6 +454,7 @@ class Driver:
                 delegated = request("/api/v1/cases", 201, {"title": "M2 synthetic approvals"}, owner)
                 self.details["requested"] = approval(owner, "/api/v1/cases/" + delegated["id"])
             self.details["broker"] = "synthetic request stayed queued for three reads before revoke"
+            self.checks["audit-outage"] = "passed"
             self.checks["request-approval-revoke"] = "passed"
         if self.checks["human-upload"] != "passed":
             # A gateway outage can fail before upload. Use a separate normal case.
@@ -386,6 +471,17 @@ class Driver:
                 self.failure(exc)
 
     def restore(self, owner, evidence, original):
+        finding = None
+        if os.getenv("FARTEX_ANALYSIS") == "1":
+            self.begin("restored-finding")
+            try:
+                import restored_finding
+                finding = restored_finding.seed(owner, self.work)
+            except Exception as exc:
+                self.failure(exc)
+            else:
+                self.checks["restored-finding"] = "unverified"
+                self.save()
         anchor = None
         if has_custody_image():
             with self.attempt("custody-seed"):
@@ -425,6 +521,9 @@ class Driver:
                     custody("verify", reject=True)
         with self.attempt("original-custody"):
             require(verify(login("login-link"), evidence) == original)
+        if finding:
+            with self.attempt("restored-finding"):
+                restored_finding.reproduce(login("login-link"), finding)
         if self.checks["credential-seed"] == "passed":
             with self.attempt("journal-canaries"):
                 scan(Path("/fxhome/install-journal.jsonl"))
@@ -434,12 +533,15 @@ class Driver:
             self.begin(name + "-logs")
             try:
                 cid = service_id(name)
+                expected = startup_outage(name, cid) if self.checks["credential-seed"] == "passed" else None
                 log = self.work / name
                 with log.open("xb") as stream:
                     subprocess.run(["docker", "logs", cid], stdout=stream, stderr=subprocess.STDOUT,
                                    check=True, timeout=30)
                 if log.stat().st_size:
                     scan(log)
+                    if expected:
+                        require(expected in log.read_bytes())
                     self.passed()
                 else:
                     self.checks[self.current] = "unverified"
@@ -468,6 +570,10 @@ class Driver:
         source = (["-v", "/src:/src:ro", "-v", "/go:/go:ro",
                    "-v", "/tmp/fxm2-go-cache:/root/.cache/go-build", "-w", "/src"]
                   if preloaded else [])
+        with self.attempt("fake-gateway-traffic"):
+            result = run(*COMPOSE, "run", "--rm", "-T", "--no-deps", *source, "fixtures",
+                         "python3", "-B", "scripts/test/m2/gateway_traffic.py")
+            require(result.strip() == b"M2 fake gateway traffic checked")
         groups = {
             "fake-model-and-outages": [
                 "TestAgainstTheFakeProvider", "TestBudgetLimits", "TestProviderOutagesAreInconclusive",

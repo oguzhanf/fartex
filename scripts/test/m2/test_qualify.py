@@ -1,5 +1,6 @@
 """Offline regression checks. No Docker daemon, credentials, browser or lab."""
 import base64
+import hashlib
 from contextlib import nullcontext, redirect_stdout, redirect_stderr
 import io
 import os
@@ -13,9 +14,68 @@ from pathlib import Path
 
 import qualify
 import driver
+import restored_finding
 
 
 class ControllerTests(unittest.TestCase):
+    def test_download_requires_a_new_completed_read_after_flush(self):
+        digest = hashlib.sha256(driver.ORIGINAL).hexdigest()
+        first = dict(action="received", prev_hash=digest, entry_hash="receipt")
+        read = dict(action="read", detail=dict(outcome="completed", bytes_sent=len(driver.ORIGINAL)))
+        prior = dict(chain_valid=True, file_verified_at="earlier", file_verify_failed_at=None, items=[first, read])
+        current = dict(prior, items=[first, read, read])
+        with patch.object(driver, "request", side_effect=[prior, driver.ORIGINAL, prior, current]) as call, \
+             patch.object(driver.time, "sleep"):
+            self.assertEqual(driver.verify("owner", "/fixture"), "receipt")
+            self.assertEqual(call.call_count, 4)
+        with patch.object(driver, "request", side_effect=[prior, driver.ORIGINAL, prior]), \
+             patch.object(driver.time, "monotonic", side_effect=[0, 60]):
+            with self.assertRaises(ValueError):
+                driver.verify("owner", "/fixture")
+
+    def test_service_outage_restores_original_mode_even_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp, "fixture")
+            file.touch()
+            file.chmod(0o440)
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with driver.unreadable(file):
+                    self.assertEqual(file.stat().st_mode & 0o777, 0)
+                    raise RuntimeError("interrupted")
+            self.assertEqual(file.stat().st_mode & 0o777, 0o440)
+            alias = Path(tmp, "alias")
+            alias.symlink_to(file)
+            with self.assertRaises(ValueError):
+                with driver.unreadable(alias):
+                    self.fail("followed a symlink")
+
+    def test_audit_fixture_is_removed_on_unexpected_approval(self):
+        with patch.object(driver, "audit_sql", return_value=b"0") as sql, \
+             patch.object(driver, "request", side_effect=ValueError("unexpected approval")):
+            with self.assertRaisesRegex(ValueError, "unexpected approval"):
+                driver.reject_unaudited_approval("/requests", "reviewer")
+            self.assertIn("ADD CONSTRAINT", sql.call_args_list[0].args[0])
+            self.assertIn("DROP CONSTRAINT", sql.call_args_list[-1].args[0])
+
+    def test_restored_finding_requires_fresh_identity_and_exact_locator_and_rule(self):
+        data = b"synthetic"
+        digest = hashlib.sha256(data).hexdigest()
+        signature = (digest, "record:1", "rule")
+        before = ("old", "finding", signature)
+        for result in (("old", "new-finding", signature), ("new", "finding", signature),
+                       ("new", "new-finding", (digest, "record:2", "rule")),
+                       ("new", "new-finding", (digest, "record:1", "changed"))):
+            with patch.object(restored_finding, "request", side_effect=[data, {"chain_valid": True}]), \
+                 patch.object(restored_finding, "analyze", return_value=result) as analyze:
+                with self.assertRaises(ValueError):
+                    restored_finding.reproduce("owner", before)
+                analyze.assert_called_once_with("owner", data)
+        with patch.object(restored_finding, "request", return_value=b"altered"), \
+             patch.object(restored_finding, "analyze") as analyze:
+            with self.assertRaises(ValueError):
+                restored_finding.reproduce("owner", before)
+            analyze.assert_not_called()
+
     def test_walkthrough_has_no_work_and_serializes_a_skip(self):
         lane = "m2-analyst-walkthrough"
         self.assertEqual(driver.operations(lane), ())
@@ -182,6 +242,16 @@ class ControllerTests(unittest.TestCase):
                 with self.assertRaises((OSError, ValueError)):
                     qualify.scan(f)
                 f.touch()
+
+    def test_gateway_escaped_canaries_across_chunks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            capture = Path(tmp, "traffic")
+            for marker in (driver.CANARY.replace(b"-", b"%2d"),
+                           driver.CANARY.replace(b"-", br"\u002d"),
+                           b"".join(br"\u00%02X" % c for c in driver.CANARY)):
+                capture.write_bytes(b" " * 65532 + marker)
+                with self.assertRaisesRegex(ValueError, "^canary detected$"):
+                    qualify.scan(capture)
 
     def test_canaries_across_chunks(self):
         with tempfile.TemporaryDirectory() as tmp:

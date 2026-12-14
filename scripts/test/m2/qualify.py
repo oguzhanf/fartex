@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -27,17 +28,24 @@ def variants(marker):
         yield core.translate(bytes.maketrans(b"+/", b"-_"))
 
 
+ESCAPED_BYTE = re.compile(rb"(?:%|\\u00)([0-9a-fA-F]{2})")
+
+
 def scan(path):
     if path.is_symlink() or not path.is_file() or not path.stat().st_size:
         raise ValueError("capture unavailable")
     patterns = {p for m in (CANARY, b"fxm2k-synthetic-secret",
                             b"fxm2k-log-canary", b"fxm2k-hidden-pod-field", b"gateway-fixture-secret-0123456789-xy") for p in variants(m)}
-    overlap = max(map(len, patterns))
+    # A JSON escape can occupy six raw bytes. Keep raw overlap so that an
+    # escape split across reads is decoded only when both digits are present.
+    overlap = 6 * max(map(len, patterns))
     tail = b""
     with path.open("rb") as stream:
         while block := stream.read(65536):
             chunk = tail + block
-            if any(pattern in chunk for pattern in patterns):
+            decoded = ESCAPED_BYTE.sub(lambda m: bytes([int(m[1], 16)]), chunk)
+            if any(pattern in chunk or (decoded is not chunk and pattern in decoded)
+                   for pattern in patterns):
                 raise ValueError("canary detected")
             tail = chunk[-overlap:]
 

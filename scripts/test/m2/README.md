@@ -8,14 +8,22 @@ Pass one name to `sh scripts/test/m2-exit.sh --lane NAME` inside the controller.
 
 | Name | Work performed |
 | --- | --- |
-| `m2-install-and-upgrade` | Runs the shared installed checks, including bad checksum refusal, offline cold and warm readiness, and state permissions. M1 upgrade and rollback require separate evidence. |
+| `m2-install-and-upgrade` | Checks checksum refusal, permissions and warm readiness. Without `/m1` it tests cold install. With `/m1` it tests a historical upgrade. Rollback runs separately in the M1e update case. |
 | `m2-source-matrix` | Runs the available Go, OpenSSH and kind fixtures without installing a kit. Windows, AD and API examples exercise staged JSON custody only. The macOS profile uses synthetic responses. |
-| `m2-secret-canaries-and-outages` | Runs the shared installed checks, including a synthetic credential through stdin, gateway and connector outages, and scans of available logs, the journal, backup and expanded ledger dump. Run the separate Go database suite for the audit failure test. |
-| `m2-custody-restore` | Runs the shared installed checks, including original-byte and custody comparisons, damaged backup refusal and restore. The optional checker adds independent signed recovery. |
+| `m2-secret-canaries-and-outages` | Tests installed audit failure, outages and canary scans of logs, journal, backup and expanded dump. The separate Go suite covers mid-session withdrawal and cumulative budget exhaustion. |
+| `m2-custody-restore` | Checks original bytes, custody, damaged backup refusal and restore. The optional checker adds independent signed recovery. Enabling analysis adds synthetic EVTX replay. |
 | `m2-analyst-walkthrough` | Checks isolation and writes an unverified skip with exit 3. No reviewed pinned browser harness is available. The controller never launches a browser. |
 | `m2-authorized-live-exit` | Alias of `authorized-live`. Refuses with exit 2 before engine startup. Even a valid owner attestation cannot enable live execution here. |
 
 The three installed names select the same work and need no fixture images. Run `disposable` to combine their results with the fake model and source fixtures in one report.
+
+### Optional installed checks
+
+For the historical run, mount a verified schema-14 M1 release at `/m1` read-only, in the same layout as `/rel`. Use a newer candidate at `/rel` and leave analysis off for this run. The old launcher installs its own bundle. The controller uploads real bytes and seeds synthetic enrolled collection and finding rows linked to that upload, then checks the full relationship and original custody receipt after update. No client is contacted.
+
+For a separate cold run with the full fleet, set `FARTEX_ANALYSIS=1` and use an amd64 bundle with all analysis images. The controller grants processing and reader access explicitly to each synthetic upload as the fixture database owner. It replays only the bytes read back from restored custody in a fresh case. The new event and scoped Sigma receipt must match the original digest, locator and rule digest. This does not establish a grant provisioning policy or a retention hold.
+
+Only use a disposable kit. The outage checks temporarily prohibit approval audit inserts and remove read permission on one mounted test secret at a time. They restore the constraint state and original file modes, require a failed startup followed by healthy recovery and scan each service log. The separate Go fixture container needs Python 3.11 or newer for `gateway_traffic.py`. This tests one real loopback HTTP exchange with a fake echo provider. It cannot establish coverage of deployed gateway traffic.
 
 ## Stage offline inputs
 

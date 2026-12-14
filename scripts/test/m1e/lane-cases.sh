@@ -683,7 +683,33 @@ case_backup_restore() {
     $psql -c "drop table fxie_probe; create table fxie_other(y int)" >/dev/null
     rt run --rm --entrypoint sh --user 65532:65532 -v fartex-evidence:/data/evidence "$tool" -c 'rm -f /data/evidence/probe.txt; echo changed > /data/evidence/new.txt'
     # a damaged backup must be refused before anything changes
-    cp "$f" /tmp/damaged.fxbak; printf '\xff' | dd of=/tmp/damaged.fxbak bs=1 seek=2000 conv=notrunc 2>/dev/null
+    # The manifest grows with optional stores. A fixed offset can hit tar
+    # padding, and writing a constant can leave a byte unchanged.
+    if ! python3 - "$f" /tmp/damaged.fxbak <<'PY'
+import shutil
+import sys
+import tarfile
+
+source, target = sys.argv[1:]
+with tarfile.open(source, "r:") as archive:
+    dump, = [entry for entry in archive if entry.name == "ledger.dump"]
+    if not dump.isfile() or dump.size < 10:
+        sys.exit("missing ledger payload")
+    offset = dump.offset_data + dump.size // 2
+shutil.copyfile(source, target)
+with open(target, "r+b") as damaged:
+    damaged.seek(offset)
+    changed = bytes([damaged.read(1)[0] ^ 1])
+    damaged.seek(offset)
+    damaged.write(changed)
+    damaged.seek(offset)
+    if damaged.read(1) != changed:
+        sys.exit("ledger mutation failed")
+PY
+    then
+        bad "damage the ledger dump inside the backup"
+        return
+    fi
     fx restore /tmp/damaged.fxbak --yes > "$OUT" 2>&1; [ $? != 0 ] && ok "a damaged backup is refused" || bad "a damaged backup is refused"
     [ "$($psql -c "select to_regclass('fxie_other')")" = fxie_other ] && ok "the refused restore changed nothing" || bad "refused restore changed data"
     fx restore "$f" --yes > "$OUT" 2>&1; [ $? = 0 ] && ok "restore exits 0" || bad "restore" "$(tail -4 "$OUT")"
