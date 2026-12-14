@@ -211,7 +211,11 @@ func extractSecrets(plain []byte, dir string) error {
 		if err != nil {
 			return err
 		}
-		err = protectSecret(file)
+		if clean == filepath.Join(secretsDirName, reachApprovalSecret) {
+			err = protectReachApprovalKey(file)
+		} else {
+			err = protectSecret(file)
+		}
 		if err == nil {
 			_, err = file.Write(data)
 		}

@@ -34,7 +34,7 @@ func TestKitGivesEachServiceOnlyItsOwnPasswordFile(t *testing.T) {
 		"ledger-init":    "db_agents,db_api,db_collector,db_detect,db_owner",
 		"gateway":        "gateway_key",
 		"agents":         "db_agents,gateway_key",
-		"api":            "db_api",
+		"api":            "db_api,reach_approval_key",
 		"collector":      "db_collector",
 		"detect":         "db_detect",
 		"collector-init": "",
@@ -52,10 +52,10 @@ func TestKitGivesEachServiceOnlyItsOwnPasswordFile(t *testing.T) {
 	}
 	// The files come from the state directory and the names are the file names.
 	secrets := root.get("secrets")
-	if secrets == nil || len(secrets.keys) != 6 {
-		t.Fatalf("the kit must declare six secrets: %+v", secrets)
+	if secrets == nil || len(secrets.keys) != 7 {
+		t.Fatalf("the kit must declare seven secrets: %+v", secrets)
 	}
-	for _, name := range []string{"db_owner", "db_api", "db_collector", "db_detect", "db_agents", "gateway_key"} {
+	for _, name := range []string{"db_owner", "db_api", "db_collector", "db_detect", "db_agents", "gateway_key", "reach_approval_key"} {
 		if file := secrets.get(name, "file"); file == nil || file.scalar != "./secrets/"+name {
 			t.Errorf("secret %s comes from %+v, want ./secrets/%s", name, file, name)
 		}

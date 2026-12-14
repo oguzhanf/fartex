@@ -2,18 +2,21 @@ package launcher
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const (
 	// secretsDirName is the folder of the state directory that holds one file for
 	// each database account. Compose gives each file to the services that need it
 	// at /run/secrets/<name>, so no password is in an environment variable.
-	secretsDirName = "secrets"
-	ownerSecret    = "db_owner"
+	secretsDirName      = "secrets"
+	ownerSecret         = "db_owner"
+	reachApprovalSecret = "reach_approval_key"
 	// defaultDetectCPUs is the CPU limit of the detection service (FARTEX_DETECT_CPUS
 	// in compose.env). Chainsaw reads an event log with many threads; the limit keeps
 	// one analysis from taking the whole machine.
@@ -27,8 +30,7 @@ const (
 // the containers.
 var roleSecretNames = [...]string{"db_api", "db_collector", "db_detect", "db_agents", "gateway_key"}
 
-// secrets lists every database password of the installation, for removing them
-// from text that is shown to the user.
+// secrets lists the installation secrets that must be redacted from diagnostics.
 func (inst installation) secrets() []string {
 	var all []string
 	if inst.password != "" {
@@ -39,14 +41,16 @@ func (inst installation) secrets() []string {
 			all = append(all, value)
 		}
 	}
+	if inst.approvalKey != "" {
+		all = append(all, inst.approvalKey)
+	}
 	return all
 }
 
-// secretsComplete says whether the state directory has all four secret files.
-// A directory from before the database roles does not, and the stack that runs
-// from it must be started again with the new kit file.
+// secretsComplete detects installations that must be restarted with a new kit
+// file to pick up a newly required secret.
 func secretsComplete(home string) bool {
-	for _, name := range append([]string{ownerSecret}, roleSecretNames[:]...) {
+	for _, name := range append([]string{ownerSecret, reachApprovalSecret}, roleSecretNames[:]...) {
 		if _, err := os.Stat(filepath.Join(home, secretsDirName, name)); err != nil {
 			return false
 		}
@@ -123,7 +127,51 @@ func ensureSecretFiles(home string, inst *installation) error {
 		}
 		inst.roleSecrets[name] = value
 	}
-	return nil
+	var err error
+	inst.approvalKey, err = ensureReachApprovalKey(dir)
+	return err
+}
+
+// readReachApprovalKey mirrors the API's literal, whitespace-trimmed key format.
+func readReachApprovalKey(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("the collection approval key must be a regular file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	key := strings.TrimSpace(string(data))
+	if len(key) < sha256.Size {
+		return "", errors.New("the collection approval key is too short")
+	}
+	return key, nil
+}
+
+func ensureReachApprovalKey(dir string) (string, error) {
+	path := filepath.Join(dir, reachApprovalSecret)
+	key, err := readReachApprovalKey(path)
+	if errors.Is(err, os.ErrNotExist) {
+		var raw [sha256.Size]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			return "", err
+		}
+		key = hex.EncodeToString(raw[:])
+		return key, writeSecretFile(dir, reachApprovalSecret, key)
+	}
+	if err != nil {
+		return "", err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	return key, protectReachApprovalKey(file)
 }
 
 // writeSecretFile writes value, with no line break, into dir/name. The file is
@@ -136,7 +184,7 @@ func writeSecretFile(dir, name, value string) error {
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if err := shareSecret(file); err != nil {
+	if err := protectContainerSecret(file, name); err != nil {
 		return err
 	}
 	if _, err := file.WriteString(value); err != nil {
@@ -149,4 +197,11 @@ func writeSecretFile(dir, name, value string) error {
 		return err
 	}
 	return os.Rename(file.Name(), filepath.Join(dir, name))
+}
+
+func protectContainerSecret(file *os.File, name string) error {
+	if name == reachApprovalSecret {
+		return protectReachApprovalKey(file)
+	}
+	return shareSecret(file)
 }

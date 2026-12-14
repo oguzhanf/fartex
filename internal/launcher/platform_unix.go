@@ -117,3 +117,19 @@ func openBrowser(ctx context.Context, runner Runner, url string) bool {
 func shareSecret(file *os.File) error {
 	return file.Chmod(0444)
 }
+
+// Compose preserves the permissions of file-backed secrets. Only the API has
+// the key mount and the supplemental group needed to open its 0440 file.
+func protectReachApprovalKey(file *os.File) error {
+	if err := file.Chown(-1, os.Getegid()); err != nil {
+		return err
+	}
+	return file.Chmod(0o440)
+}
+
+func reachApprovalGroup(rootless bool) int {
+	if rootless {
+		return 0 // The rootless engine maps the host primary GID to container GID 0.
+	}
+	return os.Getegid()
+}

@@ -336,7 +336,7 @@ func (u *updateRun) execute(ctx context.Context) error {
 		}
 		local := u.opts.bundle != ""
 		next.useLocalImages = &local
-		saved, err := saveInstallation(home, next, st.Port, u.version, endpointRequest{})
+		saved, err := l.saveInstallation(ctx, home, next, st.Port, u.version, endpointRequest{})
 		if err != nil {
 			return errors.New("the state files for the new version could not be written")
 		}
@@ -351,6 +351,7 @@ func (u *updateRun) execute(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	inst = u.oldInst
 	// 6. Start the new version and wait for it.
 	u.startedNew = true
 	_, _, volumes, _ := l.projectResources(ctx)

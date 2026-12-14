@@ -411,3 +411,31 @@ The script exited with status 1. Each lane reported the existing unsigned-bootst
 M1e exit test: 14 passed, 0 failed, 8 open findings, 5 not run
 VERDICT: NOT PASS. Everything that ran passed, but 8 finding(s) are open and 5 item(s) could not run (all listed above).
 ```
+
+### Focused migration 0018 and approval-key rerun, 2026-12-14
+
+The focused rerun used the private engine with memory cgroup delegation. The 0.1.0 and 0.2.0 API OCI fixtures were rebuilt from `bf80024` to include `0018_import_and_download.sql` and pinned to their new digests. The remaining image fixtures, including the unhealthy 0.3.0 fixture, were reused. The launchers were rebuilt with the approval-key change. The existing extended allowlist accepted the objects in the restored dumps.
+
+| Lane | Case | Passed | Failed | Skipped |
+|---|---|---:|---:|---:|
+| Debian Docker | `backup_restore` | 16 | 0 | 0 |
+| Debian Docker | `update` | 17 | 0 | 0 |
+| Debian Docker | `happy` (install) | 12 | 0 | 0 |
+| Debian Docker | `uninstall` | 15 | 0 | 0 |
+| Debian Docker | `kill_matrix` | 3 | 0 | 0 |
+| Ubuntu Docker | `backup_restore` | 16 | 0 | 0 |
+| Ubuntu Docker | `update` | 17 | 0 | 0 |
+| Fedora Docker | `backup_restore` | 16 | 0 | 0 |
+| Fedora Docker | `update` | 17 | 0 | 0 |
+| Alpine Docker | `backup_restore` | 16 | 0 | 0 |
+| Alpine Docker | `update` | 17 | 0 | 0 |
+| Debian Podman | `backup_restore` | 16 | 0 | 0 |
+| Debian Podman | `update` | 17 | 0 | 0 |
+| Ubuntu Podman | `backup_restore` | 16 | 0 | 0 |
+| Ubuntu Podman | `update` | 17 | 0 | 0 |
+| Fedora Podman | `backup_restore` | 16 | 0 | 0 |
+| Fedora Podman | `update` | 17 | 0 | 0 |
+| Alpine Podman | `backup_restore` | 16 | 0 | 0 |
+| Alpine Podman | `update` | 17 | 0 | 0 |
+
+The Debian Docker kill matrix verified healthy resume and clean rollback at all 21 journal interruption points. The focused cases reported zero findings.

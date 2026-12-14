@@ -327,7 +327,7 @@ func writeConfigTar(w io.Writer, home string) error {
 }
 
 // writeSecretsTar holds the files that are secret: the owner password, the
-// service passwords and the model credential.
+// service passwords, model credential and collection approval key.
 func writeSecretsTar(w io.Writer, home string) error {
 	tw := tar.NewWriter(w)
 	names := []string{"secrets.env"}

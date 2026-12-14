@@ -320,7 +320,7 @@ func (l *Launcher) up(ctx context.Context, home string, inst installation, optio
 		inst.imagePins = l.releaseImagePins()
 	}
 	inst.useRuntime = l.runtime
-	inst, err = saveInstallation(home, inst, port, version.Version, endpointRequest{address: options.endpoint, clear: options.clearEndpoint})
+	inst, err = l.saveInstallation(ctx, home, inst, port, version.Version, endpointRequest{address: options.endpoint, clear: options.clearEndpoint})
 	if err != nil {
 		fmt.Fprintln(l.out, "The Fartex installation files could not be saved. Check that you have write access to the state directory and can protect its files.")
 		return 1

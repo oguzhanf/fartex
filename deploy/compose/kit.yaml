@@ -95,6 +95,7 @@ services:
     init: true
     pids_limit: 256
     cap_drop: [ALL]
+    group_add: ["${FARTEX_REACH_APPROVAL_GID:-0}"]
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -106,12 +107,14 @@ services:
     environment:
       FARTEX_DB_URL: postgresql://fartex_api@ledger:5432/fartex?sslmode=disable
       FARTEX_DB_PASSWORD_FILE: /run/secrets/db_api
+      FARTEX_REACH_APPROVAL_KEY_FILE: /run/secrets/reach_approval_key
       FARTEX_EVIDENCE_DIR: /data/evidence
       # Non-secret model status that the launcher writes (see model-status in the
       # state directory). The api reads it to show which model is connected.
       FARTEX_MODEL_STATUS_DIR: /run/fartex-model
     secrets:
       - db_api
+      - reach_approval_key
     volumes:
       - fartex-evidence:/data/evidence
       - ./model-status:/run/fartex-model:ro
@@ -408,6 +411,8 @@ secrets:
   # The key that the agents service sends to the gateway. Both read it, nothing else.
   gateway_key:
     file: ./secrets/gateway_key
+  reach_approval_key:
+    file: ./secrets/reach_approval_key
 
 volumes:
   fartex-ledger:

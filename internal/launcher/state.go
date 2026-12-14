@@ -95,6 +95,9 @@ type installation struct {
 	// by file name (db_api, db_collector, db_detect, db_agents, gateway_key). Empty before the first start
 	// that has database roles.
 	roleSecrets map[string]string
+	approvalKey string
+	// approvalRootless controls the file group as seen by the container engine.
+	approvalRootless bool
 }
 
 func stateHomePath() (string, error) {
@@ -262,6 +265,9 @@ func loadInstallation(home string) (installation, error) {
 	if inst.roleSecrets, err = loadRoleSecrets(home); err != nil {
 		return inst, err
 	}
+	if inst.approvalKey, err = readReachApprovalKey(filepath.Join(home, secretsDirName, reachApprovalSecret)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return inst, err
+	}
 	return inst, nil
 }
 
@@ -395,6 +401,7 @@ func saveInstallation(home string, inst installation, port int, release string, 
 		return inst, err
 	}
 	env := fmt.Appendf(nil, "FARTEX_VERSION=%s\nFARTEX_PORT=%d\nFARTEX_DETECT_CPUS=%d\n", release, port, defaultDetectCPUs)
+	env = fmt.Appendf(env, "FARTEX_REACH_APPROVAL_GID=%d\n", reachApprovalGroup(inst.approvalRootless))
 	if state.EndpointAddress != "" {
 		env = fmt.Appendf(env, "FARTEX_ENDPOINT_ADDRESS=%s\nFARTEX_ENDPOINT_BIND=%s\n",
 			endpointURLHost(state.EndpointAddress), endpointBind(state.EndpointAddress))

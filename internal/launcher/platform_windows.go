@@ -313,3 +313,9 @@ func openBrowser(ctx context.Context, runner Runner, url string) bool {
 func shareSecret(file *os.File) error {
 	return protectSecret(file)
 }
+
+func protectReachApprovalKey(file *os.File) error {
+	return protectSecret(file)
+}
+
+func reachApprovalGroup(_ bool) int { return 0 }

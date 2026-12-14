@@ -35,7 +35,7 @@ func engineEnv(ctx context.Context) []string {
 		key = strings.ToUpper(key)
 		if key == "FARTEX_PORT" || key == "FARTEX_VERSION" || key == "FARTEX_DB_PASSWORD" ||
 			key == "FARTEX_ENDPOINT_ADDRESS" || key == "FARTEX_ENDPOINT_BIND" ||
-			key == "PODMAN_COMPOSE_PROVIDER" || strings.HasPrefix(key, "COMPOSE_") {
+			key == "FARTEX_REACH_APPROVAL_GID" || key == "PODMAN_COMPOSE_PROVIDER" || strings.HasPrefix(key, "COMPOSE_") {
 			continue
 		}
 		env = append(env, entry)

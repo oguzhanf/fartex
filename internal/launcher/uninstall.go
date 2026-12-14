@@ -241,7 +241,7 @@ func (l *Launcher) uninstall(ctx context.Context, home string, o uninstallOption
 }
 
 func removeStateData(home string) error {
-	secretNames := append([]string{ownerSecret, credentialSecret, backupMACKeyFile}, roleSecretNames[:]...)
+	secretNames := append([]string{ownerSecret, credentialSecret, backupMACKeyFile, reachApprovalSecret}, roleSecretNames[:]...)
 	for dir, names := range map[string][]string{
 		secretsDirName:     secretNames,
 		modelDirName:       {providerFileName, qualificationName},

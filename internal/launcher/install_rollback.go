@@ -184,7 +184,7 @@ func (l *Launcher) undoStep(ctx context.Context, home string, step journalStep, 
 			}
 		}
 		if !pre["secrets"] {
-			for _, name := range append([]string{ownerSecret}, roleSecretNames[:]...) {
+			for _, name := range append([]string{ownerSecret, reachApprovalSecret}, roleSecretNames[:]...) {
 				_ = os.Remove(filepath.Join(home, secretsDirName, name))
 			}
 			removeDotTemp(filepath.Join(home, secretsDirName))
@@ -240,7 +240,7 @@ func (l *Launcher) undoStep(ctx context.Context, home string, step journalStep, 
 // removeDotTemp removes the temporary files that an interrupted write leaves.
 func removeDotTemp(dir string) {
 	entries, _ := os.ReadDir(dir)
-	known := append(slices.Clone(stateNames), ownerSecret)
+	known := append(slices.Clone(stateNames), ownerSecret, reachApprovalSecret)
 	known = append(known, roleSecretNames[:]...)
 	for _, e := range entries {
 		if e.IsDir() {

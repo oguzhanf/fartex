@@ -522,7 +522,7 @@ func (r *installRun) execute(ctx context.Context, inst installation) error {
 		inst.useLocalImages = &local
 		inst.useRuntime = l.runtime
 		inst.imagePins = l.releaseImagePins()
-		saved, err := saveInstallation(r.home, inst, r.port, r.version, endpointRequest{})
+		saved, err := l.saveInstallation(ctx, r.home, inst, r.port, r.version, endpointRequest{})
 		if err != nil {
 			return errors.New("the Fartex state files could not be written. Check that you have write access to the state directory")
 		}

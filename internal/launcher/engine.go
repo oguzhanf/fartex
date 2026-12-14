@@ -129,6 +129,12 @@ func (l *Launcher) engineArch(ctx context.Context) string {
 	return arch
 }
 
+func (l *Launcher) saveInstallation(ctx context.Context, home string, inst installation, port int, release string, endpoint endpointRequest) (installation, error) {
+	result := l.probeContainer(ctx, "info", "--format", l.infoFormat("rootless"))
+	inst.approvalRootless = result.ok() && (strings.TrimSpace(result.stdout) == "true" || slices.Contains(strings.Fields(result.stdout), "name=rootless"))
+	return saveInstallation(home, inst, port, release, endpoint)
+}
+
 // imageID returns the ID the engine reports for an image reference, always with
 // the sha256: prefix (Podman prints the bare hexadecimal digest).
 func (l *Launcher) imageID(ctx context.Context, ref string) (string, bool) {

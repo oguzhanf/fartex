@@ -27,6 +27,14 @@ sign_in_page() {
 }
 all_healthy() { [ "$(fx status 2>&1 | grep -c 'is healthy')" = 7 ]; }
 in_out() { grep -qi -- "$1" "$OUT"; }
+approval_key_hash() {
+    local key="$FXHOME/secrets/reach_approval_key"
+    [ -s "$key" ] && sha256sum < "$key" | cut -d' ' -f1
+}
+approval_key_mode() {
+    [ "$(stat -c %a "$FXHOME/secrets")" = 700 ] &&
+        [ "$(stat -c %a "$FXHOME/secrets/reach_approval_key")" = 440 ]
+}
 
 # Make third-party images present, so that a test of the install steps does not
 # spend minutes on downloads. Used only where a case says so.
@@ -56,11 +64,15 @@ case_happy() {
     check "sign-in page is served" sign_in_page
     check "all seven services are healthy" all_healthy
     in_out 'Sign in: http://127.0.0.1:7780/login#token=' && ok "install prints a sign-in link" || bad "install prints a sign-in link" "$(tail -3 "$OUT")"
+    local approval_key_before; approval_key_before=$(approval_key_hash)
+    check "the approval key has mode 0440 under a private directory" approval_key_mode
     # No secret in the journal or the output.
     secret_in "$OUT" "$FXHOME/install-journal.jsonl"; local sr=$?
     [ $sr = 1 ] && ok "no secret in output or journal" || bad "no secret in output or journal" "secret_in returned $sr"
     fx install --yes --no-open > "$OUT" 2>&1; rc=$?
     [ "$rc" = 0 ] && in_out 'already' && ok "second install is a safe no-op" || bad "second install is a safe no-op" "rc=$rc $(tail -3 "$OUT")"
+    [ -n "$approval_key_before" ] && [ "$(approval_key_hash)" = "$approval_key_before" ] &&
+        ok "second install keeps the approval key" || bad "second install changed or lost the approval key"
     check "still healthy after the second install" all_healthy
     fx doctor > "$OUT" 2>&1; [ $? = 0 ] && ok "doctor passes on a healthy install" || bad "doctor passes" "$(grep -E 'FAILED' "$OUT" | head -3)"
     fx doctor --json > "$OUT" 2>&1; jq -e '.checks | length > 5' "$OUT" >/dev/null 2>&1 && ok "doctor --json is valid" || bad "doctor --json is valid" "$(head -c 300 "$OUT")"
@@ -79,12 +91,14 @@ case_uninstall() {
     [ -z "$(rt network ls --format '{{.Name}}' | grep '^fartex')" ] && ok "no network remains" || bad "no network remains"
     rt volume inspect fartex-ledger fartex-evidence >/dev/null 2>&1 && ok "the data volumes remain" || bad "the data volumes remain"
     [ -f "$FXHOME/secrets.env" ] && ok "the state folder with the secrets remains" || bad "the state folder remains"
+    [ -s "$FXHOME/secrets/reach_approval_key" ] && ok "uninstall keeps the approval key" || bad "uninstall removed the approval key"
     [ -f "$FXHOME/backups/uninstall-test.fxbak" ] && in_out 'backups' && ok "default uninstall keeps the backup and says so" || bad "backup retained"
     fx uninstall --remove-data --confirm-name wrong --yes > "$OUT" 2>&1; [ $? != 0 ] && ok "a wrong confirmation name is refused" || bad "a wrong confirmation name is refused"
     rt volume inspect fartex-ledger >/dev/null 2>&1 && ok "refused uninstall removed nothing" || bad "refused uninstall removed nothing"
     fx uninstall --remove-data --confirm-name fartex --yes > "$OUT" 2>&1; rc=$?
     [ "$rc" = 0 ] && ok "uninstall --remove-data exits 0" || bad "uninstall --remove-data" "$(tail -4 "$OUT")"
     [ ! -e "$FXHOME/backups/uninstall-test.fxbak" ] && ok "explicit data removal deletes the backup" || bad "backup removed"
+    [ ! -e "$FXHOME/secrets/reach_approval_key" ] && ok "explicit data removal deletes the approval key" || bad "approval key remains"
     [ -f "$FXHOME/unrelated.txt" ] && in_out 'unrelated.txt' && ok "unrelated file was kept and reported" || bad "foreign file kept"
     rm -f "$FXHOME/unrelated.txt"
     rmdir "$FXHOME" 2>/dev/null || true
@@ -228,6 +242,47 @@ expect_stat() { # NAME SERVICE PATH WANT
     local got; got=$(stat_in "$2" "$3" 2>&1)
     [ "$got" = "$4" ] && ok "$1 ($got)" || bad "$1" "$2:$3 is '$got', want '$4'"
 }
+approval_key_compose() {
+    local config
+    local -a args=(--project-name fartex --project-directory "$FXHOME" --file "$FXHOME/kit.yaml")
+    [ "$RUNTIME_CLI" != podman ] || args+=(--file "$FXHOME/podman.yaml")
+    [ ! -f "$FXHOME/ownership.yaml" ] || args+=(--file "$FXHOME/ownership.yaml")
+    args+=(--env-file "$FXHOME/compose.env" --env-file "$FXHOME/secrets.env")
+    config=$(rt compose "${args[@]}" config --format json 2>/dev/null) || return 1
+    jq -e --arg name reach_approval_key --arg file "$FXHOME/secrets/reach_approval_key" '
+        ("/run/secrets/" + $name) as $path |
+        "FARTEX_REACH_APPROVAL_KEY_FILE" as $env |
+        [.secrets | to_entries[] | select(.value.file == $file) | .key] == [$name] and
+        .services.api.environment[$env] == $path and
+        [.services | to_entries[] |
+            select(any(.value.secrets[]?; (if type == "string" then . else .source end) == $name)) |
+            .key] == ["api"] and
+        all(.services | to_entries[] | select(.key != "api") | .value;
+            .environment[$env] == null and
+            all(.volumes[]?; .source != $file and .target != $path))
+    ' <<<"$config" >/dev/null 2>&1
+}
+approval_key_api_mount() {
+    local api_init pid comm file key_group
+    local path=/run/secrets/reach_approval_key
+    api_init=$(pid_of api) || return 1
+    [ -n "$api_init" ] && [ "$api_init" != 0 ] || return 1
+    for pid in $(tree_of "$api_init"); do
+        read -r comm < "/proc/$pid/comm" || continue
+        [ "$comm" = fartex-api ] || continue
+        file="/proc/$pid/root$path"
+        cmp -s "$FXHOME/secrets/reach_approval_key" "$file" || return 1
+        key_group=$(stat -c %g "$file") || return 1
+        awk -v path="$path" '$5 == path && $6 ~ /(^|,)ro(,|$)/ { found=1 } END { exit !found }' "/proc/$pid/mountinfo" &&
+            awk -v gid="$key_group" '
+                /^Gid:/ { group = ($5 == gid) }
+                /^Groups:/ { for (i = 2; i <= NF; i++) if ($i == gid) group = 1 }
+                END { exit !group }
+            ' "/proc/$pid/status"
+        return $?
+    done
+    return 1
+}
 podman_merged_mounts() {
     local config
     local -a args=(--project-name fartex --project-directory "$FXHOME" --file "$FXHOME/kit.yaml" --file "$FXHOME/podman.yaml")
@@ -252,7 +307,7 @@ podman_merged_mounts() {
         mount("/run/private"; "size=1m,U,mode=0700," + $flags) as $private |
         check("ledger"; [mount("/tmp"; "size=64m," + $flags), $secret]; ["db_owner"]) |
         check("ledger-init"; [$secret]; ["db_owner", "db_api", "db_collector", "db_detect", "db_agents"]) |
-        check("api"; [$secret]; ["db_api"]) |
+        check("api"; [$secret]; ["db_api", "reach_approval_key"]) |
         check("collector-init"; [$tmp256]; []) |
         check("velociraptor"; [$tmp256]; []) |
         check("collector"; [$tmp256, $secret]; ["db_collector"]) |
@@ -537,6 +592,10 @@ case_bundle() {
 case_backup_restore() {
     new_case "backup and restore on the real engine"
     fx install --yes --no-open > "$OUT" 2>&1 || { bad "install" "$(tail -3 "$OUT")"; return; }
+    check "the approval key has mode 0440 under a private directory" approval_key_mode
+    check "rendered Compose grants the approval key only to the API" approval_key_compose
+    check "the API group can read its read-only approval key mount" approval_key_api_mount
+    local approval_key_before; approval_key_before=$(approval_key_hash)
     local psql="rt compose -p fartex --env-file $FXHOME/compose.env -f $FXHOME/kit.yaml exec -T ledger psql -U fartex -d fartex -tA"
     local tool; tool=$(echo "$THIRD" | cut -d' ' -f1)
     $psql -c "create table fxie_probe(x text); insert into fxie_probe values ('one'),('two');" >/dev/null
@@ -557,6 +616,8 @@ case_backup_restore() {
     [ -z "$($psql -c "select to_regclass('fxie_other')")" ] && ok "changes after the backup are gone" || bad "later changes gone"
     [ "$(rt run --rm --entrypoint cat -v fartex-evidence:/data/evidence:ro "$tool" /data/evidence/probe.txt)" = evidence-one ] && ok "the evidence is back" || bad "evidence back"
     all_healthy && ok "all services healthy after the restore" || bad "healthy after restore"
+    [ -n "$approval_key_before" ] && [ "$(approval_key_hash)" = "$approval_key_before" ] &&
+        ok "data restore keeps the approval key" || bad "data restore changed or lost the approval key"
     # the passphrase path: secrets are encrypted, never plain
     printf 'correct horse battery staple' > /tmp/pass.txt
     fx backup --with-secrets --passphrase-file /tmp/pass.txt --out /tmp/withsecrets.fxbak > "$OUT" 2>&1
@@ -564,12 +625,20 @@ case_backup_restore() {
         secret_in /tmp/withsecrets.fxbak; sr=$?
         [ $sr = 1 ] && ok "secrets are encrypted in the backup" || bad "secrets are encrypted in the backup" "secret_in returned $sr"
     else bad "backup with secrets" "$(tail -3 "$OUT")"; fi
+    local recovered="$FXHOME/recovered"
+    if fx restore /tmp/withsecrets.fxbak --secrets-to "$recovered" --passphrase-file /tmp/pass.txt > "$OUT" 2>&1 &&
+        cmp -s "$FXHOME/secrets/reach_approval_key" "$recovered/secrets/reach_approval_key"; then
+        ok "encrypted backup recovers the same approval key"
+    else
+        bad "encrypted backup did not recover the approval key"
+    fi
 }
 
 case_update() {
     new_case "update 0.1.0 to 0.2.0 keeps data; a new version that is not healthy is rolled back"
     [ -x "$REL2/fartex-linux-amd64" ] || { bad "update needs the 0.2.0 release in $REL2"; return; }
     fx install --yes --no-open > "$OUT" 2>&1 || { bad "install 0.1.0" "$(tail -3 "$OUT")"; return; }
+    local approval_key_before; approval_key_before=$(approval_key_hash)
     local psql="rt compose -p fartex --env-file $FXHOME/compose.env -f $FXHOME/kit.yaml exec -T ledger psql -U fartex -d fartex -tA"
     $psql -c "create table fxie_probe(x text); insert into fxie_probe values ('one');" >/dev/null
     # bad release first: 0.3.0 has an api that exits at once
@@ -583,6 +652,8 @@ case_update() {
         all_healthy && portal_up && ok "the old version is running and healthy again" || bad "old version running"
         rt image inspect fartex-api:0.3.0 >/dev/null 2>&1 && bad "the failed new image was removed" || ok "the failed new image was removed"
         [ -z "$(ls "$FXHOME"/update-journal.jsonl 2>/dev/null)" ] && ok "no update journal is left after a clean rollback" || bad "update journal left"
+        [ -n "$approval_key_before" ] && [ "$(approval_key_hash)" = "$approval_key_before" ] &&
+            ok "rollback keeps the approval key" || bad "rollback changed or lost the approval key"
     fi
     "$REL2/fartex-linux-amd64" update --yes --no-open > "$OUT" 2>&1; rc=$?
     [ "$rc" = 0 ] && ok "update to 0.2.0 exits 0" || { bad "update to 0.2.0" "rc=$rc $(tail -5 "$OUT")"; return; }
@@ -591,6 +662,8 @@ case_update() {
     ls "$FXHOME"/backups/pre-update-0.1.0-* >/dev/null 2>&1 && ok "a pre-update backup exists" || bad "pre-update backup exists"
     rt image inspect fartex-api:0.1.0 >/dev/null 2>&1 && bad "the old own image is removed after a good update" || ok "the old own image is removed after a good update"
     all_healthy && ok "healthy on 0.2.0" || bad "healthy on 0.2.0"
+    [ -n "$approval_key_before" ] && [ "$(approval_key_hash)" = "$approval_key_before" ] &&
+        ok "update keeps the approval key" || bad "update changed or lost the approval key"
     "$REL2/fartex-linux-amd64" update --yes > "$OUT" 2>&1; in_out 'nothing to update' && ok "updating again is a no-op" || bad "second update no-op" "$(tail -2 "$OUT")"
     "$FARTEX" update --yes > "$OUT" 2>&1; [ $? != 0 ] && in_out 'older' && ok "the older launcher refuses to go back" || bad "downgrade refused" "$(tail -2 "$OUT")"
 }
