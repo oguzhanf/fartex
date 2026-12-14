@@ -415,3 +415,11 @@ All 12 isolated guard mutations triggered their expected assertions. They covere
 Whole-module `go vet -p 1` passed for Linux, Windows and Darwin amd64 in both build modes. The Windows and Darwin checks were cross-vet runs. Govulncheck v1.11.0 exited zero with no findings in reachable code or imported packages. The only module-level advisory was the existing `GO-2026-5932` in the unused `golang.org/x/crypto/openpgp` package. [Go vulnerability advisory](https://pkg.go.dev/vuln/GO-2026-5932)
 
 Cleanup left zero `fxm3p` containers, networks, volumes or image tags. Task 5 interoperability, Task 10 deployment and a physical crash or disk-exhaustion exercise remain unverified.
+
+### Task 5. Blocked at the dependency gate
+
+The master plan’s Components section specifies “embedded DuckDB”. The proposed placement embeds DuckDB in a separate private query process. The owner’s placement and packaging decision is pending.
+
+The default `github.com/duckdb/duckdb-go/v2 v2.20001.0` build selects the Linux amd64 and arm64 native modules at `v0.20001.0`. Both archives trace to official DuckDB `v2.0.1` source and contain `libtpch_extension.a` and `libtpcds_extension.a`. The binding generates link flags and a static registration call for both extensions. DuckDB compiles TPC-H `dbgen` into the TPC-H archive under TPC EULA v2.2, which restricts use and distribution. TPC-DS generator source also carries a TPC rights reservation. [S4 licence register](../decisions/S4-licence-register.md) · [Tagged binding linker and loader](https://github.com/duckdb/duckdb-go-bindings/blob/v0.20001.0/internal/cmd/brood/stage.go) · [TPC-H build](https://github.com/duckdb/duckdb/blob/v2.0.1/extension/tpch/CMakeLists.txt) · [TPC-H licence](https://github.com/duckdb/duckdb/blob/v2.0.1/extension/tpch/dbgen/LICENSE) · [TPC-DS generator notice](https://github.com/duckdb/duckdb/blob/v2.0.1/extension/tpcds/dsdgen/dsdgen-c/w_catalog_sales.cpp)
+
+Implementation and runtime validation stopped before adding modules. The binding documents custom static linking against a separately built DuckDB as a possible option. That option remains unqualified, and an alternative build has yet to be selected. [Tagged binding documentation](https://github.com/duckdb/duckdb-go-bindings/blob/v0.20001.0/README.md#alternative-custom-static-libraries)
