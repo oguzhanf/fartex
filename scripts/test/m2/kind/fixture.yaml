@@ -18,6 +18,6 @@ spec:
   automountServiceAccountToken: false
   containers:
     - name: app
-      image: fxm2k-fixture:1.38.0-glibc
+      image: fxm2b-fixture:1.38.0-glibc
       imagePullPolicy: Never
       command: ["sh", "-c", "printf 'fxm2k-log-canary\n'; exec sleep 1800"]

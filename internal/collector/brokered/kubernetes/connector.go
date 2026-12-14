@@ -5,12 +5,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -74,23 +72,19 @@ type SessionInfo struct {
 	ExpiresAt    time.Time
 }
 
-// Connection is the broker-owned capability for this profile. KubernetesRoundTrip
-// applies the approved audience-bound bearer and exchanges one HTTP/1.1 request
-// over the supplied, already verified and bounded stream. It must not redial,
-// follow redirects, negotiate upgrades or modify the caller's request.
+// Connection identifies the broker-owned capability for this profile.
 type Connection interface {
 	broker.Connection
 	Source() string
 	KubernetesSession() SessionInfo
-	KubernetesRoundTrip(context.Context, io.ReadWriter, *http.Request) (SessionResponse, error)
+	readKubernetes(context.Context, reach.Scope, apiRead) (sessionResponse, []byte, error)
 }
 
-// SessionResponse exposes only the fields needed for evidence admission.
+// sessionResponse exposes only the fields needed for evidence admission.
 // The broker keeps the authenticated request and all other headers private.
-type SessionResponse struct {
+type sessionResponse struct {
 	StatusCode      int
 	ContentEncoding string
-	Body            io.ReadCloser
 }
 
 type Connector struct{}
@@ -145,7 +139,7 @@ func (Connector) Collect(ctx context.Context, conn broker.Connection, scope reac
 	info := session.KubernetesSession()
 	reg := info.Registration
 	target := scope.Target
-	endpoint, endpointOK := approvedEndpoint(target.Destination)
+	_, endpointOK := approvedEndpoint(target.Destination)
 	now := time.Now()
 	if !endpointOK || !reg.valid() || target.ProfileID != ProfileID || target.ProfileRevision != ProfileRevision ||
 		target.Operation != Operation || info.Target != target || target.Peer != reg.Peer() ||
@@ -168,8 +162,7 @@ func (Connector) Collect(ctx context.Context, conn broker.Connection, scope reac
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	a := newAcquisition(ctx, session, scope, sink, reg)
-	a.endpoint = endpoint
-	if !a.trustedCA {
+	if !x509.NewCertPool().AppendCertsFromPEM(reg.CAPEM) {
 		return reach.ErrDenied
 	}
 	// Event snapshots cannot prove retention or absence of rotated logs.
@@ -192,18 +185,14 @@ type acquisition struct {
 	sink        reach.Sink
 	reg         Registration
 	endpoint    *url.URL
-	roots       *x509.CertPool
 	maxResponse int64
-	trustedCA   bool
 	coverage    reach.Coverage
 	objects     int64
 }
 
 func newAcquisition(ctx context.Context, session Connection, scope reach.Scope, sink reach.Sink, reg Registration) *acquisition {
 	u, _ := approvedEndpoint(scope.Target.Destination)
-	roots := x509.NewCertPool()
-	trustedCA := roots.AppendCertsFromPEM(reg.CAPEM)
-	return &acquisition{ctx: ctx, session: session, scope: scope, sink: sink, reg: reg, endpoint: u, roots: roots, trustedCA: trustedCA,
+	return &acquisition{ctx: ctx, session: session, scope: scope, sink: sink, reg: reg, endpoint: u,
 		maxResponse: min(4<<20, scope.Limits.Bytes/scope.Limits.Requests),
 		coverage:    reach.Coverage{State: reach.CoveragePartial, ExpectedClasses: []string{eventClass, logClass, metadataClass}}}
 }
@@ -243,86 +232,37 @@ func (a *acquisition) requestURL(read apiRead) (*url.URL, error) {
 func (a *acquisition) logLimit() int64 { return min(128<<10, a.maxResponse/2) }
 
 func (a *acquisition) get(read apiRead) ([]byte, error) {
-	u, err := a.requestURL(read)
-	if err != nil {
+	if _, err := a.requestURL(read); err != nil {
 		return nil, err
 	}
 	if err := a.sink.Page(a.ctx); err != nil {
 		return nil, err
 	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	address := net.JoinHostPort(u.Hostname(), port)
-	tlsDialer := tls.Dialer{Config: &tls.Config{
-		RootCAs: a.roots, ServerName: a.reg.ServerName, MinVersion: tls.VersionTLS12,
-	}}
-	peer, err := tlsDialer.DialContext(a.ctx, "tcp", address)
-	if err != nil {
-		var verifyErr *tls.CertificateVerificationError
-		if errors.As(err, &verifyErr) {
-			return nil, reach.ErrDenied
-		}
-		return nil, errQuery
-	}
-	defer peer.Close()
-	stop := context.AfterFunc(a.ctx, func() { _ = peer.Close() })
-	defer stop()
-	if deadline, ok := a.ctx.Deadline(); ok {
-		if err := peer.SetDeadline(deadline); err != nil {
-			return nil, errQuery
-		}
-	}
-
-	request, err := http.NewRequestWithContext(a.ctx, read.method, u.String(), nil)
-	if err != nil {
-		return nil, reach.ErrDenied
-	}
-	request.Close = true
-	request.Header.Set("Accept-Encoding", "identity")
 	if err := a.sink.Request(a.ctx); err != nil {
 		return nil, err
 	}
-	wire := &io.LimitedReader{R: peer, N: a.maxResponse}
-	stream := struct {
-		io.Reader
-		io.Writer
-	}{wire, peer}
-	response, err := a.session.KubernetesRoundTrip(a.ctx, stream, request.Clone(a.ctx))
-	if response.Body != nil {
-		defer func() {
-			_ = peer.Close()
-			_ = response.Body.Close()
-		}()
+	response, data, err := a.session.readKubernetes(a.ctx, a.scope, read)
+	if err != nil {
+		return nil, err
 	}
-	if err != nil || response.Body == nil {
-		if wire.N == 0 {
-			return nil, reach.ErrBounds
-		}
-		return nil, errQuery
-	}
+	return data, a.responseStatus(response)
+}
+
+func (a *acquisition) responseStatus(response sessionResponse) error {
 	a.coverage.SourceLive = true
 	switch response.StatusCode {
 	case http.StatusOK:
+		if enc := response.ContentEncoding; enc != "" && enc != "identity" {
+			return errQuery
+		}
+		return nil
 	case http.StatusForbidden, http.StatusUnauthorized:
-		return nil, reach.ErrDenied
+		return reach.ErrDenied
 	case http.StatusNotFound, http.StatusGone:
-		return nil, errUnavailable
+		return errUnavailable
 	default:
-		return nil, errQuery
+		return errQuery
 	}
-	if enc := response.ContentEncoding; enc != "" && enc != "identity" {
-		return nil, errQuery
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, a.maxResponse))
-	if wire.N == 0 || int64(len(data)) == a.maxResponse {
-		return nil, reach.ErrBounds
-	}
-	if err != nil {
-		return nil, errQuery
-	}
-	return data, nil
 }
 
 func (a *acquisition) gap(gap string) {

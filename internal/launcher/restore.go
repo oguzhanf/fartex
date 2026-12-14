@@ -431,6 +431,8 @@ func allowedDumpObject(object string) bool {
 			"brokered_operate(uuid, uuid, uuid, text, integer, text, timestamp with time zone, bigint, bigint, bigint, bigint)",
 			"brokered_end(uuid, uuid, uuid, text, integer)", "brokered_record(uuid, uuid, uuid, text, integer, jsonb, jsonb, jsonb)":
 			return true
+		case "credential_broker_open_authority(uuid, uuid, text, integer, text)", "credential_broker_incarnation()":
+			return true
 		case "reach_read_memberships(uuid, uuid)", "reach_case_access(uuid, uuid)", "reach_read_targets(uuid, uuid)",
 			"reach_agent_lease(uuid, uuid, text, integer)", "reach_read_agent_targets(uuid, uuid, text, integer, text, text)",
 			"reach_read_requests(uuid, uuid, uuid, uuid)", "reach_emit_pending()", "reach_evidence_visible(uuid, uuid[])",
@@ -440,6 +442,14 @@ func allowedDumpObject(object string) bool {
 			"reach_register_import(uuid, uuid, jsonb, jsonb, jsonb)", "reach_import_memberships(uuid, uuid)",
 			"reach_resolve_import(uuid, uuid, text)", "reach_import_is_expired(uuid, uuid, text)", "reach_expired_imports(text[])",
 			"brokered_import_receipt(uuid, uuid, text, integer)", "brokered_read_download(uuid, uuid, uuid, boolean)":
+			return true
+		case "kit_issue_operator_link(uuid, bytea, timestamp with time zone, timestamp with time zone)",
+			"kit_add_operator(uuid, text, boolean, boolean, boolean, bytea, timestamp with time zone, timestamp with time zone)",
+			"kit_redeem_operator_link(bytea, bytea, uuid, timestamp with time zone, timestamp with time zone)",
+			"kit_disable_operator(uuid, timestamp with time zone)",
+			"reach_require_registry_admin(uuid)", "reach_log_registry_change(uuid, uuid, text, text, text, jsonb)",
+			"reach_register_case(uuid, uuid)", "reach_register_target(uuid, uuid, jsonb, uuid)",
+			"reach_grant_membership(uuid, uuid, uuid, text, text, text)":
 			return true
 		}
 	case "VIEW":

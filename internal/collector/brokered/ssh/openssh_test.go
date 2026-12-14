@@ -2,12 +2,28 @@ package ssh
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
-	protocol "golang.org/x/crypto/ssh"
+	"github.com/oguzhanf/fartex/internal/broker"
+	"github.com/oguzhanf/fartex/internal/reach"
 )
+
+type fixtureBrokerAuthority struct {
+	scope     reach.Scope
+	execution reach.Execution
+}
+
+func (a *fixtureBrokerAuthority) VerifyBrokerOpen(_ context.Context, e reach.Execution) (reach.Scope, time.Time, error) {
+	if e != a.execution {
+		return reach.Scope{}, time.Time{}, reach.ErrDenied
+	}
+	return a.scope, a.scope.ExpiresAt, nil
+}
 
 // TestOpenSSHFixture is invoked by scripts/test/m2/ssh/run.sh against the
 // disposable OpenSSH daemon, its restricted account, and synthetic native files.
@@ -31,19 +47,40 @@ func TestOpenSSHFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal("read the synthetic OpenSSH fixture key")
 	}
-	signer, err := protocol.ParsePrivateKey(key)
-	clear(key)
-	if err != nil {
-		t.Fatal("parse the synthetic OpenSSH fixture key")
-	}
-
 	scope := fixtureScope(false)
 	scope.Target.Destination = config["FXM2S_SSH_TEST_ADDR"]
 	scope.Target.Peer = config["FXM2S_SSH_TEST_PIN"]
+	keyFile := filepath.Join(t.TempDir(), "store-key")
+	storeKey := make([]byte, 32)
+	if _, err := rand.Read(storeKey); err != nil {
+		t.Fatal("generate synthetic store key")
+	}
+	if err := os.WriteFile(keyFile, storeKey, 0600); err != nil {
+		t.Fatal("write synthetic store key")
+	}
+	clear(storeKey)
+	execution := reach.Execution{CollectionID: "fixture-collection", JobID: "fixture-job", Worker: "fixture-worker", LeaseGeneration: 1}
+	authority := &fixtureBrokerAuthority{execution: execution}
+	state := t.TempDir()
+	b, err := broker.New(state, keyFile, authority, map[string]broker.Dialer{
+		LinuxProfileID: BrokerDialer(map[string]string{scope.Target.ID: config["FXM2S_SSH_TEST_USER"]}),
+	})
+	if err != nil {
+		t.Fatal("start synthetic credential broker")
+	}
+	secret := broker.NewSecret(key)
+	clear(key)
+	scope.Target.CredentialRevision, err = b.Store(scope.Target.CredentialBinding, secret, scope.ExpiresAt)
+	secret.Destroy()
+	if err != nil {
+		t.Fatal("write synthetic credential")
+	}
+	authority.scope = scope
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	conn, err := OpenLinux(ctx, scope, config["FXM2S_SSH_TEST_USER"], signer)
-	if err != nil || conn == nil {
+	capability, err := b.Open(ctx, execution)
+	conn, ok := capability.(Connection)
+	if err != nil || !ok {
 		t.Fatal("open the pinned OpenSSH fixture and verify its logical identity")
 	}
 	defer func() {
@@ -85,4 +122,18 @@ func TestOpenSSHFixture(t *testing.T) {
 		}
 	}
 	assertVerifiedSSHCheckpoint(t, sink, scope)
+	admin, err := broker.New(state, keyFile, nil, nil)
+	if err != nil {
+		t.Fatal("open independent fixture administrator")
+	}
+	if err := admin.Revoke(scope.Target.CredentialBinding); err != nil {
+		t.Fatal("revoke fixture binding")
+	}
+	if reply, err := conn.ReadArtifact(ctx, Request{Operation: Audit, Window: Window{Start: scope.WindowStart, End: scope.WindowEnd}}); err == nil {
+		_ = reply.Body.Close()
+		t.Fatal("revoked SSH capability read from the source")
+	}
+	if conn, err := b.Open(ctx, execution); conn != nil || !errors.Is(err, reach.ErrDenied) {
+		t.Fatal("revoked fixture binding reopened")
+	}
 }

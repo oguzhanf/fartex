@@ -1,14 +1,14 @@
 #!/bin/sh
-# Qualify the dispatcher against OpenSSH. Pass a disposable fxm2s dbtest image
+# Qualify the dispatcher against OpenSSH. Pass a disposable fxm2b dbtest image
 # as the only argument to also run the Go connector against the same daemon.
 set -eu
 
 dbtest_image=${1-}
 [ "$#" -le 1 ] || exit 2
 case "$dbtest_image" in
-    *[!a-zA-Z0-9_.:-]*|*:*:*|*:) printf 'Expected a local fxm2s dbtest image\n' >&2; exit 2 ;;
-    fxm2s*|'') ;;
-    *) printf 'Expected a local fxm2s dbtest image\n' >&2; exit 2 ;;
+    *[!a-zA-Z0-9_.:-]*|*:*:*|*:) printf 'Expected a local fxm2b dbtest image\n' >&2; exit 2 ;;
+    fxm2b*|'') ;;
+    *) printf 'Expected a local fxm2b dbtest image\n' >&2; exit 2 ;;
 esac
 
 case "$(uname -s)" in
@@ -18,8 +18,13 @@ case "$(uname -s)" in
     *) here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) ;;
 esac
 
-prefix=fxm2s-ssh-$$
-image=$prefix-image
+prefix=fxm2b-ssh-$$
+image=${FXM2B_SSH_IMAGE:-$prefix-image}
+case "$image" in
+    *[!a-zA-Z0-9_.:-]*|*:*:*|*:) printf 'Expected a local fxm2b SSH image\n' >&2; exit 2 ;;
+    fxm2b*) ;;
+    *) printf 'Expected a local fxm2b SSH image\n' >&2; exit 2 ;;
+esac
 network=$prefix-net
 target=$prefix-target
 client=$prefix-client
@@ -40,8 +45,10 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 # Use the engine's built-in builder even if BUILDX_BUILDER is set by the caller.
-BUILDX_BUILDER='' docker build --platform linux/amd64 -t "$image" "$here"
-made_image=1
+if [ -z "${FXM2B_SSH_IMAGE:-}" ]; then
+    DOCKER_BUILDKIT=0 BUILDX_BUILDER='' docker build --platform linux/amd64 -t "$image" "$here"
+    made_image=1
+fi
 docker network create --internal "$network" >/dev/null
 made_network=1
 docker create --pull=never --name "$target" --network "$network" "$image" sleep 900 >/dev/null

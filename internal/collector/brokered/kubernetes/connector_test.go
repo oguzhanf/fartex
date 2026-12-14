@@ -1,9 +1,10 @@
 package kubernetes
 
 import (
-	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -34,22 +35,72 @@ func (f *fixtureSession) Source() string                 { return f.info.Registr
 func (f *fixtureSession) Close() error                   { return nil }
 func (f *fixtureSession) KubernetesSession() SessionInfo { return f.info }
 
-// The fake retains the bearer on the broker side of the handoff.
-func (f *fixtureSession) KubernetesRoundTrip(_ context.Context, peer io.ReadWriter, request *http.Request) (SessionResponse, error) {
-	f.calls.Add(1)
-	request = request.Clone(request.Context())
-	request.Header.Set("Authorization", "Bearer "+f.token)
-	if err := request.Write(peer); err != nil {
-		return SessionResponse{}, err
-	}
-	response, err := http.ReadResponse(bufio.NewReader(peer), request)
+// The fake retains the bearer and dial path on the fixture side of the handoff.
+func (f *fixtureSession) readKubernetes(ctx context.Context, scope reach.Scope, read apiRead) (sessionResponse, []byte, error) {
+	a := newAcquisition(ctx, f, scope, nil, f.info.Registration)
+	u, err := a.requestURL(read)
 	if err != nil {
-		return SessionResponse{}, err
+		return sessionResponse{}, nil, err
 	}
-	return SessionResponse{StatusCode: response.StatusCode, ContentEncoding: response.Header.Get("Content-Encoding"), Body: response.Body}, nil
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(f.info.Registration.CAPEM) {
+		return sessionResponse{}, nil, reach.ErrDenied
+	}
+	peer, err := dialKubernetes(ctx, a.endpoint, &tls.Config{
+		RootCAs: roots, ServerName: f.info.Registration.ServerName, MinVersion: tls.VersionTLS12,
+	})
+	if err != nil {
+		return sessionResponse{}, nil, err
+	}
+	defer peer.Close()
+	stop := context.AfterFunc(ctx, func() { _ = peer.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := peer.SetDeadline(deadline); err != nil {
+			return sessionResponse{}, nil, errQuery
+		}
+	}
+	request, err := http.NewRequestWithContext(ctx, read.method, u.String(), nil)
+	if err != nil {
+		return sessionResponse{}, nil, reach.ErrDenied
+	}
+	request.Close = true
+	request.Header.Set("Accept-Encoding", "identity")
+	request.Header.Set("Authorization", "Bearer "+f.token)
+	f.calls.Add(1)
+	if err := request.Write(peer); err != nil {
+		return sessionResponse{}, nil, errQuery
+	}
+	return receiveKubernetes(peer, request, a.maxResponse)
 }
 
 var _ Connection = (*fixtureSession)(nil)
+
+type streamOnlySession struct {
+	session *fixtureSession
+}
+
+func (s streamOnlySession) Close() error                   { return nil }
+func (s streamOnlySession) Source() string                 { return s.session.Source() }
+func (s streamOnlySession) KubernetesSession() SessionInfo { return s.session.info }
+func (s streamOnlySession) KubernetesRoundTrip(context.Context, io.ReadWriter, *http.Request) (sessionResponse, error) {
+	s.session.calls.Add(1)
+	return sessionResponse{StatusCode: http.StatusUnauthorized}, nil
+}
+
+func TestM2KubernetesRejectsStreamOnlyCapability(t *testing.T) {
+	var requests atomic.Int32
+	server, reg := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	scope := fixtureScope(reg, server.URL)
+	fixture := &fixtureSession{info: SessionInfo{Registration: reg, Target: scope.Target, ExpiresAt: scope.ExpiresAt}, token: "fixture-bearer"}
+	err := (Connector{}).Collect(t.Context(), streamOnlySession{fixture}, scope, &testSink{})
+	if !errors.Is(err, reach.ErrDenied) || requests.Load() != 0 || fixture.calls.Load() != 0 {
+		t.Fatal("the connector accepted a connection with a caller-supplied stream interface")
+	}
+}
 
 type bareSession struct{}
 

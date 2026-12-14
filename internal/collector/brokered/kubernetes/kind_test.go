@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oguzhanf/fartex/internal/broker"
 	"github.com/oguzhanf/fartex/internal/collector/brokered"
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/reach"
@@ -84,10 +83,6 @@ func tokenExpiry(t *testing.T, token string) time.Time {
 	return time.Unix(tokenClaims(t, token).Expires, 0)
 }
 
-func (f *kindFixture) session(t *testing.T, token string, scope reach.Scope) *fixtureSession {
-	return &fixtureSession{info: SessionInfo{Registration: f.reg, Target: scope.Target, ExpiresAt: tokenExpiry(t, token)}, token: token}
-}
-
 func (f *kindFixture) request(t *testing.T, method, path, token string, payload []byte) (int, []byte) {
 	t.Helper()
 	req, err := http.NewRequest(method, f.endpoint+path, bytes.NewReader(payload))
@@ -114,9 +109,18 @@ func TestM2KindCollectsWithReadOnlyRole(t *testing.T) {
 	t.Parallel()
 	f := kindSetup(t)
 	scope := fixtureScope(f.reg, f.endpoint)
+	execution := reach.Execution{CollectionID: "fixture-collection", JobID: "fixture-job", Worker: "kind-worker", LeaseGeneration: 1}
+	b, scope := newFixtureBroker(t, f.reg, scope, f.token, execution)
+	conn, err := b.Open(t.Context(), execution)
+	if err != nil || conn == nil {
+		t.Fatal("open kind through the real credential broker")
+	}
 	sink := &testSink{}
-	if err := (Connector{}).Collect(t.Context(), f.session(t, f.token, scope), scope, sink); err != nil {
+	if err := (Connector{}).Collect(t.Context(), conn, scope, sink); err != nil {
 		t.Fatalf("bound-token collection failed: %v", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal("close kind broker capability")
 	}
 	claims := tokenClaims(t, f.token)
 	if !slices.Equal(claims.Audience, []string{f.reg.Audience}) || claims.Issuer != f.reg.Issuer ||
@@ -192,8 +196,9 @@ func TestM2KindCollectsWithReadOnlyRole(t *testing.T) {
 		if status, _ := f.request(t, "GET", allowedEventPath, f.wrongToken, nil); status != http.StatusUnauthorized {
 			t.Fatalf("kind did not reject the wrong audience, status %d", status)
 		}
-		if err := (Connector{}).Collect(t.Context(), f.session(t, f.wrongToken, scope), scope, &testSink{}); !errors.Is(err, reach.ErrDenied) {
-			t.Fatal("new connector session accepted a wrong-audience token")
+		wrongBroker, _ := newFixtureBroker(t, f.reg, scope, f.wrongToken, execution)
+		if conn, err := wrongBroker.Open(t.Context(), execution); conn != nil || !errors.Is(err, reach.ErrDenied) {
+			t.Fatal("the broker accepted a wrong-audience token")
 		}
 	})
 	t.Run("expired_token", func(t *testing.T) {
@@ -219,17 +224,11 @@ func TestM2KindCollectsWithReadOnlyRole(t *testing.T) {
 			}
 		}
 		scope := fixtureScope(f.reg, f.endpoint)
-		session := f.session(t, f.token, scope)
-		if err := (Connector{}).Collect(t.Context(), session, scope, &testSink{}); !errors.Is(err, reach.ErrDenied) || session.calls.Load() != 0 {
-			t.Fatal("connector began a new session with a genuinely expired token")
+		expiredBroker, _ := newFixtureBroker(t, f.reg, scope, f.token, execution)
+		if conn, err := expiredBroker.Open(t.Context(), execution); conn != nil || !errors.Is(err, reach.ErrDenied) {
+			t.Fatal("the broker began a new session with a genuinely expired token")
 		}
 	})
-}
-
-type kindBroker struct{ session *fixtureSession }
-
-func (b kindBroker) Open(context.Context, reach.Execution) (broker.Connection, error) {
-	return b.session, nil
 }
 
 type kindLedger struct {
@@ -238,6 +237,8 @@ type kindLedger struct {
 	key              evidence.CustodyVerificationKey
 	afterFirstCommit func() error
 	objects          []evidence.AcquisitionObject
+	recorded         []json.RawMessage
+	ended            int
 	outcome          reach.Outcome
 }
 
@@ -258,7 +259,11 @@ func (l *kindLedger) BeginBrokeredSession(ctx context.Context, caseID string, ex
 	return l.TouchBrokered(ctx, caseID, execution)
 }
 func (l *kindLedger) EndBrokeredSession(ctx context.Context, caseID string, execution reach.Execution) error {
-	return l.TouchBrokered(ctx, caseID, execution)
+	if err := l.TouchBrokered(ctx, caseID, execution); err != nil {
+		return err
+	}
+	l.ended++
+	return nil
 }
 func (l *kindLedger) ReserveBrokered(ctx context.Context, caseID string, execution reach.Execution, u reach.Usage) error {
 	if err := l.TouchBrokered(ctx, caseID, execution); err != nil {
@@ -280,7 +285,8 @@ func (l *kindLedger) CommitBrokered(_ context.Context, _ string, _ reach.Executi
 		return errors.New("unverified kind fixture receipt")
 	}
 	l.objects = append(l.objects, *manifest.Object)
-	if len(l.objects) == 1 {
+	l.recorded = append(l.recorded, receipt.Payload)
+	if len(l.objects) == 1 && l.afterFirstCommit != nil {
 		return l.afterFirstCommit()
 	}
 	return nil
@@ -290,6 +296,7 @@ func (l *kindLedger) CheckpointBrokered(_ context.Context, _ string, _ reach.Exe
 	if err != nil || record.Coverage.State != cp.Coverage.State {
 		return errors.New("unverified kind checkpoint")
 	}
+	l.recorded = append(l.recorded, receipt.Payload)
 	return nil
 }
 func (l *kindLedger) FinishBrokered(_ context.Context, _ string, _ reach.Execution, outcome reach.Outcome, receipt evidence.SignedCustodyRecord) error {
@@ -298,6 +305,7 @@ func (l *kindLedger) FinishBrokered(_ context.Context, _ string, _ reach.Executi
 		return errors.New("unverified kind outcome")
 	}
 	l.outcome = outcome
+	l.recorded = append(l.recorded, receipt.Payload)
 	return nil
 }
 
@@ -309,7 +317,8 @@ func (f *kindFixture) admin(ctx context.Context, args ...string) error {
 func TestM2KindPermissionLossReportsGap(t *testing.T) {
 	f := kindSetup(t)
 	scope := fixtureScope(f.reg, f.endpoint)
-	session := f.session(t, f.token, scope)
+	execution := reach.Execution{CollectionID: "fixture-collection", JobID: "fixture-job", Worker: "kind-worker", LeaseGeneration: 1}
+	b, scope := newFixtureBroker(t, f.reg, scope, f.token, execution)
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal("cannot generate fixture custody key")
@@ -346,7 +355,7 @@ func TestM2KindPermissionLossReportsGap(t *testing.T) {
 	})
 	ledger := &kindLedger{
 		attempt: reach.Attempt{CaseID: scope.CaseID, Scope: scope, ExpectedCoverage: "workload-events",
-			Execution: reach.Execution{CollectionID: "fixture-collection", JobID: "fixture-job", Worker: "kind-worker", LeaseGeneration: 1}},
+			Execution: execution},
 		key: evidence.CustodyVerificationKey{Reference: "kind-fixture", PublicKey: public},
 		afterFirstCommit: func() error {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -368,11 +377,11 @@ func TestM2KindPermissionLossReportsGap(t *testing.T) {
 		},
 	}
 	worker := &brokered.Worker{
-		Ledger: ledger, Broker: kindBroker{session}, Custody: brokered.NewCustody(nil, restricted, signer, ledger),
+		Ledger: ledger, Broker: b, Custody: brokered.NewCustody(nil, restricted, signer, ledger),
 		Profiles: []brokered.Profile{{ID: ProfileID, Revision: ProfileRevision, Connector: Connector{}}},
 		Identity: "kind-worker", Version: "kind-fixture",
 	}
-	didWork, err := worker.RunOne(t.Context())
+	didWork, err := observeWorker(t, worker, ledger, f.token)
 	if !didWork || !errors.Is(err, brokered.ErrCollectionFailed) || ledger.outcome.State != reach.OutcomePartial ||
 		ledger.outcome.Coverage.State != reach.CoveragePartial || !ledger.outcome.Coverage.SourceLive ||
 		!slices.Contains(ledger.outcome.Coverage.Gaps, reach.GapAccessDenied) ||
