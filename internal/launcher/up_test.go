@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,9 +177,6 @@ func testLauncher(t *testing.T) (*Launcher, *fakeRunner, *bytes.Buffer, string) 
 	app.diskFree = func(string) (uint64, error) { return 30 * gibibyte, nil }
 	app.internet = func(context.Context) bool { return true }
 	app.ready = func(context.Context, string) bool { return true }
-	old := signInPageDelay
-	signInPageDelay = time.Millisecond
-	t.Cleanup(func() { signInPageDelay = old })
 	return app, runner, &output, home
 }
 
@@ -522,76 +518,47 @@ func homeFilesHoldingToken(t *testing.T, home string) []string {
 	return found
 }
 
-// TestSignInTokenIsNeverLeftInFiles: the redirect page holds the token while
-// the browser reads it. When the launcher returns, no file in the state
-// directory holds the token, and no file name does.
-func TestSignInTokenIsNeverLeftInFiles(t *testing.T) {
-	app, _, output, home := testLauncher(t)
+func TestSignInTokenIsNeverWrittenToFiles(t *testing.T) {
+	app, runner, output, home := testLauncher(t)
+	runner.onOpen = func([]string) {
+		if found := homeFilesHoldingToken(t, home); len(found) != 0 {
+			t.Error("a file held the sign-in token at browser launch")
+		}
+	}
 	if code := app.Execute(context.Background(), []string{"up"}); code != 0 {
 		t.Fatal(output)
 	}
-	app.Execute(context.Background(), []string{"login-link"})
-	if !strings.Contains(output.String(), testToken) {
-		t.Fatal("the link must be printed to the terminal")
+	if strings.Count(output.String(), testToken) != 1 {
+		t.Fatal("up must print the link once to the terminal")
 	}
 	if found := homeFilesHoldingToken(t, home); len(found) != 0 {
 		t.Errorf("the token is left in %v", found)
 	}
 }
 
-// TestUpOpensTheSignInLink: the token never goes on a command line. The browser
-// is asked to open an owner-only page in the state directory that redirects to
-// the link. The page is removed after the delay.
-func TestUpOpensTheSignInLink(t *testing.T) {
-	app, runner, output, home := testLauncher(t)
-	var page string
-	var mode os.FileMode
-	var content []byte
+func TestUpOpensPortalWithoutSignInToken(t *testing.T) {
+	app, runner, output, _ := testLauncher(t)
+	var opened string
 	runner.onOpen = func(args []string) {
-		page = args[len(args)-1]
-		if info, err := os.Stat(page); err == nil {
-			mode = info.Mode().Perm()
-		}
-		content, _ = os.ReadFile(page)
+		opened = args[len(args)-1]
 	}
 	if code := app.Execute(context.Background(), []string{"up"}); code != 0 {
 		t.Fatalf("up returned %d: %s", code, output)
 	}
-	if page == "" {
-		t.Fatalf("the browser was not asked to open anything: %v", runner.calls)
+	if opened != "http://127.0.0.1:7780" {
+		t.Fatal("the browser did not open the plain portal address")
 	}
 	// No argument of any command holds the token or a token parameter.
 	for _, call := range runner.calls {
 		for _, arg := range call {
 			if strings.Contains(arg, testToken) || strings.Contains(arg, "token=") {
-				t.Fatalf("a command line holds the sign-in token: %v", call)
+				t.Fatal("a command line holds the sign-in token")
 			}
 		}
 	}
-	// The browser got the path of a page in the state directory, named without the token.
-	if filepath.Dir(page) != home || !strings.HasPrefix(filepath.Base(page), "signin-") || !strings.HasSuffix(page, ".html") {
-		t.Fatalf("opened %q, want a signin-*.html page in %s", page, home)
-	}
-	if runtime.GOOS != "windows" && mode != 0o600 {
-		t.Errorf("the page has mode %v, want 0600 (owner only)", mode)
-	}
-	text := string(content)
-	if !strings.Contains(text, "http://127.0.0.1:7780/login#token="+testToken) || !strings.Contains(text, "http-equiv=\"refresh\"") {
-		t.Errorf("the page does not redirect to the link: %s", text)
-	}
-	if strings.Contains(text, "<script") {
-		t.Errorf("the page must hold no script: %s", text)
-	}
-	// It is removed once the launcher is done.
-	if _, err := os.Stat(page); !os.IsNotExist(err) {
-		t.Errorf("the page was not removed: %v", err)
-	}
-	if matches, _ := filepath.Glob(filepath.Join(home, "signin-*")); len(matches) != 0 {
-		t.Errorf("sign-in pages left behind: %v", matches)
-	}
 }
 
-func TestSignInPageIsRemovedWhenTheBrowserDoesNotStart(t *testing.T) {
+func TestUpPrintsSignInLinkWhenBrowserDoesNotStart(t *testing.T) {
 	app, runner, output, home := testLauncher(t)
 	runner.openExit = 1
 	if code := app.Execute(context.Background(), []string{"up"}); code != 0 {
@@ -603,24 +570,6 @@ func TestSignInPageIsRemovedWhenTheBrowserDoesNotStart(t *testing.T) {
 	text := output.String()
 	if !strings.Contains(text, "could not open your browser") || !strings.Contains(text, "Sign in: http://127.0.0.1:7780/login#token=") {
 		t.Errorf("the message and the link must be printed: %s", text)
-	}
-}
-
-// TestSignInWithoutAPageStillPrintsTheLink: when the page cannot be written,
-// nothing is opened and the link is printed, never put on a command line.
-func TestSignInWithoutAPageStillPrintsTheLink(t *testing.T) {
-	app, runner, output, _ := testLauncher(t)
-	app.writePage = func(string, string) (string, error) { return "", errors.New("read-only") }
-	if code := app.Execute(context.Background(), []string{"up"}); code != 0 {
-		t.Fatalf("up returned %d: %s", code, output)
-	}
-	for _, call := range runner.calls {
-		if call[0] != "docker" {
-			t.Fatalf("a browser command ran although no page was written: %v", call)
-		}
-	}
-	if !strings.Contains(output.String(), "Sign in: http://127.0.0.1:7780/login#token="+testToken) {
-		t.Fatalf("the link must be printed: %s", output)
 	}
 }
 

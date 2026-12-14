@@ -291,6 +291,63 @@ Go's JSON output counts each named test and subtest once for the inclusive total
 
 Independent security review and live acquisition remain unverified. Later tasks also cover service login provisioning for credential users, upstream identity and revocation, atomic budget and custody admission, safe recovery, and case and model integration.
 
+## As built (Task 2, credential broker)
+
+The embedded store is the default used until the owner decides between it and OpenBao. The broker's private `credentialStore` interface owns credential writes, binding leases, and synchronous credential use by trusted dialers. A second backend can implement the interface while workers continue to call `broker.Open` and receive an operation-specific `Connection`. The connectors command hosts the broker and worker and uses separate connector and custody ledger identities. Its credential commands accept input on standard input, report the new binding revision after a successful write, and support revocation and deletion. A successful write replaces the previous credential and creates a new absolute-expiry binding lease. Deletion retains the revision fence without retaining the encrypted credential.
+
+Point `FARTEX_CONNECTORS_CONFIG_FILE` at the protected service configuration. `fartex-connectors put BINDING EXPIRES_AT` reads credential material from standard input and accepts an absolute RFC3339 expiry. `fartex-connectors revoke BINDING` and `fartex-connectors delete BINDING` use the same ledger and store configuration. `fartex-connectors serve` uses the approval key shared with the ledger verifier and a custody signing seed. Register the SSH username or Kubernetes server and workload metadata against the approved target ID, and record the revision returned by `put` in the target registration before approval.
+
+The embedded backend uses standard-library AES-256-GCM with a 32-byte file key outside the credential state directory. It authenticates the manifest format and ledger incarnation. Individual records authenticate their version, store generation, binding and revision. The store refuses access when the key is missing or wrong or the manifest fails authentication. Writers serialize changes, sync a mode-0600 staging file, replace the current file and sync its parent directory on Linux and Darwin. The Windows implementation requests a write-through replacement. A writer interrupted before replacement leaves the last committed state readable. The broker clears its plaintext credential buffer after the dialer finishes with it and redacts the credential type's formatting and serialization. Cryptographic and protocol code can retain runtime-managed copies during use.
+
+The broker verifies the immutable approval and current target, profile, operation, binding and revision through the guarded ledger path. It checks the exact worker lease and session intent before authentication. The broker watches current authorization and binding leases throughout the session and closes the connection when approval, lease, or binding ceases to be valid. Replacing, revoking, or deleting a binding blocks the next source request. When a separate credential command changes a binding, the serving broker closes any in-flight session on its next authorization check. Close is idempotent. Unconfirmed closure preserves the worker's takeover fence. SSH verifies the pinned Ed25519 host key before client authentication and rechecks authority before each fixed dispatcher command. Kubernetes Open establishes verified TLS and checks the audience and lifetime claims. The API server authenticates the bearer on each bounded request. The adapter checks authority and uses the credential only to authenticate over the verified connection. Both capabilities keep secrets and raw transports under broker ownership.
+
+### Schema and normal restore
+
+Migration `0020_broker_open_authority.sql` adds `credential_broker_incarnation()` and `credential_broker_open_authority(uuid, uuid, text, integer, text)`. Both functions use `SECURITY DEFINER` with a pinned search path. The migration revokes `PUBLIC` execution and grants execution to `fartex_connectors`. The open function derives the case from the approved job and calls the existing `brokered_live` checks, then requires a matching open session intent. The Go wrapper verifies the approval signature. The restore validator allowlists the two new signatures and tests that other signatures remain rejected. The migration owner must be able to read `pg_control_system()` for the cluster identity. If that identity cannot be read, the broker fails closed.
+
+Normal backups cover the ledger and evidence. Credential ciphertext and the separate key file stay outside that backup. A logical restore recreates the ledger database objects and changes the broker's ledger incarnation. The old broker loses authority against that ledger, and a restarted broker selects an empty credential namespace for the new incarnation. The store authenticates that incarnation so copied prior state cannot unlock in the new namespace. Re-enter credentials and record current binding revisions before obtaining fresh approvals. The previous ciphertext namespace can remain on the credential volume and requires separate operator lifecycle management.
+
+### Mutation checks
+
+Each change was tested in an isolated temporary source copy. The matching test failed and the restored store tests passed.
+
+| Changed guard | Observed failure |
+| --- | --- |
+| Credential binding in record authentication | The test accepted ciphertext from a different binding. |
+| Credential revision in record authentication | The test accepted ciphertext from a different revision. |
+| Store generation in record authentication | The test accepted ciphertext from a different generation. |
+| Ledger incarnation in manifest authentication | The test opened existing state under a different incarnation. |
+| Current revision required during credential use | The test used a superseded credential revision. |
+| Revocation enforced during credential use | The test used a revoked credential. |
+| Staging-file replacement after the simulated interruption | The staging file was already gone at the interruption point. |
+| Diagnostic formatting redaction | The synthetic credential canary appeared in formatted output. |
+
+Ten further isolated mutations failed their matching tests. They removed grant expiry, the broker's revision and revocation checks, the active grant watcher, provider-error sanitization, restore namespace selection, the duplicate-open fence, sealed-state reporting, approval HMAC verification, and the ledger incarnation check. The unmodified broker and ledger tests passed after the mutations. Separate tests reproduced and then closed the runtime key-path escape into a sibling credential directory and the connector's acceptance of a caller-supplied Kubernetes stream.
+
+### Task 2 verification
+
+The final Go 1.26.12 module sweeps ran all 45 packages reported by `go list ./...` for each build configuration. Each package ran sequentially with `go test -p 2 -count=1`. Earlier combined runs lost PostgreSQL backends while timeout tests ran concurrently with database tests. The reruns used one active test container at a time with a 4 GiB memory limit and PostgreSQL 17.12. Six packages had no test files. The table counts named Go results and includes subtests in the second pass column. All skips were top-level tests.
+
+| Check | Top-level passes | Passes including subtests | Failed | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| Whole module | 1,158 | 2,086 | 0 | 15 |
+| Whole module with `fartex_fake` | 1,172 | 2,100 | 0 | 15 |
+| Broker, brokered packages and connectors command | 58 | 302 | 0 | 3 |
+| Broker authority, role upgrades and restore allowlist | 3 | 23 | 0 | 0 |
+| Race tests on broker and brokered packages | 56 | 300 | 0 | 3 |
+
+Linux, Windows and Darwin vet passed with and without `fartex_fake`. `gofmt -l .` returned no paths. The module sweeps skipped seven Chainsaw tests, four EVTX tests, the executable Git index mode check and the three opt-in source tests. Only the source tests skipped in the focused and race runs.
+
+The real OpenSSH runner passed all 28 checks, including the Go fixture's separate-handle revocation and immediate denial of a valid audit read. The source runners use synthetic credentials, the embedded broker and fixture authority. Separate PostgreSQL tests exercised the guarded authority path. A worker test captured logs, returned errors, checkpoints and signed custody records after a TLS fixture echoed a bearer in an error response. It found no credential canary.
+
+The kind runner passed both top-level tests and four results including subtests, with zero failures or skips on Kubernetes 1.37.0. The restricted reader collected workload evidence, lost permission mid-collection, and preserved the partial result. The API server and broker each rejected a wrong audience and an expired token. The genuine expiry check took 660.81 seconds.
+
+An isolated PostgreSQL logical dump contained no synthetic credential canary. After dropping, recreating and restoring the fixture database, the connectors command could no longer find the old binding on the retained store volume. Re-entry returned a different revision. Tests separately rejected the previous grant before and after re-entry. The complete Kit backup and restore workflow remains unverified.
+
+### Remaining work
+
+Snapshot recovery and the OpenBao backend are not built. Rolling back the credential volume within the same ledger incarnation can replay previously valid ciphertext. The normal restore fence depends on logical database reconstruction. Kit wiring, process and egress isolation, operator unlock and recovery procedures, installer rollback, at-rest key rotation, and upstream credential issuance, rotation, and revocation remain pending. Closing a broker connection ends that connection. A static SSH credential or separately issued Kubernetes token retains its upstream validity until the source denies it or it expires. The broker does not verify upstream denial of those credentials. The separate credential and key mount layout and native Windows and Darwin persistence still require qualification.
+
 ## As built (Task 3)
 
 The brokered worker polls the dedicated collection queue and selects a fixed profile by its approved revision. The job payload contains only the collection ID. Before opening or resuming a session, admitting requests or pages, reading bytes, and committing progress, the worker and ledger check current Task 1 authority and the live lease generation. The ledger persists cumulative budgets, the first execution deadline, and a session open intent. A replacement lease requires a signed durable checkpoint, remaining authority and budget, and confirmed closure or the recorded end of source access. A stale worker can confirm closure of its own session generation. It cannot commit evidence or finalize that lease.
@@ -509,9 +566,9 @@ Post-fix gap verification used the connector fixtures and PostgreSQL. Native hos
 
 ### Authority and configuration
 
-The existing Kit session supplies the operator UUID. The existing `X-Fartex-Request: 1` check applies to all four POST routes. The owner must register the case and tenant in `reach_cases`, the verified target/profile and its exact operation in `reach_targets`, and a current `reach_memberships` delegation for each operator and operation. Register policy revision `1` in the case and its authority. The authority record sets the logical source alias and boundary, source owner, identity proof, credential binding and revision, retention, coverage, expiry and collection limits. Changes to scope or delegation require a fresh decision. Use stable opaque registration IDs and display-safe source aliases.
+The Kit session supplies the operator UUID. `X-Fartex-Request: 1` applies to all POST routes. A collection admin registers the case, target profile and operator delegation using the [Kit collection setup routes below](#as-built-kit-operators-and-collection-registration). The authority record sets the source alias and boundary, source owner, identity proof, credential binding and revision, retention, coverage, expiry and collection limits. Changes to scope or delegation require a fresh decision. Use stable opaque registration IDs and display-safe source aliases.
 
-The requesting operator needs `can_request`. A different operator with `can_approve` must approve the same case, target, profile and operation. The ledger refuses self-approval. A delegated approver can deny a pending request. A delegated approver or the still-delegated requester can revoke an approved request. Kit login links all resolve to the same stable operator. Another login link supplies another session for that identity. The test creates a second operator and session in the fixture database. Provisioning and authenticating a second Kit operator remain open.
+The requesting operator needs `can_request`. A different operator with `can_approve` must approve the same case, target, profile and operation. The ledger refuses self-approval. A delegated approver can deny a pending request. A delegated approver or the still-delegated requester can revoke an approved request.
 
 The launcher creates `secrets/reach_approval_key` on install or when an update first finds it missing. It writes 32 cryptographically random bytes as 64 lowercase hexadecimal characters. On Unix the file has mode `0440` inside the `0700` secrets directory and the API gets the supplemental group needed to read it. Windows uses the launcher's private ACL. Both Docker and Podman mount the file read-only in the API alone, with `FARTEX_REACH_APPROVAL_KEY_FILE=/run/secrets/reach_approval_key`.
 
@@ -751,9 +808,27 @@ All eight temporary Go overlays failed their intended assertions. The isolated c
 
 ### Open items and verification limits
 
-Kit still needs a supported way to provision and authenticate the second operator. The React portal, keyboard workflow and browser handling of withdrawn views remain for the portal task. The API reports checkpoint progress through polling, terminal changes through SSE and retained evidence through ordinary receipt metadata. Per-source health, per-source impact details and release authorization remain open. [Brokered original downloads](#as-built-m2-import-staging-and-brokered-download) have a separate permission and route. Existing legacy uploads and historical human investigation traces and citation links retain their own paths. The model does not read those historical traces. The test fixtures used synthetic sources and a fake provider. Live broker issuance, native-source qualification and real-provider replay remain unverified. The independent security review has not run.
+The React portal, keyboard workflow and browser handling of withdrawn views remain for the portal task. The API reports checkpoint progress through polling, terminal changes through SSE and retained evidence through ordinary receipt metadata. Per-source health, per-source impact details and release authorization remain open. [Brokered original downloads](#as-built-m2-import-staging-and-brokered-download) have a separate permission and route. Existing legacy uploads and historical human investigation traces and citation links retain their own paths. The model does not read those historical traces. The test fixtures used synthetic sources and a fake provider. Live broker issuance, native-source qualification and real-provider replay remain unverified. The independent security review has not run.
 
 Follow-up cleanup confirmed zero `fxm2t` containers, networks, volumes and images. All seven existing `fartex-*` containers were still running and healthy.
+
+## As built (Kit operators and collection registration)
+
+On the Kit host, `fartex operator add --approver` creates a separate identity and prints its one-time sign-in link. Pass `--investigator` to allow request membership, `--approver` to allow approve membership, or both. `--admin` also grants the right to manage the collection registry. An optional operator name may follow the flags. `fartex operator list` shows operator UUIDs, roles, and disable times. `fartex operator link ID` issues a fresh link for an active operator. The launcher displays each sign-in link once and opens only the plain portal URL during bootstrap. Links expire after ten minutes. The bootstrap operator retains both roles and the collection admin right.
+
+`fartex operator disable ID` disables the identity, invalidates outstanding links, revokes its sessions, and removes its collection memberships. The ledger audits the disable and writes a case event and audit entry for each removed membership. The Kit owner can provision another admin locally with `fartex operator add --investigator --admin` if needed.
+
+Each route below requires an active collection admin's session and `X-Fartex-Request: 1`. Success returns `204`.
+
+| Route | Request body and effect |
+|---|---|
+| `POST /api/v1/cases/{id}/collection-registration` | Send `{}` or an empty body to register an existing case under the Kit tenant with policy revision 1. |
+| `POST /api/v1/cases/{id}/collection-targets` | Send `authority` with `scope`, `owner`, `record`, `identity_verified: true`, `retention_ns`, and `expected_coverage`. The scope contains `target`, `window_start`, `window_end`, `expires_at`, and `limits`. The target includes the operation, source identity and credential binding. Provide `enrolled_endpoint_id` when the source maps to an enrolled endpoint. The route derives case, tenant, and policy from the registration and requires any supplied values to match. |
+| `POST /api/v1/cases/{id}/collection-memberships` | Send `operator_id`, `target_id`, `profile_id`, and `right` set to `request` or `approve`. The ledger uses the target's registered operation and checks the operator's role. An identical existing grant is a no-op. |
+
+The three writes use guarded ledger functions and audit each change alongside its case event. The new target route registers live sources. An admin may grant one right to themselves. The complementary right for the same target, including across profiles and in either order, requires a grant from another admin. A Kit with one admin can grant request to the investigator and approve to a separate operator. The requester still cannot approve their own request even when another admin has granted both rights.
+
+Migration `0019_collection_operators.sql` preserves existing operator and session IDs, binds outstanding links to the bootstrap operator, and restricts registry writes to the API database role through guarded functions. The investigator and model gateway have no registry write path. The PostgreSQL HTTP test uses two sign-in links, registers a case and target, grants memberships, refuses self-approval, queues `reach.collect` after separate approval, and revokes it. It covers missing membership, disabled operators, another case's target, and expired authority. The parity test compares a fresh ledger with upgrades from 0018 through both 0019 and 0020, and from 0019 through 0020. The restore validator lists the 0019 functions separately from the 0020 broker functions.
 
 ## As built (Task 5, bounded import)
 

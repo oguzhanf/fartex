@@ -78,6 +78,34 @@ case_happy() {
     fx doctor --json > "$OUT" 2>&1; jq -e '.checks | length > 5' "$OUT" >/dev/null 2>&1 && ok "doctor --json is valid" || bad "doctor --json is valid" "$(head -c 300 "$OUT")"
 }
 
+case_operator() {
+    new_case "operators: a separate approver signs in and loses their session when disabled"
+    fx install --yes --no-open >/dev/null 2>&1 || { bad "install for operator commands"; return; }
+    local invite token operator_id cookie signed_in disabled
+    invite=$(fx operator add --approver reviewer) || { bad "add a separate approver"; return; }
+    token=$(sed -n 's/^Sign in: .*\/login#token=//p' <<<"$invite")
+    [[ $token =~ ^[A-Za-z0-9_-]{43}$ ]] || { bad "add prints one one-time link"; return; }
+    operator_id=$(fx operator list | jq -er '.[] | select(.name == "reviewer" and .approver and (.disabled_at == null)).id') ||
+        { bad "list includes the separate approver"; return; }
+    cookie=$(printf '{"token":"%s"}' "$token" |
+        curl -fsS -D - -o /dev/null -H 'Content-Type: application/json' \
+            -H 'X-Fartex-Request: 1' -H "Origin: $PORTAL" --data-binary @- "$PORTAL/api/v1/session/login" |
+        sed -nE 's/^[Ss]et-[Cc]ookie: *(fartex_session=[^;]+);.*/\1/p')
+    [ -n "$cookie" ] || { bad "the approver redeems the link"; return; }
+    signed_in=$(printf 'header = "Cookie: %s"\n' "$cookie" | curl -fsS -K - "$PORTAL/api/v1/session" |
+        jq -er '.operator.id')
+    [ "$signed_in" = "$operator_id" ] || { bad "the link signs in as the approver"; return; }
+    ok "the approver signs in as a distinct operator"
+    fx operator disable "$operator_id" >/dev/null || { bad "disable the approver"; return; }
+    disabled=$(printf 'header = "Cookie: %s"\n' "$cookie" |
+        curl -s -K - -o /dev/null -w '%{http_code}' "$PORTAL/api/v1/session")
+    if [ "$disabled" = 401 ]; then
+        ok "disable ends the approver session"
+    else
+        bad "disable ends the approver session"
+    fi
+}
+
 case_uninstall() {
     new_case "uninstall keeps data and backups; --remove-data preserves unrelated files"
     fx install --yes --no-open > "$OUT" 2>&1 || { bad "install for uninstall" "$(tail -3 "$OUT")"; return; }
@@ -803,7 +831,7 @@ case_bootstrap() {
     : "$sums"
 }
 
-ALL="happy isolation podman_compose uninstall registry_down pull_cut port_taken disk_small runtime_stopped kill_matrix bundle bootstrap bootstrap_unsigned backup_restore update ssh rootless"
+ALL="happy operator isolation podman_compose uninstall registry_down pull_cut port_taken disk_small runtime_stopped kill_matrix bundle bootstrap bootstrap_unsigned backup_restore update ssh rootless"
 REL2=${REL2:-/rel2}
 REL3=${REL3:-/rel3}
 

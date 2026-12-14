@@ -146,6 +146,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 	}
 	t.Run("fresh", func(t *testing.T) {
 		checkReachSearchPaths(t, fresh)
+		checkKitRegistryPrivileges(t, fresh)
 		checkBrokeredPrivileges(t, fresh)
 		checkReachRoles(t, ledgertest.RolesFor(t, fresh))
 	})
@@ -172,9 +173,40 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 				}
 			}
 			checkReachSearchPaths(t, old)
+			checkKitRegistryPrivileges(t, old)
 			checkBrokeredPrivileges(t, old)
 			checkReachRoles(t, ledgertest.RolesFor(t, old))
 		})
+	}
+}
+
+func checkKitRegistryPrivileges(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	for name, api := range map[string]bool{
+		"reach_require_registry_admin(uuid)":                                                false,
+		"reach_log_registry_change(uuid,uuid,text,text,text,jsonb)":                         false,
+		"reach_register_case(uuid,uuid)":                                                    true,
+		"reach_register_target(uuid,uuid,jsonb,uuid)":                                       true,
+		"reach_grant_membership(uuid,uuid,uuid,text,text,text)":                             true,
+		"kit_issue_operator_link(uuid,bytea,timestamptz,timestamptz)":                       true,
+		"kit_add_operator(uuid,text,boolean,boolean,boolean,bytea,timestamptz,timestamptz)": true,
+		"kit_redeem_operator_link(bytea,bytea,uuid,timestamptz,timestamptz)":                true,
+		"kit_disable_operator(uuid,timestamptz)":                                            true,
+	} {
+		var definer, pinned, public, apiExec, otherService bool
+		err := db.QueryRow(t.Context(), `SELECT p.prosecdef,
+			p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())],
+			EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+				WHERE a.grantee=0 AND a.privilege_type='EXECUTE'),
+			has_function_privilege('fartex_api',p.oid,'EXECUTE'),
+			EXISTS (SELECT 1 FROM unnest(ARRAY['fartex_agents','fartex_detect','fartex_collector',
+				'fartex_connectors','fartex_custody']) AS service_role
+				WHERE has_function_privilege(service_role::name,p.oid,'EXECUTE'))
+			FROM pg_proc p WHERE p.oid=$1::regprocedure`, name).Scan(&definer, &pinned, &public, &apiExec, &otherService)
+		if err != nil || !definer || !pinned || public || apiExec != api || otherService {
+			t.Errorf("%s definer=%t pinned=%t public=%t API=%t other service=%t (%v), want true true false %t false",
+				name, definer, pinned, public, apiExec, otherService, err, api)
+		}
 	}
 }
 

@@ -123,7 +123,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (auth.Sess
 		}
 	}
 	writeError(w, http.StatusUnauthorized, "unauthorized",
-		"Sign in is required. Open the sign-in link, or run: fartex login-link")
+		"Sign in is required. Open a sign-in link issued for your operator.")
 	return auth.Session{}, false
 }
 

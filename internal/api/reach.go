@@ -136,11 +136,11 @@ func (s *Server) checkReachCase(w http.ResponseWriter, r *http.Request, caseID, 
 }
 
 func (s *Server) reachCase(w http.ResponseWriter, r *http.Request) (string, reach.Actor, bool) {
-	caseID, ok := idParam(w, r, "case")
+	caseID, ok := idParam(w, r, "collection case")
 	if !ok || !s.ledgerReady(w) {
 		return "", reach.Actor{}, false
 	}
-	if _, ok := s.checkReachCase(w, r, caseID, "case"); !ok || !s.caseExists(w, r, caseID, "case") {
+	if _, ok := s.checkReachCase(w, r, caseID, "collection case"); !ok || !s.caseExists(w, r, caseID, "collection case") {
 		return "", reach.Actor{}, false
 	}
 	return caseID, reach.Actor{ID: sessionFrom(r.Context()).Operator.ID}, true
@@ -254,7 +254,7 @@ func (s *Server) createReachRequest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, showReachRequest(response, actor.ID))
 		return
 	}
-	writeReachError(w, reach.ErrDenied)
+	writeError(w, http.StatusForbidden, "reach_denied", "Requesting collection requires a registered target and request membership for its profile in this case.")
 }
 
 func (s *Server) proposeStagedImport(w http.ResponseWriter, r *http.Request, caseID string, actor reach.Actor, id string) {
@@ -343,8 +343,12 @@ func (s *Server) decideReachRequest(decision string) http.HandlerFunc {
 				writeStaleReachPreview(w)
 				return
 			}
+			if preview.Requester.ID == actor.ID {
+				writeError(w, http.StatusForbidden, "reach_denied", "This collection needs a second person to approve it. Add one with fartex operator add --approver and grant them approve membership for this target.")
+				return
+			}
 			if !view.CanApprove {
-				writeReachError(w, reach.ErrDenied)
+				writeError(w, http.StatusForbidden, "reach_denied", "Approving collection requires approve membership for this target and profile. Ask a collection admin to grant it.")
 				return
 			}
 			if len(s.reachApprovalKey) == 0 {
@@ -387,7 +391,7 @@ func (s *Server) endReachRequest(ctx context.Context, caseID string, request led
 }
 
 func writeStaleReachPreview(w http.ResponseWriter) {
-	writeError(w, http.StatusConflict, "stale_preview", "The collection preview changed or is no longer pending. Reload the request before deciding.")
+	writeError(w, http.StatusConflict, "stale_preview", "The collection preview changed, expired, or is no longer pending. Reload the request before deciding.")
 }
 
 func writeReachError(w http.ResponseWriter, err error) {

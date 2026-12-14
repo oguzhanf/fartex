@@ -3,12 +3,9 @@ package launcher
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
-	"html"
 	"io"
 	"net"
 	"net/http"
@@ -38,9 +35,6 @@ type Launcher struct {
 	diskFree func(string) (uint64, error)
 	internet func(context.Context) bool
 	ready    func(context.Context, string) bool
-	// writePage writes the owner-only redirect page for a sign-in link in the
-	// state directory and returns its path.
-	writePage func(home, link string) (string, error)
 	// in is standard input. stdinTTY says whether it is a terminal, and hiddenPrompt
 	// asks for a line with the echo turned off (used for the model credential).
 	in           io.Reader
@@ -67,8 +61,7 @@ func New(runner Runner, out io.Writer) *Launcher {
 	l := &Launcher{
 		runner: runner, out: out, runtime: dockerRuntime, portFree: canBind,
 		diskFree: freeAtStateHome, internet: registryReachable, ready: portalReady,
-		writePage: writeSignInPage,
-		in:        os.Stdin, stdinTTY: stdinIsTerminal, hiddenPrompt: hiddenPromptTTY,
+		in: os.Stdin, stdinTTY: stdinIsTerminal, hiddenPrompt: hiddenPromptTTY,
 		sleep: time.Sleep, probeHost: probeRegistryHost, now: time.Now, lookPath: exec.LookPath,
 		getenv: os.Getenv, readFile: os.ReadFile, selfPath: os.Executable,
 	}
@@ -79,7 +72,7 @@ func New(runner Runner, out io.Writer) *Launcher {
 func (l *Launcher) Execute(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
-		case "install", "up", "down", "status", "doctor", "login-link", "preflight", "update", "backup", "restore", "model", "uninstall", "connect":
+		case "install", "up", "down", "status", "doctor", "login-link", "preflight", "update", "backup", "restore", "model", "uninstall", "connect", "operator":
 			home, err := stateHome()
 			var access *stateAccessError
 			if args[0] != "doctor" && errors.As(err, &access) {
@@ -91,7 +84,7 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 			}
 		}
 		switch args[0] {
-		case "up", "down", "status", "login-link", "preflight", "update", "backup", "restore", "model":
+		case "up", "down", "status", "login-link", "preflight", "update", "backup", "restore", "model", "operator":
 			if home, err := stateHome(); err == nil {
 				if inst, err := loadInstallation(home); err == nil {
 					if err := l.chooseRuntime(ctx, home, inst); err != nil {
@@ -103,6 +96,9 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 	}
 	if len(args) > 0 && args[0] == "model" {
 		return l.modelCommand(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "operator" {
+		return l.operatorCommand(ctx, args[1:])
 	}
 	if code, handled := l.installerCommand(ctx, args); handled {
 		return code
@@ -169,6 +165,7 @@ func (l *Launcher) usage() int {
 		"  doctor [--json] [--fix]                                             check this machine\n"+
 		"  up | down | status | login-link | connect                            start, stop, look at, sign in\n"+
 		"Look after it:\n"+
+		"  operator add|list|disable|link                                      manage local operator identities\n"+
 		"  update [--check]   backup   restore FILE   uninstall [--remove-data]\n"+
 		"  bundle create|verify   model set|status|check|remove   preflight   version")
 	return 2
@@ -753,83 +750,11 @@ func (l *Launcher) maybeOpen(ctx context.Context, url string, skip bool) {
 	}
 }
 
-// signInPageDelay is how long the redirect page stays on disk after the browser
-// was asked to open it. It is a variable so tests can shorten it.
-var signInPageDelay = 8 * time.Second
-
-// signInPageAge is the age at which a redirect page that an earlier run left
-// behind (for example after Ctrl-C) is removed at the start of the next run.
+// Older launchers used a temporary redirect page. Allow an old process to
+// finish before removing any page it left behind.
 const signInPageAge = 30 * time.Second
 
 const signInPagePattern = "signin-*.html"
-
-// openSignIn opens a sign-in link in the browser without putting the token on a
-// command line. A command line is visible to every process of the user, and
-// the browser, the shell and monitoring tools often log it. The launcher writes
-// an owner-only page that redirects to the link, asks the browser to open that
-// file, and removes it again after a short delay. When the page cannot be
-// written, nothing is opened: the link was already printed.
-func (l *Launcher) openSignIn(ctx context.Context, home, link string, skip bool) {
-	if skip {
-		return
-	}
-	page, err := l.writePage(home, link)
-	if err != nil {
-		fmt.Fprintln(l.out, "Fartex could not open your browser. Use the sign-in link above.")
-		return
-	}
-	defer os.Remove(page)
-	openCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
-	if !openBrowser(openCtx, l.runner, page) {
-		fmt.Fprintln(l.out, "Fartex could not open your browser. Use the sign-in link above.")
-		return
-	}
-	// The browser reads the file a moment after it starts. Keep it until then.
-	select {
-	case <-time.After(signInPageDelay):
-	case <-ctx.Done():
-	}
-}
-
-// writeSignInPage writes the redirect page in the state directory. The file is
-// readable by its owner only, and its name holds no token.
-func writeSignInPage(home, link string) (string, error) {
-	if err := ensureStateHome(home); err != nil {
-		return "", err
-	}
-	var raw [8]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	path := filepath.Join(home, "signin-"+hex.EncodeToString(raw[:])+".html")
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
-	}
-	fail := func(err error) (string, error) {
-		file.Close()
-		os.Remove(path)
-		return "", err
-	}
-	if err := protectSecret(file); err != nil {
-		return fail(err)
-	}
-	target := html.EscapeString(link)
-	page := "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n" +
-		"<meta name=\"referrer\" content=\"no-referrer\">\n" +
-		"<meta http-equiv=\"refresh\" content=\"0;url=" + target + "\">\n" +
-		"<title>Fartex sign-in</title></head>\n" +
-		"<body><p>Opening Fartex. If nothing happens, <a href=\"" + target + "\" rel=\"noreferrer\">continue to sign in</a>.</p></body></html>\n"
-	if _, err := file.WriteString(page); err != nil {
-		return fail(err)
-	}
-	if err := file.Close(); err != nil {
-		os.Remove(path)
-		return "", err
-	}
-	return path, nil
-}
 
 // removeStaleSignInPages removes redirect pages that an earlier run left behind.
 func removeStaleSignInPages(home string) {
@@ -876,25 +801,28 @@ func (l *Launcher) loginURL(ctx context.Context, home string, port int) (string,
 	ctx, cancel := context.WithTimeout(ctx, loginLinkTimeout)
 	defer cancel()
 	result := l.compose(ctx, home, "exec", "-T", "api", "/app/fartex-api", "login-link")
-	token := strings.TrimSpace(result.stdout)
-	if !result.ok() || !loginTokenShape.MatchString(token) {
+	if !result.ok() {
+		return "", false
+	}
+	return signInURL(port, result.stdout)
+}
+
+func signInURL(port int, output string) (string, bool) {
+	token := strings.TrimSpace(output)
+	if !loginTokenShape.MatchString(token) {
 		return "", false
 	}
 	return fmt.Sprintf("%s/login#token=%s", portalURL(port), token), true
 }
 
-// signIn prints the sign-in link and opens it, or opens the plain portal
-// address when no link could be made.
+// signIn prints the one-time link and opens the plain portal address.
 func (l *Launcher) signIn(ctx context.Context, home, url string, skipOpen bool) {
-	port := portFromURL(url)
-	link, ok := l.loginURL(ctx, home, port)
-	if !ok {
+	if link, ok := l.loginURL(ctx, home, portFromURL(url)); ok {
+		l.printLoginLink(link)
+	} else {
 		fmt.Fprintln(l.out, "Fartex is running, but it could not create a sign-in link. Run: fartex login-link")
-		l.maybeOpen(ctx, url, skipOpen)
-		return
 	}
-	fmt.Fprintf(l.out, "Sign in: %s\n", link)
-	l.openSignIn(ctx, home, link, skipOpen)
+	l.maybeOpen(ctx, url, skipOpen)
 }
 
 func portFromURL(url string) int {
@@ -904,27 +832,40 @@ func portFromURL(url string) int {
 }
 
 func (l *Launcher) loginLink(ctx context.Context, home string, inst installation) int {
-	if inst.state == nil {
-		fmt.Fprintln(l.out, "Fartex is not set up here yet. Run: fartex up")
-		return 1
-	}
-	services, ok := l.services(ctx, home)
+	port, ok := l.runningAPIPort(ctx, home, inst)
 	if !ok {
-		return l.statusError()
-	}
-	if !services["api"].healthy() {
-		fmt.Fprintln(l.out, "Fartex is not running. Run: fartex up")
 		return 1
-	}
-	port := services["api"].publishedPort()
-	if port == 0 {
-		port = inst.port()
 	}
 	link, ok := l.loginURL(ctx, home, port)
 	if !ok {
 		fmt.Fprintln(l.out, "Fartex could not create a sign-in link. Check that Fartex is ready with: fartex status. Then try again.")
 		return 1
 	}
-	fmt.Fprintf(l.out, "Sign in: %s\nThis link works once and expires in 10 minutes.\n", link)
+	l.printLoginLink(link)
 	return 0
+}
+
+func (l *Launcher) runningAPIPort(ctx context.Context, home string, inst installation) (int, bool) {
+	if inst.state == nil {
+		fmt.Fprintln(l.out, "Fartex is not set up here yet. Run: fartex up")
+		return 0, false
+	}
+	services, ok := l.services(ctx, home)
+	if !ok {
+		l.statusError()
+		return 0, false
+	}
+	if !services["api"].healthy() {
+		fmt.Fprintln(l.out, "Fartex is not running. Run: fartex up")
+		return 0, false
+	}
+	port := services["api"].publishedPort()
+	if port == 0 {
+		port = inst.port()
+	}
+	return port, true
+}
+
+func (l *Launcher) printLoginLink(link string) {
+	fmt.Fprintf(l.out, "Sign in: %s\nThis link works once and expires in 10 minutes.\n", link)
 }

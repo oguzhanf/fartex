@@ -14,50 +14,18 @@ import (
 var _ auth.Store = (*DB)(nil)
 
 func (db *DB) CreateLoginLink(ctx context.Context, tokenHash []byte, createdAt, expiresAt time.Time) error {
-	return db.inTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO login_links (token_hash, created_at, expires_at) VALUES ($1, $2, $3)`,
-			tokenHash, createdAt, expiresAt); err != nil {
-			return err
-		}
-		// The audit row names the link by a fresh id, never by its token or hash.
-		return writeAudit(ctx, tx, createdAt, "system", "login_link.created", "login_link", NewID(),
-			map[string]any{"expires_at": expiresAt.UTC().Format(time.RFC3339)})
-	})
+	return db.issueOperatorLink(ctx, nil, tokenHash, createdAt, expiresAt)
 }
 
 func (db *DB) RedeemLoginLink(ctx context.Context, linkHash, sessionHash []byte, at, sessionExpiresAt time.Time) (auth.Session, error) {
-	var session auth.Session
-	err := db.inTx(ctx, func(tx pgx.Tx) error {
-		// One statement decides: the first caller marks the link used. A
-		// concurrent caller waits for that row lock, sees used_at set and
-		// updates no row.
-		tag, err := tx.Exec(ctx,
-			`UPDATE login_links SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2`,
-			linkHash, at)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return auth.ErrLinkInvalid
-		}
-		var operator auth.Operator
-		err = tx.QueryRow(ctx,
-			`INSERT INTO operators (id, name, created_at) VALUES ($1, $2, $3)
-			 ON CONFLICT (name) DO UPDATE SET name = operators.name
-			 RETURNING id::text, name`,
-			NewID(), auth.OperatorName, at).Scan(&operator.ID, &operator.Name)
-		if err != nil {
-			return err
-		}
-		session = auth.Session{ID: NewID(), Operator: operator, ExpiresAt: sessionExpiresAt}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO sessions (id, operator_id, token_hash, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)`,
-			session.ID, operator.ID, sessionHash, at, sessionExpiresAt); err != nil {
-			return err
-		}
-		return writeAudit(ctx, tx, at, operator.Name, "session.login", "session", session.ID, nil)
-	})
+	session := auth.Session{ID: NewID(), ExpiresAt: sessionExpiresAt}
+	op := &session.Operator
+	err := db.QueryRow(ctx, `SELECT operator_id::text,name,investigator,approver,reach_admin
+		FROM kit_redeem_operator_link($1,$2,$3,$4,$5)`, linkHash, sessionHash, session.ID, at, sessionExpiresAt).
+		Scan(&op.ID, &op.Name, &op.Investigator, &op.Approver, &op.Admin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.Session{}, auth.ErrLinkInvalid
+	}
 	if err != nil {
 		return auth.Session{}, err
 	}
@@ -115,11 +83,12 @@ func (db *DB) PurgeExpired(ctx context.Context, at time.Time) (links, sessions i
 
 func (db *DB) SessionByTokenHash(ctx context.Context, tokenHash []byte, at time.Time) (auth.Session, error) {
 	var session auth.Session
+	op := &session.Operator
 	err := db.QueryRow(ctx,
-		`SELECT s.id::text, o.id::text, o.name, s.expires_at
+		`SELECT s.id::text, o.id::text, o.name, o.investigator, o.approver, o.reach_admin, s.expires_at
 		 FROM sessions s JOIN operators o ON o.id = s.operator_id
-		 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`,
-		tokenHash, at).Scan(&session.ID, &session.Operator.ID, &session.Operator.Name, &session.ExpiresAt)
+		 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND o.disabled_at IS NULL`,
+		tokenHash, at).Scan(&session.ID, &op.ID, &op.Name, &op.Investigator, &op.Approver, &op.Admin, &session.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.Session{}, auth.ErrNoSession
 	}

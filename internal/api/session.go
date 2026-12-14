@@ -10,7 +10,7 @@ import (
 	"github.com/oguzhanf/fartex/internal/auth"
 )
 
-const linkInvalidMessage = "This sign-in link has expired or was already used. Run: fartex login-link"
+const linkInvalidMessage = "This sign-in link is invalid, expired, or already used. Ask the kit owner to run fartex operator link <operator-id> for your operator. The original kit operator can also use fartex login-link."
 
 func (s *Server) registerRoutes() {
 	rt := &s.routes
@@ -48,7 +48,10 @@ func (s *Server) registerRoutes() {
 	rt.add("GET", "/api/v1/cases/{id}/collections", false, s.listCollections)
 	rt.add("POST", "/api/v1/cases/{id}/collections", false, s.createCollection)
 	rt.add("POST", "/api/v1/collections/{id}/cancel", false, s.cancelCollection)
+	rt.add("POST", "/api/v1/cases/{id}/collection-registration", false, s.registerReachCase)
 	rt.add("GET", "/api/v1/cases/{id}/collection-targets", false, s.listReachTargets)
+	rt.add("POST", "/api/v1/cases/{id}/collection-targets", false, s.registerReachTarget)
+	rt.add("POST", "/api/v1/cases/{id}/collection-memberships", false, s.grantReachMembership)
 	rt.add("GET", "/api/v1/cases/{id}/reach-requests", false, s.listReachRequests)
 	rt.add("POST", "/api/v1/cases/{id}/reach-requests", false, s.createReachRequest)
 	rt.add("POST", "/api/v1/cases/{id}/staged-imports", false, s.stageImport)
@@ -104,8 +107,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	session := sessionFrom(r.Context())
+	operator := session.Operator
 	writeJSON(w, http.StatusOK, map[string]any{
-		"operator":   map[string]string{"id": session.Operator.ID, "name": session.Operator.Name},
+		"operator": map[string]any{
+			"id": operator.ID, "name": operator.Name,
+			"investigator": operator.Investigator, "approver": operator.Approver, "admin": operator.Admin,
+		},
 		"expires_at": session.ExpiresAt.UTC().Format(time.RFC3339),
 	})
 }

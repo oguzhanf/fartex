@@ -89,9 +89,9 @@ type decision struct{ api, collector, detect, agents spec }
 var matrix = map[string]decision{
 	"schema_migrations":    {api: tbl("S"), collector: tbl("S"), detect: tbl("S")},
 	"ledger_meta":          {api: tbl("S"), collector: tbl("SIU"), detect: tbl("SIU")},
-	"operators":            {api: colU("SI", "name"), collector: none, detect: none},
-	"login_links":          {api: tbl("SIUD"), collector: none, detect: none},
-	"sessions":             {api: tbl("SIUD"), collector: none, detect: none},
+	"operators":            {api: tbl("S"), collector: none, detect: none},
+	"login_links":          {api: tbl("SD"), collector: none, detect: none},
+	"sessions":             {api: tbl("SUD"), collector: none, detect: none},
 	"cases":                {api: colU("SI", "updated_at", "status", "title"), collector: colSU([]string{"id", "updated_at"}, "updated_at"), detect: colSU([]string{"id", "updated_at", "finding_seq"}, "updated_at", "finding_seq")},
 	"evidence":             {api: colU("SI", "event_log"), collector: colU("SI", "event_log"), detect: tbl("S")},
 	"custody_events":       {api: tbl("SI"), collector: tbl("SI"), detect: tbl("SI")},

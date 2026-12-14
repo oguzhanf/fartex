@@ -25,6 +25,10 @@ func (s *Server) ledgerReady(w http.ResponseWriter) bool {
 }
 
 func writeNotFound(w http.ResponseWriter, what string) {
+	if what == "collection case" || what == "collection request" {
+		writeError(w, http.StatusNotFound, "not_found", "This "+what+" is unavailable. Check the link and ask a collection admin to verify your membership.")
+		return
+	}
 	writeError(w, http.StatusNotFound, "not_found", "This "+what+" does not exist. Check the link or go back to the case list.")
 }
 

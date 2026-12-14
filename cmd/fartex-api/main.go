@@ -45,6 +45,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "operator" {
+		if err := operatorCommand(context.Background(), os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	var err error
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
@@ -279,25 +286,36 @@ func envOrDefault(name, fallback string) string {
 // output. The launcher builds the URL from it. Nothing else goes to standard
 // output, and the token is never logged.
 func loginLink(ctx context.Context) error {
-	databaseURL := os.Getenv("FARTEX_DB_URL")
-	if databaseURL == "" {
-		return errors.New("The database connection is missing. Run this command inside the Fartex api container.")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	password, err := procsec.LoadSecret(os.Getenv("FARTEX_DB_PASSWORD_FILE"))
+	database, err := openKitCommandDB(ctx)
 	if err != nil {
-		return errors.New("The database password file could not be read. Run this command inside the Fartex api container.")
-	}
-	database, err := ledger.OpenWithPassword(ctx, databaseURL, password)
-	if err != nil {
-		return errors.New("The database connection settings are invalid. Restart Fartex with the launcher.")
+		return err
 	}
 	defer database.Close()
 	token, err := (&auth.Service{Store: database}).NewLoginLink(ctx)
+	if errors.Is(err, auth.ErrOperatorUnavailable) {
+		return errors.New("The bootstrap operator is disabled. Use fartex operator link ID for an active operator.")
+	}
 	if err != nil {
 		return errors.New("Fartex could not create a sign-in link. Check that Fartex is running and ready, then try again.")
 	}
-	fmt.Println(token)
-	return nil
+	_, err = fmt.Fprintln(os.Stdout, token)
+	return err
+}
+
+func openKitCommandDB(ctx context.Context) (*ledger.DB, error) {
+	databaseURL := os.Getenv("FARTEX_DB_URL")
+	if databaseURL == "" {
+		return nil, errors.New("The database connection is missing. Run this command inside the Fartex api container.")
+	}
+	password, err := procsec.LoadSecret(os.Getenv("FARTEX_DB_PASSWORD_FILE"))
+	if err != nil {
+		return nil, errors.New("The database password file could not be read. Run this command inside the Fartex api container.")
+	}
+	database, err := ledger.OpenWithPassword(ctx, databaseURL, password)
+	if err != nil {
+		return nil, errors.New("The database connection settings are invalid. Restart Fartex with the launcher.")
+	}
+	return database, nil
 }

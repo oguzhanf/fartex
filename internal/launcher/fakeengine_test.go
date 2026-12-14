@@ -452,9 +452,9 @@ func newInstallFixture(t *testing.T) *installFixture {
 	app.probeHost = func(context.Context, string) (bool, time.Time) { return true, time.Unix(1_800_000_000, 0) }
 	app.getenv = func(string) string { return "" }
 	app.stdinTTY = func() bool { return false }
-	oldPoll, oldDelay := pollInterval, signInPageDelay
-	pollInterval, signInPageDelay = time.Millisecond, time.Millisecond
-	t.Cleanup(func() { pollInterval, signInPageDelay = oldPoll, oldDelay })
+	oldPoll := pollInterval
+	pollInterval = time.Millisecond
+	t.Cleanup(func() { pollInterval = oldPoll })
 	for _, s := range release.Services {
 		img, _ := info.Image(s)
 		engine.registry[info.Ref(s)] = img.Config

@@ -22,7 +22,7 @@ const (
 	SessionTTL = 12 * time.Hour
 	// CookieName is the session cookie.
 	CookieName = "fartex_session"
-	// OperatorName is the one operator of the Kit profile.
+	// OperatorName is the bootstrap operator of the Kit profile.
 	OperatorName = "operator"
 
 	tokenBytes  = 32
@@ -38,8 +38,12 @@ var (
 )
 
 type Operator struct {
-	ID   string
-	Name string
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Investigator bool       `json:"investigator"`
+	Approver     bool       `json:"approver"`
+	Admin        bool       `json:"admin"`
+	DisabledAt   *time.Time `json:"disabled_at"`
 }
 
 type Session struct {
@@ -52,9 +56,8 @@ type Session struct {
 // service clock decides, not the database clock.
 type Store interface {
 	CreateLoginLink(ctx context.Context, tokenHash []byte, createdAt, expiresAt time.Time) error
-	// RedeemLoginLink marks the link used and creates the operator (on first
-	// use) and the session in one transaction. A link that is unknown, used or
-	// expired at now gives ErrLinkInvalid.
+	// RedeemLoginLink marks the link used and creates a session for its bound
+	// operator in one transaction. An unknown, used or expired link gives ErrLinkInvalid.
 	RedeemLoginLink(ctx context.Context, linkHash, sessionHash []byte, now, sessionExpiresAt time.Time) (Session, error)
 	// SessionByTokenHash gives ErrNoSession for an unknown, revoked or expired session.
 	SessionByTokenHash(ctx context.Context, tokenHash []byte, now time.Time) (Session, error)
