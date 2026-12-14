@@ -30,7 +30,6 @@ import { EndpointPicker } from "./EndpointPicker";
 import { Inspector } from "./Inspector";
 import { activityColumns, collectionColumns, endpointColumns, evidenceColumns, findingColumns, type TableContext } from "./tables";
 import { TimelinePanel } from "./TimelinePanel";
-import { useTimeline } from "./useTimeline";
 import { viewForSelection } from "./viewSelection";
 import { UploadTray } from "./UploadTray";
 import { InvestigatorContext, type InvestigatorValue } from "./investigatorContext";
@@ -42,6 +41,7 @@ import { useUploads } from "./useUploads";
 // The investigator panel is not needed to draw the case: it loads when its tab is opened (its code stays out of the case chunk).
 const InvestigatorPanel = lazy(() => import("./InvestigatorPanel").then((m) => ({ default: m.InvestigatorPanel })));
 const ReachWorkspace = lazy(() => import("./ReachWorkspace"));
+const EventSearch = lazy(() => import("./EventSearch"));
 const GraphView = lazy(() => import("../graph/GraphView"));
 // The Hosts overview is a chunk of its own too: a case that opens on the graph never loads it, and the other way round.
 const HostsOverviewView = lazy(() => import("../graph/HostsOverview").then((m) => ({ default: m.HostsOverviewView })));
@@ -569,7 +569,6 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
   const onAc = useCallback((r: ActivityRow, o: { open: boolean }) => selectItem(r.selection, o.open), [selectItem]);
 
   // The timeline loads once its tab is open, and follows the stream while it is open.
-  const timeline = useTimeline(caseId, !section && !prefs.panelCollapsed && !maximised && prefs.panelTab === "timeline", data.timelineStamp);
 
   const keyFor = (kind: Selection["kind"]) => (sel?.kind === kind ? sel.id : null);
   const listError = data.listError ? <ErrorLine message={data.listError} onRetry={data.refresh} /> : undefined;
@@ -633,7 +632,12 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
           />
         );
       case "timeline":
-        return <TimelinePanel timeline={timeline} onSelectFinding={selectFinding} />;
+        return <Suspense fallback={<Skeleton rows={4} />}><EventSearch caseId={caseId}
+          findings={<TimelinePanel caseId={caseId} stamp={data.timelineStamp} onSelectFinding={selectFinding} />}
+          onEvidence={(id) => {
+            if (!evidence?.some((item) => item.id === id)) data.refreshSoon();
+            selectItem({ kind: "evidence", id }, true);
+          }} /></Suspense>;
       case "investigator":
         return (
           <Suspense fallback={<Skeleton rows={4} />}>
@@ -717,13 +721,13 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
     ro?.observe(el);
     return () => ro?.disconnect();
   }, []);
-  const panelH = panelHeightForTab(prefs.panelHeight, mainH || 600, prefs.panelTab);
+  const panelH = panelHeightForTab(prefs.panelHeight, mainH || 600, prefs.panelTab === "timeline" ? "investigator" : prefs.panelTab);
   const showInspector = sel !== null && inspOpen;
   const counts: Record<PanelTab, number | null> = {
     activity: activity ? activity.length : null,
     evidence: evidence ? evidence.length : null,
     findings: findings ? findings.length : null,
-    timeline: timeline.rows ? timeline.rows.length : null,
+    timeline: null,
     investigator: inv.runs ? inv.notes.length : null,
     collections: collections ? collections.length : null,
     endpoints: endpoints ? endpoints.items.length : null,

@@ -4,14 +4,14 @@ import { DataTable } from "../tables/DataTable";
 import { ErrorLine } from "../ui";
 import { timelineColumns } from "./tables";
 import { timelineRowText } from "./timelineText";
-import type { TimelineData } from "./useTimeline";
-import { TIMELINE_MAX_ROWS } from "./useTimeline";
+import { TIMELINE_MAX_ROWS, useTimeline } from "./useTimeline";
 
 const rowKey = (t: TimelineItem) => String(t.id);
 const noSelect = () => undefined;
 
 /** The events that rules matched, over all findings, in time order. The table windows its rows. */
-export function TimelinePanel({ timeline, onSelectFinding }: { timeline: TimelineData; onSelectFinding: (findingId: string) => void }) {
+export function TimelinePanel({ caseId, stamp, onSelectFinding }: { caseId: string; stamp: number; onSelectFinding: (findingId: string) => void }) {
+  const timeline = useTimeline(caseId, true, stamp);
   const columns = useMemo(() => timelineColumns({ onSelectFinding }), [onSelectFinding]);
   const onRow = useMemo(
     () => (t: TimelineItem, o: { open: boolean }) => {
@@ -21,7 +21,7 @@ export function TimelinePanel({ timeline, onSelectFinding }: { timeline: Timelin
   );
   return (
     <DataTable
-      label="Timeline"
+      label="Finding timeline"
       rows={timeline.rows}
       columns={columns}
       rowKey={rowKey}
@@ -43,7 +43,7 @@ export function TimelinePanel({ timeline, onSelectFinding }: { timeline: Timelin
           )}
         </>
       }
-      empty={<p>No events yet. A rule match lists the events that matched here, in time order.</p>}
+      empty={timeline.error ? <p>Finding timeline unavailable.</p> : <p>No finding occurrences yet. Rule matches appear here in time order.</p>}
     />
   );
 }

@@ -125,7 +125,7 @@ export interface TimelineContext {
 
 export function timelineColumns(ctx: TimelineContext): Column<TimelineItem>[] {
   return [
-    { key: "time", header: "Time (UTC)", width: 186, min: 186, priority: 10, sort: (r) => time(r.happened_at), render: (r) => <EventTimeCell o={r} /> },
+    { key: "time", header: "Match time (UTC)", width: 186, min: 186, priority: 10, sort: (r) => time(r.happened_at), render: (r) => <EventTimeCell o={r} /> },
     {
       key: "finding",
       header: "Finding",

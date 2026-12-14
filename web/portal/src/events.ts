@@ -121,8 +121,15 @@ export function openEventStream(o: StreamOptions): EventStreamHandle {
   const state = (s: LiveState) => {
     if (!closed) o.onState(s);
   };
+  const analysis = (notice: "refresh" | "access") => {
+    if (!closed && typeof window !== "undefined") window.dispatchEvent(new Event(`${o.url}:analysis:${notice}`));
+  };
 
   const deliver = (e: StreamEvent) => {
+    if (e.type === "analysis.updated") {
+      if (e.id === null && e.data === "{}") analysis("refresh");
+      return;
+    }
     if (e.id !== null) {
       const n = Number(e.id);
       if (Number.isFinite(n)) {
@@ -131,6 +138,7 @@ export function openEventStream(o: StreamOptions): EventStreamHandle {
       }
       lastId = e.id;
     }
+    if (e.type === "reach.access_changed") analysis("refresh");
     o.onEvent(e);
   };
 
@@ -158,13 +166,18 @@ export function openEventStream(o: StreamOptions): EventStreamHandle {
         });
         if (res.status === 401) {
           clearTimeout(timer);
+          analysis("access");
           o.onUnauthorized?.();
           return;
         }
-        if (!closed && (res.status === 403 || res.status === 404)) o.onAccessDenied?.();
+        if (!closed && (res.status === 403 || res.status === 404)) {
+          analysis("access");
+          o.onAccessDenied?.();
+        }
         if (!res.ok || !res.body) throw new Error(`status ${res.status}`);
         failures = 0;
         state({ kind: "live" });
+        analysis("refresh");
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         const parser = new SseParser();

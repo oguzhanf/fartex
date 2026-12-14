@@ -541,3 +541,31 @@ Independent authorization review checked session and membership gates, manifest 
 Counts include subtests. The whole-module skips cover optional kind, OpenSSH, native EVTX, Chainsaw, query worker, scanner and Git-index fixtures. Formatting, default and `fartex_fake` vet, and the static API build passed.
 
 Govulncheck 1.11.0 found zero reachable and zero imported-package vulnerabilities, with one module-only advisory. Named assertions caught 14 restored behavioral mutations in the disposable source copy. The CSV row test still passed when only the primitive's row guard was relaxed because the route enforced its own limit. Raising both limits by one triggered the expected failure. After restoration the named tests again passed 24 with zero failures or skips. Cleanup left zero `fxm3a8` Docker objects and all seven development containers running.
+
+### Task 9
+
+The case Timeline tab opens the lazy event workspace. Search and chronology share the submitted filters and a cursor snapshot, with a visible 2,000-row portal cap. Chronology displays UTC estimates with their bounds, a separate unknown-time group and order uncertainty for connected overlapping ranges across pages. The finding timeline retains its own route. The event inspector projects each evidence field through the Task 7 primitives and selects the existing evidence inspector by its validated, case-matched reference. The queue strip displays state, counts, elapsed queue lag and the last covered UTC watermark.
+
+An ordinary recoverable query failure keeps the previous rows marked stale. The Task 8 `analysis.updated` frame can also signal a source-scope withdrawal, so the portal clears scoped rows and coalesces the revalidation when that frame arrives. Case access loss clears the view and cancels its reads. The API provides neither a total match count nor an explicit truncation flag for the capped coverage range and reason lists. The CSV action displays coverage from its check and offers a native, same-origin attachment download under the portal CSP. The contract provides no export snapshot token to bind those two requests. Each download is authorized anew by the server.
+
+The tests-first run failed to collect the two suites because the new API and progress modules were absent. The final run used the portal stage's pinned `node:22.16.0-bookworm-slim` base in a private `fxm3p9` container with 2 GiB and two CPUs. It ran `tsc --noEmit`, `npm test -- analysisPagination analysisChronology`, `npm test`, `npm run build` and `npm audit`. The production size check passed with 189,421 entry bytes, 224,021 graph bytes and 25,041 bytes in the lazy event chunk. The full suite passed 1,017 tests across 74 files and npm audit found zero vulnerabilities.
+
+- [x] `analysisPagination.test.ts` passed 14 tests.
+- [x] `analysisChronology.test.ts` passed 11 tests.
+- [ ] `analysis.browser.mjs` was outside the authorized file scope. Browser execution was unavailable, so visual, end-to-end evidence pivot and latency qualification remain open.
+
+Each mutation failed its named test and was restored in the private container copy.
+
+- Accepted superseded replies → aborts an old filter and ignores a late response.
+- Skipped cursor focus restoration → cancels the cursor request, restores focus and keeps the current page.
+- Refetched twice per SSE burst → coalesces committed case frames into one refetch of only the affected analysis state.
+- Retained results after source-scope invalidation → clears scoped results and cancels work before checking a source-scope update.
+- Retained results after HTTP 404 → shows HTTP 404 and avoids retry loops.
+- Ignored Retry-After → shows HTTP 429 and avoids retry loops.
+- Appended a different cursor snapshot → keeps the original filters on a cursor page and only appends the matching snapshot.
+- Treated touching ranges as disjoint → carries inclusive, transitive overlap across cursor pages and sorts out-of-order arrivals.
+- Confirmed empty results with unknown coverage → calls an empty page confirmed only with complete, known coverage.
+- Skipped control projection for typed text → renders the hostile corpus in event fields, keys, clock metadata, locators and references as inert text.
+- Treated a clock estimate as exact → retains nanosecond bounds and never claims exact time for an unresolved clock.
+
+Cleanup left zero `fxm3p9` containers, image tags, networks and volumes. All seven development containers were running and healthy.
