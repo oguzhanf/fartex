@@ -435,9 +435,13 @@ func (s *Server) getEvidenceContent(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// name is generated from validated IDs or a generated case reference and hash.
 func setAttachmentHeaders(header http.Header, name string, size int64) {
-	header.Set("Content-Type", "application/octet-stream")
+	setTypedAttachmentHeaders(header, "application/octet-stream", name, size)
+}
+
+// name is generated from validated IDs or a fixed server-owned filename.
+func setTypedAttachmentHeaders(header http.Header, contentType, name string, size int64) {
+	header.Set("Content-Type", contentType)
 	header.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Cache-Control", "no-store")

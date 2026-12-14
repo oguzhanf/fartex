@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oguzhanf/fartex/internal/analysis"
 	"github.com/oguzhanf/fartex/internal/auth"
 	"github.com/oguzhanf/fartex/internal/ledger"
 )
@@ -71,6 +72,14 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(auth.CookieName); err == nil {
 		sessionToken = cookie.Value
 	}
+	readAnalysis := func() (analysis.Progress, error) {
+		queryCtx, cancel := context.WithTimeout(ctx, databaseCheckTimeout)
+		defer cancel()
+		return s.backend.Ledger.AnalysisProgress(queryCtx, caseID, actor)
+	}
+	analysisBefore, analysisErr := readAnalysis()
+	var analysisState analysisStreamState
+	analysisState.changed(analysisBefore, time.Now())
 
 	controller := http.NewResponseController(w)
 	clearReadDeadline(w) // a stream lasts longer than the server's ReadTimeout
@@ -157,6 +166,14 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		logStreamError(err)
 		return
 	}
+	// Close the gap between loading an analysis page and opening its stream.
+	// On reconnect an empty current scope can also be a withdrawal. Frames
+	// never carry or advance a case_events replay ID.
+	if analysisErr == nil && (analysisBefore.ScopeToken != "" || s.backend.EventReader != nil && given != "") {
+		if err := write("event: analysis.updated\ndata: {}\n\n"); err != nil {
+			return
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -165,6 +182,16 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			if err := send(); err != nil {
 				logStreamError(err)
 				return
+			}
+			progress, err := readAnalysis()
+			if err == nil && analysisState.changed(progress, time.Now()) {
+				if err := checkAccess(); err != nil {
+					logStreamError(err)
+					return
+				}
+				if err := write("event: analysis.updated\ndata: {}\n\n"); err != nil {
+					return
+				}
 			}
 		case <-keepAlive.C:
 			if err := checkAccess(); err != nil {
@@ -176,6 +203,33 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+type analysisStreamState struct {
+	scope               string
+	published, pending  *time.Time
+}
+
+func (state *analysisStreamState) changed(current analysis.Progress, now time.Time) bool {
+	scopeChanged := current.ScopeToken != state.scope
+	state.scope = current.ScopeToken
+	if scopeChanged {
+		state.published, state.pending = nil, nil
+	}
+	at := current.InvalidatedAt
+	// The current second can still receive more visible changes. Keep its
+	// watermark pending until the whole bucket can be invalidated once.
+	if at != nil && now.Before(at.Add(time.Second)) {
+		at, state.pending = state.pending, at
+		if at == nil || now.Before(at.Add(time.Second)) {
+			return scopeChanged
+		}
+	} else {
+		state.pending = nil
+	}
+	before := state.published
+	state.published = at
+	return scopeChanged || before == nil && at != nil || before != nil && (at == nil || !before.Equal(*at))
 }
 
 func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {

@@ -46,6 +46,8 @@ type Backend struct {
 	// ImportStaging and BrokeredEvidence are independent optional capabilities.
 	ImportStaging    *ImportStaging
 	BrokeredEvidence *evidence.Store
+	// EventReader is the optional private event-lake query client.
+	EventReader EventReader
 	// MaxUploadBytes is the size limit of one evidence file. Zero means 4 GiB.
 	MaxUploadBytes int64
 	// Profiles are the collection profiles that ship with this version. The first is the default.
