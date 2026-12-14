@@ -6,14 +6,107 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
 	"github.com/oguzhanf/fartex/internal/reach"
 )
+
+func checkAnalysisUpgrade(t *testing.T) {
+	fresh := ledgertest.Open(t)
+	upgraded := ledgertest.OpenUnmigrated(t)
+	const previous = 20
+	if n, err := ledger.MigrateTo(t.Context(), upgraded.Pool, previous); err != nil || n != previous {
+		t.Fatalf("old schema = %d migrations, %v", n, err)
+	}
+	mustExec(t, upgraded, `INSERT INTO jobs(id,kind,payload) VALUES (gen_random_uuid(),'collector.sync_endpoints','{}')`)
+	if _, err := ledger.Migrate(t.Context(), upgraded.Pool); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, upgraded, `SELECT count(*) FROM jobs WHERE kind='collector.sync_endpoints' AND status='queued'`) != 1 {
+		t.Fatal("upgrade changed legacy job")
+	}
+	want := map[string][]string{
+		"analysis_protect_job": {}, "analysis_protect_scope": {}, "analysis_scope_live": {}, "analysis_dirty": {},
+		"analysis_dispatch": {}, "analysis_live": {},
+		"analysis_check_intake": {"fartex_api"}, "analysis_admit": {"fartex_api"}, "analysis_progress": {"fartex_api"},
+		"analysis_claim": {"fartex_normalizer", "fartex_scanner"}, "analysis_renew": {"fartex_normalizer", "fartex_scanner"},
+		"analysis_finish": {"fartex_normalizer", "fartex_scanner"},
+	}
+	for name, db := range map[string]*ledger.DB{"fresh": fresh, "upgraded": upgraded} {
+		t.Run(name, func(t *testing.T) {
+			rows, err := db.Query(t.Context(), `SELECT p.proname,p.prosecdef,
+				p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())],
+				EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+					WHERE a.grantee=0 AND a.privilege_type='EXECUTE'),
+				ARRAY(SELECT r.rolname::text FROM pg_roles r
+					WHERE r.rolname LIKE 'fartex\_%' AND has_function_privilege(r.oid,p.oid,'EXECUTE') ORDER BY r.rolname)
+				FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.proname LIKE 'analysis\_%'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			seen := map[string]bool{}
+			for rows.Next() {
+				var name string
+				var definer, pinned, public bool
+				var roles []string
+				if err := rows.Scan(&name, &definer, &pinned, &public, &roles); err != nil {
+					t.Fatal(err)
+				}
+				allowed, known := want[name]
+				if !known || definer != (name != "analysis_protect_job") || !pinned || public || !slices.Equal(allowed, roles) {
+					t.Errorf("%s has definer=%t pinned=%t public=%t executors=%v", name, definer, pinned, public, roles)
+				}
+				seen[name] = true
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			for name := range want {
+				if !seen[name] {
+					t.Errorf("required function missing: %s", name)
+				}
+			}
+			passwords := map[string]string{
+				ledger.RoleNormalizer: ledgertest.TestRolePassword(ledger.RoleNormalizer),
+				ledger.RoleScanner:    ledgertest.TestRolePassword(ledger.RoleScanner),
+			}
+			if err := ledger.SetRolePasswords(t.Context(), db.Pool, passwords); err != nil {
+				t.Fatal(err)
+			}
+			for role, password := range passwords {
+				cfg := db.Pool.Config().Copy()
+				cfg.ConnConfig.User = role
+				cfg.ConnConfig.Password = password
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(pool.Close)
+				worker := &ledger.DB{Pool: pool}
+				refused(t, worker, "worker reads evidence table", `SELECT * FROM evidence`)
+				refused(t, worker, "worker reads jobs table", `SELECT * FROM jobs`)
+				refused(t, worker, "worker writes case events", `INSERT INTO case_events(case_id,type) VALUES (gen_random_uuid(),'analysis.progress')`)
+				kind, other := "analysis.normalize", "analysis.scan"
+				if role == ledger.RoleScanner {
+					kind, other = other, kind
+				}
+				refused(t, worker, "worker claims from another lane", `SELECT analysis_claim($1,'fixture-worker',8589934592,0,true)`, other)
+				var lease *queueLease
+				if err := worker.QueryRow(t.Context(), `SELECT analysis_claim($1,'fixture-worker',8589934592,0,true)`, kind).Scan(&lease); err != nil || lease != nil {
+					t.Errorf("worker could not claim its own empty lane: %+v, %v", lease, err)
+				}
+			}
+		})
+	}
+}
 
 // An existing deployment has the schema of version 6 and data in it. The next
 // start migrates it as the owner and sets the role passwords. Nothing is lost,

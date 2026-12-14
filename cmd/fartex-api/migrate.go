@@ -30,6 +30,7 @@ const (
 // FARTEX_DB_OWNER_PASSWORD_FILE, and FARTEX_ROLE_PASSWORD_FILE_API, _COLLECTOR,
 // _DETECT and _AGENTS. The separate brokered services can be provisioned
 // through FARTEX_ROLE_PASSWORD_FILE_CONNECTORS and _CUSTODY when present.
+// The analysis lanes use FARTEX_ROLE_PASSWORD_FILE_NORMALIZER and _SCANNER.
 func migrateCommand(ctx context.Context, out io.Writer) error {
 	ownerURL := os.Getenv("FARTEX_DB_OWNER_URL")
 	if ownerURL == "" {
@@ -55,6 +56,8 @@ func migrateCommand(ctx context.Context, out io.Writer) error {
 	for role, env := range map[string]string{
 		ledger.RoleConnectors: "FARTEX_ROLE_PASSWORD_FILE_CONNECTORS",
 		ledger.RoleCustody:    "FARTEX_ROLE_PASSWORD_FILE_CUSTODY",
+		ledger.RoleNormalizer: "FARTEX_ROLE_PASSWORD_FILE_NORMALIZER",
+		ledger.RoleScanner:    "FARTEX_ROLE_PASSWORD_FILE_SCANNER",
 	} {
 		if path := os.Getenv(env); path != "" {
 			password, err := ledger.ReadPasswordFile(path)

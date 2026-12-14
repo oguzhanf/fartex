@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/release"
+	"github.com/oguzhanf/fartex/internal/safetext"
 	"github.com/oguzhanf/fartex/internal/version"
 )
 
@@ -497,15 +498,12 @@ func (l *Launcher) checkResources(ctx context.Context, home string, inst install
 // showComposeError prints the last lines of the Compose error output, with
 // the generated password removed.
 func (l *Launcher) showComposeError(stderr string, secrets []string) {
-	text := strings.TrimSpace(strings.ReplaceAll(redact(stderr, secrets...), "\r\n", "\n"))
+	text := strings.Trim(strings.ReplaceAll(redact(stderr, secrets...), "\r\n", "\n"), " \n")
 	if text == "" {
 		return
 	}
-	lines := strings.Split(text, "\n")
-	if len(lines) > 20 {
-		lines = lines[len(lines)-20:]
-	}
-	fmt.Fprintf(l.out, "Docker Compose reported this error:\n%s\n", strings.Join(lines, "\n"))
+	fmt.Fprintln(l.out, "Docker Compose reported this error:")
+	writeDiagnosticTail(l.out, text)
 	if l.isPodman() && strings.Contains(text, "unknown mount option") {
 		fmt.Fprintln(l.out, "This Podman does not accept a tmpfs option that Fartex uses for the private scratch folders of its services (Fartex gives them to the service user with the option U). Fartex needs Podman 4.9 or newer: update Podman with your package manager and run Fartex again. Another way: use Docker, or install on another machine with: fartex install --host user@server")
 	}
@@ -644,16 +642,24 @@ func failedService(services map[string]serviceStatus, output string) string {
 
 func (l *Launcher) showLogs(ctx context.Context, home, service string, secrets []string) {
 	logs := l.compose(ctx, home, "logs", "--no-color", "--tail", "20", service)
-	output := strings.TrimRight(redact(logs.stdout, secrets...), "\r\n")
+	output := strings.TrimRight(strings.ReplaceAll(redact(logs.stdout, secrets...), "\r\n", "\n"), "\n")
 	if output == "" {
 		fmt.Fprintf(l.out, "No logs are available for the %s service.\n", service)
 		return
 	}
-	lines := strings.Split(output, "\n")
+	fmt.Fprintf(l.out, "Recent logs for the %s service\n", service)
+	writeDiagnosticTail(l.out, output)
+}
+
+func writeDiagnosticTail(out io.Writer, text string) {
+	const maxLineBytes = 2048
+	lines := strings.Split(text, "\n")
 	if len(lines) > 20 {
 		lines = lines[len(lines)-20:]
 	}
-	fmt.Fprintf(l.out, "Recent logs for the %s service\n%s\n", service, strings.Join(lines, "\n"))
+	for _, line := range lines {
+		fmt.Fprintln(out, safetext.Terminal(line, maxLineBytes))
+	}
 }
 
 func redact(text string, secrets ...string) string {

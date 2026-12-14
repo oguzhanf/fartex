@@ -137,6 +137,14 @@ var matrix = map[string]decision{
 	"reach_import_sources":          {},
 	"reach_staged_imports":          {},
 	"brokered_download_permissions": {},
+
+	// Migration 0021 exposes only guarded functions to the analysis lanes.
+	"analysis_case_queue":   {},
+	"analysis_intents":      {},
+	"analysis_queue_limits": {},
+	"analysis_readers":      {},
+	"analysis_revisions":    {},
+	"analysis_sources":      {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
@@ -199,10 +207,12 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		}
 	}
 	perRole := map[string]func(decision) spec{
-		ledger.RoleAPI:       func(d decision) spec { return d.api },
-		ledger.RoleCollector: func(d decision) spec { return d.collector },
-		ledger.RoleDetect:    func(d decision) spec { return d.detect },
-		ledger.RoleAgents:    func(d decision) spec { return d.agents },
+		ledger.RoleAPI:        func(d decision) spec { return d.api },
+		ledger.RoleCollector:  func(d decision) spec { return d.collector },
+		ledger.RoleDetect:     func(d decision) spec { return d.detect },
+		ledger.RoleAgents:     func(d decision) spec { return d.agents },
+		ledger.RoleNormalizer: func(decision) spec { return none },
+		ledger.RoleScanner:    func(decision) spec { return none },
 	}
 	for _, table := range tables {
 		decided, ok := matrix[table]

@@ -27,6 +27,9 @@ const (
 	// Brokered collection services receive passwords only once independently wired.
 	RoleConnectors = "fartex_connectors"
 	RoleCustody    = "fartex_custody"
+	// Analysis workers are provisioned only when their isolated lanes are enabled.
+	RoleNormalizer = "fartex_normalizer"
+	RoleScanner    = "fartex_scanner"
 )
 
 // ServiceRoles lists the roles of the services.
@@ -60,10 +63,10 @@ func ScramVerifier(password string, salt []byte, iterations int) string {
 
 // SetRolePasswords sets the password of each named service role. It must run as
 // the owner. It computes the SCRAM verifier here and sends only that, so the
-// password never reaches the server, its logs or a statement text. A role that is
-// not one of ServiceRoles, or an empty or multi-line password, is refused.
+// password never reaches the server, its logs or a statement text. Unknown
+// roles and empty or multi-line passwords are refused.
 func SetRolePasswords(ctx context.Context, pool *pgxpool.Pool, passwords map[string]string) error {
-	roles := slices.Concat(ServiceRoles, []string{RoleConnectors, RoleCustody})
+	roles := slices.Concat(ServiceRoles, []string{RoleConnectors, RoleCustody, RoleNormalizer, RoleScanner})
 	for role, password := range passwords {
 		if !slices.Contains(roles, role) {
 			return fmt.Errorf("%q is not a Fartex service role", role)

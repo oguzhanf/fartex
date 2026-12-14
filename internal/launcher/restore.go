@@ -433,6 +433,13 @@ func allowedDumpObject(object string) bool {
 			return true
 		case "credential_broker_open_authority(uuid, uuid, text, integer, text)", "credential_broker_incarnation()":
 			return true
+		case "analysis_protect_job()", "analysis_protect_scope()", "analysis_scope_live(uuid, uuid, bigint)",
+			"analysis_dirty(uuid, uuid)", "analysis_dispatch(text)", "analysis_live(uuid, uuid, uuid, text, text, text, bigint)",
+			"analysis_check_intake(uuid, bigint, bigint, bigint, boolean)", "analysis_admit(uuid, uuid, text, text, bigint)",
+			"analysis_claim(text, text, bigint, bigint, boolean)", "analysis_progress(uuid, uuid)",
+			"analysis_renew(uuid, uuid, uuid, text, text, text, bigint)",
+			"analysis_finish(uuid, uuid, uuid, text, text, text, bigint, text, text, timestamp with time zone)":
+			return true
 		case "reach_read_memberships(uuid, uuid)", "reach_case_access(uuid, uuid)", "reach_read_targets(uuid, uuid)",
 			"reach_agent_lease(uuid, uuid, text, integer)", "reach_read_agent_targets(uuid, uuid, text, integer, text, text)",
 			"reach_read_requests(uuid, uuid, uuid, uuid)", "reach_emit_pending()", "reach_evidence_visible(uuid, uuid[])",

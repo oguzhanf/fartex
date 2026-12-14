@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -56,6 +57,9 @@ func (db *DB) EnqueueJob(ctx context.Context, caseID *string, kind string, paylo
 }
 
 func enqueueJobTx(ctx context.Context, tx pgx.Tx, caseID *string, kind string, payload any, runAfter time.Time) (string, error) {
+	if isAnalysisJobKind(kind) {
+		return "", ErrAnalysisQueueRequired
+	}
 	at := now()
 	if runAfter.IsZero() || runAfter.Before(at) {
 		runAfter = at
@@ -72,6 +76,9 @@ func enqueueJobTx(ctx context.Context, tx pgx.Tx, caseID *string, kind string, p
 // workers may call it at the same time: FOR UPDATE SKIP LOCKED gives each job to
 // one of them. It returns nil when there is no job to take.
 func (db *DB) ClaimJob(ctx context.Context, kinds []string, worker string) (*Job, error) {
+	if slices.ContainsFunc(kinds, isAnalysisJobKind) {
+		return nil, ErrAnalysisQueueRequired
+	}
 	visibility := JobVisibilityTimeout.Seconds()
 	const ordinary = `((status = 'queued' AND run_after <= now())
 		OR (status = 'running' AND locked_at < now() - make_interval(secs => $3)))`
@@ -136,14 +143,15 @@ func (db *DB) leaseUpdate(ctx context.Context, query string, args ...any) error 
 // the job over.
 func (db *DB) TouchJob(ctx context.Context, id, worker string) error {
 	return db.leaseUpdate(ctx,
-		`UPDATE jobs SET locked_at = now() WHERE id = $1 AND locked_by = $2 AND status = 'running'`, id, worker)
+		`UPDATE jobs SET locked_at = now() WHERE id = $1 AND locked_by = $2 AND status = 'running'
+		 AND kind NOT LIKE 'analysis.%'`, id, worker)
 }
 
 // CompleteJob marks the job done.
 func (db *DB) CompleteJob(ctx context.Context, id, worker string) error {
 	return db.leaseUpdate(ctx,
 		`UPDATE jobs SET status = 'done', finished_at = now(), locked_by = NULL, error = NULL
-		 WHERE id = $1 AND locked_by = $2 AND status = 'running'`, id, worker)
+		 WHERE id = $1 AND locked_by = $2 AND status = 'running' AND kind NOT LIKE 'analysis.%'`, id, worker)
 }
 
 // FailJob ends an attempt that went wrong. With a retryAfter above zero the job
@@ -154,11 +162,11 @@ func (db *DB) FailJob(ctx context.Context, id, worker string, retryAfter time.Du
 		return db.leaseUpdate(ctx,
 			`UPDATE jobs SET status = 'queued', locked_by = NULL, locked_at = NULL, error = $3,
 			        run_after = now() + make_interval(secs => $4)
-			 WHERE id = $1 AND locked_by = $2 AND status = 'running'`, id, worker, reason, retryAfter.Seconds())
+			 WHERE id = $1 AND locked_by = $2 AND status = 'running' AND kind NOT LIKE 'analysis.%'`, id, worker, reason, retryAfter.Seconds())
 	}
 	return db.leaseUpdate(ctx,
 		`UPDATE jobs SET status = 'failed', finished_at = now(), locked_by = NULL, error = $3
-		 WHERE id = $1 AND locked_by = $2 AND status = 'running'`, id, worker, reason)
+		 WHERE id = $1 AND locked_by = $2 AND status = 'running' AND kind NOT LIKE 'analysis.%'`, id, worker, reason)
 }
 
 // ReleaseJob gives the job back without counting the attempt. A worker uses it
@@ -168,7 +176,8 @@ func (db *DB) ReleaseJob(ctx context.Context, id, worker string, retryAfter time
 	return db.leaseUpdate(ctx,
 		`UPDATE jobs SET status = 'queued', locked_by = NULL, locked_at = NULL,
 		        attempts = GREATEST(attempts - 1, 0), run_after = now() + make_interval(secs => $3)
-		 WHERE id = $1 AND locked_by = $2 AND status = 'running' AND kind <> 'reach.collect'`, id, worker, retryAfter.Seconds())
+		 WHERE id = $1 AND locked_by = $2 AND status = 'running' AND kind <> 'reach.collect'
+		 AND kind NOT LIKE 'analysis.%'`, id, worker, retryAfter.Seconds())
 }
 
 // EnsurePeriodicJob makes sure a job of this kind is queued or running. When
@@ -176,6 +185,9 @@ func (db *DB) ReleaseJob(ctx context.Context, id, worker string, retryAfter time
 // jobs of the kind older than an hour are removed so they do not pile up. It
 // reports whether it queued a job.
 func (db *DB) EnsurePeriodicJob(ctx context.Context, kind string, every time.Duration) (bool, error) {
+	if isAnalysisJobKind(kind) {
+		return false, ErrAnalysisQueueRequired
+	}
 	created := false
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
 		// One transaction at a time per kind decides, so two callers do not queue two jobs.
@@ -274,7 +286,8 @@ func (db *DB) FailCollectJob(ctx context.Context, id, worker, reason string) err
 		var payload []byte
 		err := tx.QueryRow(ctx,
 			`UPDATE jobs SET status = 'failed', finished_at = now(), locked_by = NULL, error = $3
-			 WHERE id = $1 AND locked_by = $2 AND status = 'running' RETURNING payload`, id, worker, reason).Scan(&payload)
+			 WHERE id = $1 AND locked_by = $2 AND status = 'running' AND kind NOT LIKE 'analysis.%'
+			 RETURNING payload`, id, worker, reason).Scan(&payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrLeaseLost
 		}
@@ -283,6 +296,10 @@ func (db *DB) FailCollectJob(ctx context.Context, id, worker, reason string) err
 		}
 		return failCollectionOfJobTx(ctx, tx, payload)
 	})
+}
+
+func isAnalysisJobKind(kind string) bool {
+	return strings.HasPrefix(kind, "analysis.")
 }
 
 func failCollectionOfJobTx(ctx context.Context, tx pgx.Tx, payload []byte) error {
