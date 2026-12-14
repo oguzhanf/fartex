@@ -6,7 +6,8 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$here/stack.sh"
 
 umask 077
-work=$(mktemp -d "${TMPDIR:-/tmp}/fxm3f-pressure.XXXXXX")
+require_private_engine
+work=$(mktemp -d "${TMPDIR:-/tmp}/$FXM3_PRIVATE_ENGINE-pressure.XXXXXX")
 fill=''
 cleanup() {
     [ -z "$fill" ] || rm -f -- "$fill"
@@ -40,61 +41,7 @@ sql <<'SQL' >/dev/null
 UPDATE analysis_queue_limits SET case_jobs=8, min_free_bytes=8*1024*1024;
 SQL
 
-# Generate native synthetic EVTX as in chainsaw/syntheticDumpEVTX. Distinct
-# record identifiers make each original unique even within the same case.
-python3 - "$work" "$total" <<'PY'
-import struct
-import sys
-from pathlib import Path
-from zlib import crc32
-
-directory = Path(sys.argv[1])
-total = int(sys.argv[2])
-
-def utf16(text):
-    return struct.pack('<H', len(text)) + text.encode('utf-16-le')
-
-def element(xml, base, name, content):
-    start = len(xml)
-    xml += b'\x01\0\0\0\0' + struct.pack('<I', base + start + 9)
-    xml += b'\0' * 6 + utf16(name) + b'\0\0\x02'
-    content(xml)
-    xml += b'\x04'
-    struct.pack_into('<I', xml, start + 1, len(xml) - start - 5)
-
-for number in range(1, total + 1):
-    records = 128
-    first = records * (number - 1) + 1
-    last = first + records - 1
-    header = bytearray(4096)
-    header[:8] = b'ElfFile\0'
-    struct.pack_into('<QIHHHH', header, 24, last + 1, 128, 1, 3, 4096, 1)
-    chunk = bytearray(65536)
-    chunk[:8] = b'ElfChnk\0'
-    struct.pack_into('<QQQQI', chunk, 8, first, last, first, last, 128)
-    offset = 512
-    for record in range(first, last + 1):
-        base = offset + 24
-        xml = bytearray(b'\x0f\x01\x01\0')
-
-        def system_fields(data):
-            element(data, base, 'EventRecordID', lambda x: x.extend(b'\x05\x0a' + struct.pack('<Q', record)))
-            element(data, base, 'EventID', lambda x: x.extend(b'\x05\x06' + struct.pack('<H', 4625)))
-            element(data, base, 'Channel', lambda x: x.extend(b'\x05\x01' + utf16('Security')))
-
-        element(xml, base, 'Event', lambda x: element(x, base, 'System', system_fields))
-        xml += b'\0'
-        size = (24 + len(xml) + 4 + 7) & ~7
-        struct.pack_into('<IIQQ', chunk, offset, 0x2A2A, size, record, 134117424000000000)
-        chunk[base:base + len(xml)] = xml
-        struct.pack_into('<I', chunk, offset + size - 4, size)
-        struct.pack_into('<I', chunk, 44, offset)
-        offset += size
-    struct.pack_into('<II', chunk, 48, offset, crc32(chunk[512:offset]))
-    struct.pack_into('<I', chunk, 124, crc32(chunk[128:512], crc32(chunk[:120])))
-    struct.pack_into('<I', header, 124, crc32(header[:120]))
-    (directory / f'input-{number}').write_bytes(header + chunk)
-PY
+python3 "$here/evtx.py" "$work" "$total"
 
 upload() (
     n=$1
@@ -168,7 +115,7 @@ printf 'baseline_processed=%s baseline_ms=%s\n' "$pilot" "$pilot_ms"
 
 # The fill path is an exclusive file on a validated, cgroup-charged tmpfs
 # attached only to the normalizer. Exhaustion of that mount is expected.
-fill=$(mktemp "$scratch/.fxm3f-pressure.XXXXXX")
+fill=$(mktemp "$scratch/.$FXM3_PRIVATE_ENGINE-pressure.XXXXXX")
 dd if=/dev/zero of="$fill" bs=1M count=257 2>/dev/null && fail 'private scratch unexpectedly exceeds its 256 MiB bound'
 [ "$(stat -f -c '%a' "$scratch")" -eq 0 ] || fail 'private scratch was not exhausted'
 

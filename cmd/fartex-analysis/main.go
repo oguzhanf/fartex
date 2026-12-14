@@ -140,18 +140,14 @@ func configureSigma(w *worker.Worker) error {
 	if err != nil {
 		return errors.New("the synthetic Sigma pack is unavailable")
 	}
-	pack := lakesigma.RulePack{YAML: data, Version: "1", FieldMapVersion: "m3-qualification/v1",
-		SHA256: "f62697cb8eab42c9ec11e0bdd87814e10efcebacc127cb28ea4269405114f1bd"}
-	program, report, err := lakesigma.Compile(pack, lakesigma.FieldMap{"Message": {Key: "message", Type: analysis.RuleString}})
+	pack := lakesigma.RulePack{YAML: data, Version: "2", FieldMapVersion: "m3-qualification/v2",
+		SHA256: "2054b8a280d30ee4b387728f20b8e5acb8031200e872d77156b5324fddf2e123"}
+	program, report, err := lakesigma.Compile(pack, lakesigma.FieldMap{"Channel": {Key: "channel", Type: analysis.RuleString}})
 	if err != nil || report.Loaded != 1 || len(report.Entries) != 1 || program.Rules[0].RuleID != "fartex_m3_sigma_marker" ||
-		program.Rules[0].SourceFormat != "audit" {
+		program.Rules[0].SourceFormat != ocsf.FormatEVTX {
 		return errors.New("the synthetic Sigma pack did not match the expected pin")
 	}
-	// The qualification pack's audit category binds to the native audit parser
-	// token in the deployed fleet. Migration 0024 pins that exact compiled plan.
-	program.Rules[0].SourceFormat = ocsf.FormatAudit
-	program.Rules[0].RuleDigest = program.Rules[0].CompiledDigest()
-	if program.Rules[0].RuleDigest != "fd6b454d78580ab7106c0235ae4a285a59206f619b469dfdd49f8010ca9edcb2" {
+	if program.Rules[0].RuleDigest != "cd330371cd5a8aeacf606df21ce6a52f74f8d4745d69734aace915cea7112de3" {
 		return errors.New("the deployed synthetic Sigma plan did not match its digest")
 	}
 	w.Sigma = program

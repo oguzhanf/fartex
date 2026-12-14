@@ -5,17 +5,20 @@
 fail() { printf 'm3 stack: %s\n' "$*" >&2; exit 1; }
 
 require_private_engine() {
-    [ "${FXM3_PRIVATE_ENGINE:-}" = fxm3f ] || fail 'select the fxm3f disposable Debian Docker lane'
+    case "${FXM3_PRIVATE_ENGINE:-}" in fxm3f|fxm3g) ;; *) fail 'select a disposable M3 Debian Docker lane';; esac
     [ -f /.dockerenv ] && [ -f /usr/local/share/fartex-m1e-test-lane ] || fail 'run inside the Debian lane container'
     [ -z "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ] || fail 'use the lane-local Docker socket'
     [ "$(docker context show)" = default ] || fail 'use the default context inside the lane'
+    [ -S /var/run/docker.sock ] &&
+        [ "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock ] ||
+        fail 'use the private lane socket'
     [ "$(docker info --format '{{.Name}}')" = "$(hostname)" ] || fail 'Docker is outside the disposable lane'
 }
 
 stack_container() {
     require_private_engine
     project=${FXM3_PROJECT:-fartex}
-    case "$project" in fartex|fxm3f*) ;; *) fail 'invalid disposable project';; esac
+    case "$project" in fartex|"$FXM3_PRIVATE_ENGINE"*) ;; *) fail 'invalid disposable project';; esac
     id=$(docker ps -q --filter "label=com.docker.compose.project=$project" \
         --filter "label=com.docker.compose.service=$1")
     case "$id" in ''|*[!0-9a-f]*) fail "expected one running $1 container in the disposable project";; esac

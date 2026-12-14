@@ -215,9 +215,9 @@ Compile vetted YAML with the existing `go.yaml.in/yaml/v4` pin during pack prepa
 
 **Files and interfaces.** Create `internal/analysis/worker/{worker,worker_test}.go`, `cmd/fartex-analysis/main.go`, `build/analysis.Dockerfile`, `internal/launcher/m3_analysis_test.go` and `scripts/test/m3/{pressure.sh,stack.sh}`. Update `deploy/compose/{kit,podman}.yaml`, `internal/launcher/{compose,install,up,backup,restore}.go`, `cmd/fartex-api/migrate.go` and `scripts/release/build.sh`. A `(*Worker).Run(ctx context.Context) error` orchestrates claim, bounded read/parse batches, renew, stage, fenced publish, rules and terminal outcome. Define `func (w *Worker) RunOne(ctx context.Context) (bool, error)` for integration tests. Wire enrolled, imported and brokered eligibility after custody commit using `internal/ledger/{evidence,collections,brokered}.go` and a reconciliation pass. Add no restricted-category auto-processing. Start with fair service-level concurrency and separate pressure budgets for intake, normalization, rule scanning and query. Use dedicated network and storage permissions, read-only roots, non-root UIDs, no worker socket, capped scratch and memory per lane. Start and stop analysis independently of existing case/custody access. Gate startup via the coordinated migration. Reconcile manifest and evidence after offline restore; include exact digests, licence obligations and rebuild instructions in release artefacts.
 
-- [ ] `TestM3FleetRecovery` kills a writer before and after publish, kills query under cgroup cap, restarts PostgreSQL and forces stale lease contention. Require one complete or explicitly partial visible generation and no duplicate findings. Query and old committed results stay available where their own resources survive. Reconcile every input with accepted, processed, deferred, failed or rejected totals.
+- [x] `TestM3FleetRecovery` kills a writer before and after publish, kills query under cgroup cap, restarts PostgreSQL and forces stale lease contention. Require one complete or explicitly partial visible generation and no duplicate findings. Query and old committed results stay available where their own resources survive. Reconcile every input with accepted, processed, deferred, failed or rejected totals.
 - [ ] `TestM3InstallIntegration` verifies amd64 and arm64 digests, UID, mount ACL, egress denial, image licence artefacts, migration, install rollback and offline release/backup restore on disposable engines. The release script currently calls out an arm64 Chainsaw packaging gap. Qualify an arm64 build from the pinned source with matching-source obligations in this task before claiming an arm64 full stack.
-- [ ] `pressure.sh` drives sustained ingress above measured processing throughput, fills only a private bounded mount, applies a container memory limit, checks resume, and compares evidence hashes, queue bounds, retry checkpoints and portal/API progress. Keep DB state and app scratch on independently reserved capacity so disk pause can still be recorded.
+- [x] `pressure.sh` drives sustained ingress above measured processing throughput, fills only a private bounded mount, applies a container memory limit, checks resume, and compares evidence hashes, queue bounds, retry checkpoints and portal/API progress. Keep DB state and app scratch on independently reserved capacity so disk pause can still be recorded.
 
 **Container commands.** `docker run --rm --network "$FXM3_NET" -e FARTEX_TEST_DB_URL fxm3-testdb:dev go test ./internal/analysis/worker ./internal/launcher -count=1 -p 1 -run '^TestM3(FleetRecovery|InstallIntegration)$'` and `sh scripts/test/m3/pressure.sh` from the disposable test controller, running product checks inside its test containers.
 
@@ -576,7 +576,7 @@ The amd64 launcher enables the analysis overlay with `FARTEX_ANALYSIS=1`. `farte
 
 The fleet uses migration 0024. It limits worker database access to the named roles and exact guarded function signatures, reconciles explicit processing grants, tracks pressure independently in each work lane, and pins the first-party synthetic rules. The launcher can include derived segments in an offline backup and checks manifest and original references on restore. Ordinary brokered evidence can reconcile when it already has the same case, digest and size in ordinary custody and a current processing grant. A brokered-only original still needs a custody identity bridge. Restricted originals stay outside automatic processing.
 
-The arm64 analysis status is **not built, not verified**. The release signing key remains an owner decision.
+**arm64 analysis: not built, not verified**. The release signing key remains an owner decision.
 
 Migration `0024_m3_fleet.sql` adds the guarded functions `analysis_fleet_ready()`, `analysis_work_source(uuid, uuid, uuid, text, text, text, bigint)`, `analysis_reconcile(integer, uuid, uuid)`, `analysis_reconcile_brokered(uuid, uuid, text)`, `analysis_orphan_guard(text)` and `analysis_fleet_pressure(text, boolean)`. It updates `analysis_scope_live(uuid, uuid, bigint)` and `analysis_progress(uuid, uuid)`, adds an index for pending source reconciliation and adds three state columns for reconciliation and pressure. The restore validator allows the exact new function signatures and rejects unapproved overloads. The two detection pins cover the synthetic Sigma and YARA rules.
 
@@ -584,9 +584,9 @@ The normalizer uses the `fartex_normalizer` login on its internal database netwo
 
 The initial focused run had 17 passes, four failures and two skips. The recovery fixture needed the two analysis passwords set before opening its SCRAM pools. Go's tar writer emitted a PAX path record for the long content-addressed key, which the validator now accepts when it matches the canonical key. The corrected focused run had 25 passes, zero failures and three skips. It exercised writer kills before publication and after activation, a real PostgreSQL 17.12 restart on disk-backed UTF-8 storage, stale leases, scanner replay deduplication, script modes and lake archive validation. The private query controller and the two install architecture subtests account for the three skips in that run.
 
-The amd64 DuckDB source build and static link completed with two jobs and a 6 GiB cap. Peak memory was 2,129,207,296 bytes with zero OOM kills. The non-root, read-only native self-test had one authorized Parquet row and passed its file, socket and extension denial probes. The staged OCI manifest digest is `sha256:fce44f22ef988f7f9292d9f5281747fbc419268444040c1f7a7556e16104d137` and its config digest is `sha256:74a8f7320fd95c8a4ceeb88a00fd8b2cc5f30c3d5ec0ed7469fa4f8f922041bc`. YARA-X 1.25.0 compiled in 7 minutes and 50 seconds at the same limits. Its peak was 4,138,610,688 bytes with zero OOM kills and the synthetic source hash matched.
+The original amd64 DuckDB source build and static link completed with two jobs and a 6 GiB cap. Peak memory was 2,129,207,296 bytes with zero OOM kills. The non-root, read-only native self-test had one authorized Parquet row and passed its file, socket and extension denial probes. The superseded OCI manifest digest was `sha256:fce44f22ef988f7f9292d9f5281747fbc419268444040c1f7a7556e16104d137` and its config digest was `sha256:74a8f7320fd95c8a4ceeb88a00fd8b2cc5f30c3d5ec0ed7469fa4f8f922041bc`. YARA-X 1.25.0 compiled in 7 minutes and 50 seconds at the same limits. Its peak was 4,138,610,688 bytes with zero OOM kills and the synthetic source hash matched.
 
-The intake preflight remains outside the live upload path. Processing and reader grants still need owner provisioning. The audit projection omits the `Message` field expected by the synthetic Sigma rule, so a deployed positive Sigma match remains open.
+The intake preflight remains outside the live upload path. Processing and reader grants still need owner provisioning. Qualification pack v2 replaces the synthetic audit rule’s unavailable `Message` field with the EVTX projection’s `channel` field. The compiler now uses the rule’s native `evtx` category directly. Sigma and its field map are v2. YARA remains v1. The unreleased 0024 migration and scanner carry matching pins for fresh databases. No new migration was added. Databases that already applied the original 0024 retain their immutable old pin and need a separate upgrade path.
 
 The complete change set includes these paths.
 
@@ -596,7 +596,8 @@ The complete change set includes these paths.
 - `internal/ledger/migrations/0024_m3_fleet.sql`
 - `internal/ledger/roles_upgrade_db_test.go` for the exact function ACL matrix
 - `internal/launcher/{alternatives,backup,bundlecmd,compose,engine,install,install_rollback,m3_analysis_test,ownership,restore,restore_dump_test,secrets,state,uninstall,up,update}.go`
-- `internal/release/{release,release_test}.go`, `scripts/release/build.sh` and `scripts/test/m3/{pressure,stack}.sh`
+- `internal/release/{release,release_test}.go`, `scripts/release/build.sh` and `scripts/test/m3/{evtx.py,positive.sh,pressure.sh,stack.sh}`
+- `deploy/analysis/{qualification-rules/sigma.yml,rule-packs.json}`
 - `docs/plans/M3-analysis-and-event-lake.md`
 
 Outside the initial file list, the query entry point accepts the mounted IPC key and can recover a stale socket. The one-shot YARA entry point and fleet image enforce the native parser boundary and package its supervisor. The extra launcher files persist configuration and secrets, verify bundle membership and resource ownership, and cover the optional fleet during rollback, update and uninstall. The release parser and its test support complete optional image digests alongside the original core set.
@@ -624,11 +625,11 @@ The test selectors caught all 18 isolated mutations in disposable source copies.
 - Removed the operator-visible storage pressure reason.
 - Accepted a stale worker lease generation.
 
-#### Release and recovery results
+#### Historical release and recovery results
 
 Three unsigned local test releases used staged OCI images without clean Dockerfile builds. All 413 checksums verified for each release after the launcher refresh. Version 0.1.0 supplied the baseline, 0.2.0 the update and 0.3.0 an intentionally broken API for rollback. The real offline `TestM3InstallIntegration` recorded 2/0/1 (pass/fail/skip), counting the parent, the amd64 pass and the arm64 skip.
 
-Only the Debian Docker lane ran. The full eight-lane matrix remains open. Latest M1e counts are pass/fail/skip.
+Only the Debian Docker lane ran. The full eight-lane matrix remains open. Earlier M1e counts are pass/fail/skip.
 
 | Analysis | install | backup_restore | update | uninstall | Total |
 | --- | --- | --- | --- | --- | --- |
@@ -637,12 +638,42 @@ Only the Debian Docker lane ran. The full eight-lane matrix remains open. Latest
 
 The first enabled `backup_restore` recorded 15/1/0. Rendering the base Compose files alone introduced analysis services without images. Moving the optional ownership labels into `analysis.yaml` preserved the labels and let both backup reruns pass at 16/0/0 each.
 
-**Release blocked.** The deployed pressure run published four pilot generations before the event API returned HTTP 503. Deployed fleet recovery recorded 4/2/0 with `query_unavailable`. Landlock denied DuckDB access to `/proc/self/cgroup`. The Go change in `cmd/fartex-lake-query/main.go` permits narrowly scoped cgroup reads and probes DuckDB under confinement. No rebuild was authorized, so the change remains source-only, uncompiled and unverified. The staged query digest above is invalid for release.
+The earlier deployed pressure run published four pilot generations before the event API returned HTTP 503. Deployed fleet recovery recorded 4/2/0 with `query_unavailable`. Landlock denied DuckDB access to `/proc/self/cgroup`. The original query image was superseded.
 
-A separate chroot fixture ran the same query binary under a 1 GiB cap as UID 65532 with zero effective capabilities. Recovery recorded 6/0/0 and exercised a query stop under the cap without forcing an OOM. Pressure recorded 1/0/0 with four pilot generations in 3,402 ms and a burst of 48 in 2,207 ms. Filling 256 MiB of scratch paused processing with eight queued, 40 deferred and zero retries. All 52 became visible with zero failures or rejections and valid hashes and custody. These fixture results leave the deployed query failure open.
+The `fxm3g` amd64 native rebuild completed 351/351 steps with pinned DuckDB v2.0.1, unchanged build flags, two jobs and a 6 GiB cap. The rebuilt worker binary has SHA-256 `0d7f6e07b733c19e50f37e843551dc8372cdb9a6166799c4393c32150532ecc6`. The Landlock change in `cmd/fartex-lake-query/main.go` grants read-only file access to `/proc/self/cgroup`, `/sys/fs/cgroup/memory.max` and `/sys/fs/cgroup/cpu.max`.
+
+The standalone `lake-query` service extracted from `kit.yaml` used prefixed names, a fixture secret, private PID and cgroup namespaces, UID/GID 65532:65532, a read-only root, no network and no capabilities. Limits were 1 GiB, 64 PIDs and one CPU. The baseline and `--self-test` recorded 2/0/0. Confined DuckDB read one Parquet row. The baseline could read both `/proc/self/status` and `/sys/fs/cgroup/memory.current`. The confined probe could read neither and accepts either `EACCES` or `ENOENT`.
+
+The initial standalone run stopped before deployment because the stock launcher uses the `fartex` Compose project and fixed volume names. The subsequent private engine isolated those names from the host.
+
+An earlier chroot fixture ran the query binary under a 1 GiB cap as UID 65532 with zero effective capabilities. Recovery recorded 6/0/0 and exercised a query stop under the cap without forcing an OOM. Pressure recorded 1/0/0 with four pilot generations in 3,402 ms and a burst of 48 in 2,207 ms. Filling 256 MiB of scratch paused processing with eight queued, 40 deferred and zero retries. All 52 became visible with zero failures or rejections and valid hashes and custody.
+
+#### Historical Go checks
 
 After corrections, whole-module Go tests recorded 2,423/0/26 by default and 2,437/0/26 with `fartex_fake`. The race run recorded 719/0/4 across seven packages (`internal/analysis/worker`, `internal/ledger`, `internal/launcher`, `internal/release`, `cmd/fartex-api`, `cmd/fartex-analysis` and `cmd/fartex-yara`). These runs excluded the native query build tag. Focused regressions recorded 5/0/0, ownership checks 11/0/0 and the positive and negative synthetic YARA cases 2/0/0.
 
 All 29 files passed `gofmt` checks. Both scripts passed the mode check with `100755` in the index. `govulncheck` passed with zero reachable or imported vulnerabilities and one module-only finding.
 
 Initial whole-module `go vet` passed on Linux by default and on Linux, Windows and Darwin with `fartex_fake`. The Windows and Darwin default runs exhausted the 2 GiB memory limit compiling the Anthropic SDK. Final targeted vet checks for `internal/launcher`, `internal/ledger` and `cmd/fartex` passed all six platform and build combinations.
+
+#### Deployed amd64 verification on the private Debian Docker lane
+
+**Deployed recovery and pressure passed. Release qualification remains open.** The `fxm3g` lane had a private cgroup, two CPUs, 2 GiB RAM, dedicated engine storage, no published ports and no host socket mount. The stock launcher retained its normal project and volume names inside that engine. The controller checked the local socket, hostname, engine identity and data root. Each unsigned, staged kit (0.1.0 baseline, 0.2.0 update and deliberately unhealthy 0.3.0) passed 10/10 checksums. The baseline deployed through a private loopback registry in 34 seconds with seven healthy base services and three running workers.
+
+The rebuilt query OCI manifest is `sha256:e98a4a7aa0a20b6c024bca8d7340a9f4e8cd49f240a009545bd9da938fc1c0d8`. The verified archive SHA-256 is `2c59ff1e05f5a6041cdfa994ba51e994c873aba2625585ed1ab0602a28283323`. The worker matched the standalone binary byte for byte. The deployed `--self-test` passed under UID/GID 65532:65532 with a read-only root, no network, all capabilities dropped, one CPU and 1 GiB RAM. Confined DuckDB v2.0.1 read one Parquet row, denied TCP and outside files, and had neither TPCH nor TPCDS installed. The locked offline YARA-X 1.25.0 engine build took 7 minutes 52 seconds with two CPUs, two jobs and 6 GiB RAM.
+
+- Deployed `TestM3FleetRecovery` initially recorded 4/2/0 because the controller expected a raw 32-byte fixture and the installation used hexadecimal. After correcting the temporary fixture representation, the rerun passed 6/0/0 in 5.32 seconds. It restarted disk-backed PostgreSQL 17.12 with UTF-8 storage and killed and restarted the deployed query process under its 1 GiB cap. No OOM was forced. The temporary fixture was removed from private tmpfs.
+- Deployed `pressure.sh` passed 1/0/0. Four pilot generations took 2,239 ms and a burst of 48 took 3,482 ms. Filling the bounded normalizer scratch mount paused processing with four processed, eight queued, 40 deferred, zero failures and zero retries. All 52 were accepted, processed and visible after recovery. None failed or were rejected. API progress, original hashes and custody passed.
+- Deployed `positive.sh` passed 1/0/0. The controller uploaded a synthetic EVTX file over HTTP, then the owner granted processing and reader access only for that committed test input and its case operator. HTTP event search returned one matching channel. The API database role retrieved the actor-scoped occurrence links and receipts. The owner cross-checked two persisted findings against one Sigma receipt linked to the event and one YARA receipt with the exact file byte range. Original bytes and custody verified. The receipt checks used PostgreSQL because the legacy HTTP findings route excludes lake-derived rows. This exercise covers synthetic input with explicit owner grants only.
+
+| Analysis-enabled staged M1e | Install | Backup and restore | Update | Uninstall | Total |
+| --- | --- | --- | --- | --- | --- |
+| Debian Docker (pass/fail/skip) | 10/2/0 | 16/0/0 | 16/1/0 | 15/0/0 | 57/3/0 |
+
+The staged API omitted portal assets. The install checks for a portal response on port 7780 and the sign-in page failed. The combined check for the old version running after rollback also required portal HTTP 200 and failed. Automatic rollback, restored baseline state, data and key preservation, failed image removal, healthy update, idempotency and downgrade refusal passed. The install checkbox stays open pending full portal-enabled qualification and arm64 coverage. The eight-lane matrix, signing decision, live intake preflight, grant provisioning and brokered-only custody bridge remain outstanding.
+
+#### Current whole-module Go checks
+
+Both runs used `go test -p 1 -count=1 -json ./...` with `GOGC=50`, `GOMAXPROCS=2`, 2 GiB RAM, two CPUs and disk-backed PostgreSQL 17 with UTF-8 storage. The second run added `-tags fartex_fake`. The default run recorded 2,421/2/26 tests and subtests (pass/fail/skip) and `fartex_fake` recorded 2,435/2/26. Each recorded 44/1/8 packages and exited 1 with zero cgroup OOM kills.
+
+The only failures in each run were `TestM3HostileProjection/shared_control_policy` and its parent. At `internal/safetext/projection_test.go:16`, the test could not open `web/portal/src/hostile-codepoints.json` because the staged source excluded the portal. No replacement source or fixture was used.

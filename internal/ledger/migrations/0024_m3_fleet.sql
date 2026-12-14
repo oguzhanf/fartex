@@ -12,10 +12,10 @@ INSERT INTO lake_detection_rules(scan_revision,engine,engine_version,rule_id,rul
     ('m3-fleet-v1','yara-x','1.25.0','fartex_m3_fixture','1',
         '593fd7512a2585350da0c4567ed4ae0b424c75dcd7a6105692de942668e9a76e',
         '593fd7512a2585350da0c4567ed4ae0b424c75dcd7a6105692de942668e9a76e','','',ARRAY['fartex contributors']),
-    ('m3-fleet-v1','sigma','duckdb/v2.0.1','fartex_m3_sigma_marker','1',
-        'fd6b454d78580ab7106c0235ae4a285a59206f619b469dfdd49f8010ca9edcb2',
-        'f62697cb8eab42c9ec11e0bdd87814e10efcebacc127cb28ea4269405114f1bd','fartex-sigma/v1',
-        'm3-qualification/v1',ARRAY['fartex contributors']);
+    ('m3-fleet-v1','sigma','duckdb/v2.0.1','fartex_m3_sigma_marker','2',
+        'cd330371cd5a8aeacf606df21ce6a52f74f8d4745d69734aace915cea7112de3',
+        '2054b8a280d30ee4b387728f20b8e5acb8031200e872d77156b5324fddf2e123','fartex-sigma/v1',
+        'm3-qualification/v2',ARRAY['fartex contributors']);
 
 CREATE FUNCTION analysis_fleet_ready() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
     SELECT EXISTS (SELECT FROM schema_migrations WHERE version=24)

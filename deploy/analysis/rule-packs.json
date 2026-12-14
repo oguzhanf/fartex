@@ -3,21 +3,21 @@
   "packs": [
     {
       "id": "fartex-m3-qualification",
-      "version": "1",
+      "version": "2",
       "licence": "Apache-2.0",
       "synthetic": true,
       "sources": [
         {
           "engine": "sigma",
           "path": "qualification-rules/sigma.yml",
-          "sha256": "f62697cb8eab42c9ec11e0bdd87814e10efcebacc127cb28ea4269405114f1bd",
+          "sha256": "2054b8a280d30ee4b387728f20b8e5acb8031200e872d77156b5324fddf2e123",
           "compiler_version": "fartex-sigma/v1",
           "engine_version": "duckdb/v2.0.1",
-          "field_map_version": "m3-qualification/v1",
+          "field_map_version": "m3-qualification/v2",
           "fields": {
-            "Message": {"Key": "message", "Type": "string"}
+            "Channel": {"Key": "channel", "Type": "string"}
           },
-          "rules": [{"id": "fartex_m3_sigma_marker", "version": "1", "authors": ["fartex contributors"]}]
+          "rules": [{"id": "fartex_m3_sigma_marker", "version": "2", "authors": ["fartex contributors"]}]
         },
         {
           "engine": "yara-x",
