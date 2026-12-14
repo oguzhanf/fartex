@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.10.0",
+  "upstream_tag": "1.10",
+  "upstream_commit": "2d209039d9c476ab76e83fb58b6f99374d40a994",
+  "archive_sha256": "5ef0278456d9ed3443e5391efd9661abe5a330f532fe32c1c4688a5e734f8d",
+  "license": "Apache-2.0",
+  "extensions": ["windows"]
+}

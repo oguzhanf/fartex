@@ -1,0 +1,59 @@
+{
+  "version": "m3.1",
+  "schema_version": "1.10.0",
+  "fallback": {
+    "class_uid": 0,
+    "category_uid": 0,
+    "activity_id": 0,
+    "without_credible_time": "unmapped",
+    "without_required_class_fields": "partial",
+    "unsupported_format": "skip"
+  },
+  "profiles": {
+    "windows-event-log": "windows",
+    "windows-wef": "windows",
+    "velociraptor:windows-event-log": "windows",
+    "velociraptor:Windows.System.Pslist": "collector_observation",
+    "velociraptor:Windows.Network.Netstat": "collector_observation",
+    "velociraptor:Windows.System.TaskScheduler/Analysis": "collector_observation",
+    "brokered:linux-ssh": "linux",
+    "brokered:kubernetes-workloads": "kubernetes",
+    "kubernetes-audit": "approved_import",
+    "cloudtrail-management": "approved_import",
+    "native-auth": "approved_import",
+    "native-generic": "approved_import"
+  },
+  "windows": [
+    {"provider": "Microsoft-Windows-Security-Auditing", "channel": "Security", "code": 4624, "class_uid": 3002, "status_id": 1},
+    {"provider": "Microsoft-Windows-Security-Auditing", "channel": "Security", "code": 4625, "class_uid": 3002, "status_id": 2},
+    {"provider": "Microsoft-Windows-Security-Auditing", "channel": "Security", "code": 4688, "class_uid": 1007},
+    {"provider": "Microsoft-Windows-Security-Auditing", "channel": "Security", "code": 4698, "class_uid": 1006},
+    {"provider": "Microsoft-Windows-Security-Auditing", "channel": "Security", "code": 4720, "class_uid": 3007},
+    {"provider": "Microsoft-Windows-Security-Auditing", "channel": "Security", "code": 4728, "class_uid": 3006},
+    {"provider": "Microsoft-Windows-Sysmon", "channel": "Microsoft-Windows-Sysmon/Operational", "code": 1, "class_uid": 1007},
+    {"provider": "Microsoft-Windows-Sysmon", "channel": "Microsoft-Windows-Sysmon/Operational", "code": 3, "class_uid": 4001},
+    {"provider": "Microsoft-Windows-Sysmon", "channel": "Microsoft-Windows-Sysmon/Operational", "code": 11, "class_uid": 1001},
+    {"provider": "Service Control Manager", "channel": "System", "code": 7045, "class_uid": 201004},
+    {"provider": "Microsoft-Windows-PowerShell", "channel": "Microsoft-Windows-PowerShell/Operational", "code": 4104, "class_uid": 0}
+  ],
+  "linux": [
+    {"operation": "confirmed OpenSSH authentication", "class_uid": 3002},
+    {"operation": "composed audit process launch with explicit outcome", "class_uid": 1007},
+    {"operation": "process state observation", "class_uid": 5015},
+    {"operation": "qualified service state observation", "class_uid": 5016}
+  ],
+  "collector_observation": [
+    {"artifact": "Windows.System.Pslist", "class_uid": 5015},
+    {"artifact": "Windows.Network.Netstat", "class_uid": 5012},
+    {"artifact": "Windows.System.TaskScheduler/Analysis", "class_uid": 5010}
+  ],
+  "kubernetes": [
+    {"operation": "qualified kubelet container start", "class_uid": 6002},
+    {"operation": "qualified structured application error", "class_uid": 6008}
+  ],
+  "approved_import": [
+    {"operation": "qualified Kubernetes audit v1 API operation", "class_uid": 6003},
+    {"operation": "qualified CloudTrail management API operation", "class_uid": 6003},
+    {"operation": "M2 staged login with no native time", "projection": "envelope_only"}
+  ]
+}

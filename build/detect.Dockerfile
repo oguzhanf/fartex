@@ -1,4 +1,4 @@
-# Stages: fetch, source-check, samples, testsrc, testenv, test, dbtest, build, runtime.
+# Stages: fetch, source-check, samples, testsrc, m3-testenv, testenv, test, dbtest, build, runtime.
 #
 # Build the runtime image with:
 #   docker build -f build/detect.Dockerfile --target runtime -t fartex-detect:dev .
@@ -90,6 +90,11 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+
+# M3's all-record tests generate native logs. No sample logs or rules are needed.
+FROM testsrc AS m3-testenv
+COPY --from=fetch /out/app/chainsaw /app/chainsaw
+ENV FARTEX_M3_CHAINSAW_BIN=/app/chainsaw
 
 # The test environment: the sources, the real Chainsaw binary, its rules and the
 # pinned public samples. It runs nothing, so it also serves as a development

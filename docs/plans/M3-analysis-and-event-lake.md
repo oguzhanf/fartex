@@ -340,3 +340,35 @@ The red launcher run exposed the five raw Compose outputs. After correcting the 
 Tests caught three isolated launcher mutations covering both projection calls and the byte cap. The restored launcher and restore allowlist passed again.
 
 Browser qualification remains open. The browser harness paths are outside this run's edit scope, and S4 still records a proposed browser runner without an exact distribution pin. Browser rendering, spreadsheet import or re-save, and terminal emulator behavior remain unverified.
+
+### Task 3
+
+Task 3 was built on the recommended Task 0 defaults while owner acceptance remains pending. It pins OCSF 1.10.0 and the Windows extension, applies explicit source-profile mappings and uses Base Event for suitable fallback records. Records with unresolved source time or insufficient class context retain a bounded envelope. The original stays in custody. Each derived row carries the original digest, exact record locator, manifest digest, source version, parser version, schema version and mapping generation. An authorized replay of the same crosswalk can use a new generation while retaining event IDs and raw references.
+
+Normalization requires an ordinary classification and a current processing grant. The staged native decoder uses a read-only descriptor bound to a single authorized attempt. Staging verifies the custody digest and recorded size and generates its scratch path. Parsing checks cancellation, bounds records at 256 KiB, and caps structured nesting, values and string sizes. Kubernetes native bytes use the separate 128 KiB collector cap. Approved archive imports use the M2 staging and expansion limits and stream validation over members. The M2 archives remain restricted. Malformed and unsupported records produce stable coverage reasons, and unreadable EVTX chunks retain individual gaps. Coverage remains unknown where the preserved object cannot establish a source window.
+
+| Source | Projection and mapping loss |
+|---|---|
+| Windows EVTX, WEF and collector JSONL | Security, System and Sysmon use verified provider, channel and event combinations. Chainsaw emits all reconciled records, including nonmatches, with original physical offsets. Native qualifiers, rendering details, duplicate structures and unprojected script or task bodies remain recoverable through custody. PowerShell fragments use the fallback. Pslist, Netstat and TaskScheduler rows describe observed state. Their native creation, socket and registration times stay separate from independently supplied sample time. |
+| Linux SSH | Journal Export uses binary-aware framing. Confirmed OpenSSH authentication and sufficiently composed audit launches map to typed classes. Incomplete audit groups retain their constituent offsets and a coverage gap. Process and qualified service snapshots use observation classes. Arbitrary journal fields, message bodies, audit arguments and unsupported operation details remain in custody. |
+| Kubernetes workloads | An Event series stays one row with first and last observations and the native reported count. Qualified container starts and structured application errors use specific classes. Plain pod output uses fallback coverage, and the workload profile reports the control-plane audit collection gap. Unprojected object fields and the exact original pod-log bytes remain in custody. |
+| Approved imports | Qualified audit v1 and CloudTrail management operations use API Activity. The parser preserves provider and stage identity along with exact decoded member offsets. Requests, responses, session details and other unprojected provider data stay in the original. The approved M2 login shape lacks a native time and remains envelope-only. |
+
+The tests-only runs failed on missing parser and dump contracts. Runs with inert implementations recorded failures in all three named tests. The source matrix emitted zero events, the bounds test accepted denied input and missed cancellation, and the dump test emitted zero of five framed records. A focused collector run also confirmed that all three enrolled Windows tables were initially unsupported. The pinned decoder's synthetic fixture ultimately reconciled two positive and three nonmatching records. The tests exercised offset recovery across damaged, truncated and wrapped logs.
+
+| Focused check | Result |
+|---|---|
+| `^TestM3Normalize` in the API Dockerfile's `dbtest` image | 61 tests and subtests passed, zero failures or skips |
+| `^TestM3EVTXDumpCoverage$` in the detection Dockerfile's `m3-testenv` image | 15 tests and subtests passed, zero failures or skips |
+| Fuzzing | Eight 60-second runs passed for Windows exports and collector rows, EVTX physical framing and JSONL, Linux journal, audit and state, Kubernetes workloads, and imported JSON and archive variants |
+| Mutation checks | All 14 isolated changes triggered their expected tests. Each was reverted, and both restored selectors passed. |
+| Race detector | 155 tests and subtests passed across the normalization and Chainsaw packages. Seven existing Chainsaw sample integration tests skipped because the generated-fixture lane has no M1 sample corpus. |
+| `gofmt` | All 10 Task 3 Go files passed |
+
+Mutation checks covered classification, recorded size, crosswalk digest, depth, field count, string length, duplicate keys, UTF-8, short reads, Windows provider identity, audit group completion, Kubernetes pod binding, and two EVTX output guards. The temporary mutations ran against disposable container copies.
+
+The default whole-module suite passed 2,231 tests and subtests across 46 packages, with 15 optional fixture or Git-index skips. The initial database fixture exhausted its small WAL mount. The successful default run used a fresh disk-backed UTF-8 database with SCRAM authentication.
+
+The tagged suite reached the ledger package before the host interruption. The resumed `fartex_fake` run completed the ledger package and the six following packages. The resumed checks recorded 349 passing tests and subtests, zero failures and one Git-index skip. The resumed tests ran sequentially with `go test -p 1`, `GOMAXPROCS=2`, `GOGC=50`, two CPUs and a 2 GiB container cap. Peak container memory was 1.46 GiB.
+
+Whole-module `go vet -p 1` passed for Linux, Windows and Darwin amd64 in both build modes in a separate container at the same resource limits. Task 3 uses the existing ledger schema. Cleanup left zero `fxm3n` containers, networks, volumes or images.
