@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Synthetic qualification events created by the fartex project.
+title: fartex M3 marker in a synthetic audit record
+id: fartex_m3_sigma_marker
+version: '1'
+author: fartex contributors
+logsource:
+  category: audit
+detection:
+  selection:
+    Message|contains: fartex_m3_fixture_marker
+  condition: selection

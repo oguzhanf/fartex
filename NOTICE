@@ -96,7 +96,7 @@ BSD-3-Clause licence
   github.com/hexops/gotextdiff v1.0.3, Copyright (c) 2009 The Go Authors [Parquet dependency tests]
   golang.org/x/crypto v0.56.0, Copyright 2009 The Go Authors [SSH connector]
   golang.org/x/sync v0.22.0, Copyright 2009 The Go Authors [api, collector, detect, agents, gateway]
-  golang.org/x/sys v0.48.0, Copyright 2009 The Go Authors [SSH connector, event lake]
+  golang.org/x/sys v0.48.0, Copyright 2009 The Go Authors [SSH connector, event lake, YARA scanner]
   golang.org/x/text v0.41.0, Copyright 2009 The Go Authors [api, collector, detect, agents]
   google.golang.org/protobuf v1.36.12, Copyright (c) 2018 The Go Authors [event lake]
 
@@ -135,9 +135,19 @@ Modules with multiple applicable licences
     BSD-3-Clause, Copyright (c) 2015, Pierre Curto, and BSD-2-Clause for the LZ4
     Library, Copyright (c) 2011-2020, Yann Collet.
 
-  go.yaml.in/yaml/v4 v4.0.0-rc.2 [gateway]
+  go.yaml.in/yaml/v4 v4.0.0-rc.2 [gateway, Sigma]
     Copyright 2011-2016 Canonical Ltd. (Apache-2.0; its NOTICE file is in
     third_party/go-licenses/go.yaml.in_yaml_v4.NOTICE.txt) and Copyright (c)
     2006-2011 Kirill Simonov (the MIT-licensed files ported from libyaml).
 
 The Go standard library is BSD-3-Clause, Copyright 2009 The Go Authors.
+
+Isolated YARA scanner
+
+  VirusTotal YARA-X v1.25.0 is BSD-3-Clause. The standalone scanner also
+  includes separately licensed Teddy code, Rust crates, Unicode and Mozilla
+  Public Suffix List data, the Rust standard library, and Debian runtime
+  libraries. Exact source pins and licence texts are retained in
+  third_party/yara-licenses/ and the build audit is in
+  docs/decisions/M3-detection.md. The synthetic qualification rule is
+  first-party Apache-2.0 content.

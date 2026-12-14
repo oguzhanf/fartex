@@ -139,14 +139,17 @@ var matrix = map[string]decision{
 	"brokered_download_permissions": {},
 
 	// Migration 0021 exposes only guarded functions to the analysis lanes.
-	"analysis_case_queue":   {},
-	"analysis_intents":      {},
-	"analysis_queue_limits": {},
-	"analysis_readers":      {},
-	"analysis_revisions":    {},
-	"analysis_sources":      {},
-	"lake_generations":      {},
-	"lake_segments":         {},
+	"analysis_case_queue":        {},
+	"analysis_intents":           {},
+	"analysis_queue_limits":      {},
+	"analysis_readers":           {},
+	"analysis_revisions":         {},
+	"analysis_sources":           {},
+	"lake_generations":           {},
+	"lake_segments":              {},
+	"lake_detection_rules":       {},
+	"lake_detection_legacy_refs": {},
+	"lake_detection_receipts":    {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A

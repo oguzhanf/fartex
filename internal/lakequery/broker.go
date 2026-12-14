@@ -94,6 +94,8 @@ type EngineRequest struct {
 	Query            analysis.Query
 	After            EventKey
 	MaxResponseBytes int
+	Rule             *analysis.RulePlan `json:",omitempty"`
+	ruleResult       *ruleScanResult
 }
 
 type cursorState struct {
@@ -105,6 +107,7 @@ type cursorState struct {
 
 type scanResult struct {
 	events  []analysis.Event
+	rule    *ruleScanResult
 	refused string
 	err     error
 }
@@ -286,7 +289,7 @@ func (b *Broker) scan(ctx context.Context, snap analysis.Snapshot, req EngineReq
 		return scanResult{}
 	}
 	batch := len(eligible)
-	if orderDisjointSegments(eligible, req.Query.IncludeUnknown) {
+	if req.Rule == nil && orderDisjointSegments(eligible, req.Query.IncludeUnknown) {
 		batch = 1
 	}
 	var results []analysis.Event
@@ -310,7 +313,7 @@ func (b *Broker) scan(ctx context.Context, snap analysis.Snapshot, req EngineReq
 			return scanResult{err: ErrLimit}
 		}
 		result := b.scanBatch(ctx, req, eligible[:n])
-		if result.err != nil {
+		if result.err != nil || req.Rule != nil {
 			return result
 		}
 		results = append(results, result.events...)
@@ -378,6 +381,9 @@ func (b *Broker) scanBatch(ctx context.Context, req EngineRequest, eligible []an
 		}
 		inputs = append(inputs, SegmentInput{Segment: seg, Reader: file})
 	}
+	if req.Rule != nil {
+		req.ruleResult = new(ruleScanResult)
+	}
 	rows, err := b.Engine.Search(ctx, req, inputs)
 	if err != nil {
 		var refused *segmentFailure
@@ -389,10 +395,10 @@ func (b *Broker) scanBatch(ctx context.Context, req EngineRequest, eligible []an
 	if len(rows) > req.Query.Limit+1 {
 		return scanResult{err: ErrLimit}
 	}
-	if !validResultRows(rows, eligible, req) {
+	if !validResultRows(rows, eligible, req) || !validRuleResult(rows, eligible, req) {
 		return scanResult{err: ErrSegment}
 	}
-	return scanResult{events: rows}
+	return scanResult{events: rows, rule: req.ruleResult}
 }
 
 func openQuerySegment(ctx context.Context, root *os.Root, seg analysis.Segment) (*os.File, error) {
@@ -564,9 +570,11 @@ func copySnapshot(snap analysis.Snapshot) analysis.Snapshot {
 		c := &snap.Generations[i].Coverage
 		c.VerifiedRanges = slices.Clone(c.VerifiedRanges)
 		c.ReasonCodes = slices.Clone(c.ReasonCodes)
+		c.Detection = slices.Clone(c.Detection)
 	}
 	snap.Coverage.VerifiedRanges = slices.Clone(snap.Coverage.VerifiedRanges)
 	snap.Coverage.ReasonCodes = slices.Clone(snap.Coverage.ReasonCodes)
+	snap.Coverage.Detection = slices.Clone(snap.Coverage.Detection)
 	return snap
 }
 

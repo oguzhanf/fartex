@@ -41,6 +41,7 @@ type wireReply struct {
 	Events    []analysis.Event
 	Code      string
 	SegmentID string
+	Rule      *ruleScanResult `json:",omitempty"`
 }
 
 type segmentFailure struct{ id string }
@@ -122,7 +123,7 @@ func (c *IPCClient) Search(ctx context.Context, request EngineRequest, inputs []
 	if decodeOne(payload, &reply) != nil || len(reply.Events) > request.Query.Limit+1 {
 		return nil, ErrUnavailable
 	}
-	return reply.result()
+	return reply.engineResult(request)
 }
 
 func wireMAC(key, nonce []byte, domain string, payload []byte) []byte {
@@ -179,8 +180,7 @@ func ServeChild(ctx context.Context, input io.Reader, output io.Writer, dir stri
 	if err := validateWireRequest(wire); err != nil {
 		return err
 	}
-	events, err := scan(ctx, dir, wire.Request, wire.Segments)
-	payload, err := encodeReply(makeReply(events, err), wire.Request.MaxResponseBytes)
+	payload, err := encodeReply(stagedReply(ctx, dir, wire, scan), wire.Request.MaxResponseBytes)
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func ScanInChild(ctx context.Context, dir string, req EngineRequest, segments []
 	if decodeOne(response, &reply) != nil {
 		return nil, ErrUnavailable
 	}
-	return reply.result()
+	return reply.engineResult(req)
 }
 
 func decodeOne(body []byte, value any) error {
@@ -244,6 +244,9 @@ func validateWireRequest(w wireRequest) error {
 		after.ID != "" && !validEventID(after.ID) || after.UTC != nil &&
 		(after.ID == "" || after.UTC.UTC().Year() < 1 || after.UTC.UTC().Year() > 9999) {
 		return ErrQuery
+	}
+	if err := validateRuleRequest(w.Request); err != nil {
+		return err
 	}
 	if w.Request.MaxResponseBytes <= 0 || w.Request.MaxResponseBytes > analysis.MaxQueryResponse ||
 		len(w.Segments) > analysis.MaxQuerySegments {
@@ -320,8 +323,34 @@ func (r wireReply) result() ([]analysis.Event, error) {
 	return nil, ErrUnavailable
 }
 
+func (r wireReply) engineResult(req EngineRequest) ([]analysis.Event, error) {
+	events, err := r.result()
+	if err != nil {
+		return nil, err
+	}
+	if req.Rule != nil && req.ruleResult != nil && r.Rule != nil &&
+		len(r.Rule.Counts) <= analysis.MaxQuerySegments && len(r.Rule.Segments) <= req.Query.Limit {
+		*req.ruleResult = *r.Rule
+	} else if req.Rule != nil || r.Rule != nil {
+		return nil, ErrUnavailable
+	}
+	return events, nil
+}
+
 // StagedScan runs a typed query over the verified files in a private directory.
 type StagedScan func(context.Context, string, EngineRequest, []analysis.Segment) ([]analysis.Event, error)
+
+func stagedReply(ctx context.Context, dir string, wire wireRequest, scan StagedScan) wireReply {
+	if wire.Request.Rule != nil {
+		wire.Request.ruleResult = new(ruleScanResult)
+	}
+	events, err := scan(ctx, dir, wire.Request, wire.Segments)
+	reply := makeReply(events, err)
+	if err == nil {
+		reply.Rule = wire.Request.ruleResult
+	}
+	return reply
+}
 
 // Serve serializes queries in the isolated runner. Each accepted connection
 // and subprocess share a deadline even if DuckDB fails to interrupt.
@@ -392,9 +421,9 @@ func serveQuery(ctx context.Context, conn *net.UnixConn, key []byte, tempRoot st
 		conn.Read(extra[:])
 		cancel()
 	}()
-	events, err := scan(ctx, dir, wire.Request, wire.Segments)
+	reply := stagedReply(ctx, dir, wire, scan)
 	if ctx.Err() == nil {
-		postReply(conn, key, nonces[:], makeReply(events, err), wire.Request.MaxResponseBytes)
+		postReply(conn, key, nonces[:], reply, wire.Request.MaxResponseBytes)
 	}
 }
 

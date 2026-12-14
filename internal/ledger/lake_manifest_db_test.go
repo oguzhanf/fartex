@@ -462,7 +462,10 @@ func checkLakeDeferred(t *testing.T) {
 }
 
 func checkLakeUpgrade(t *testing.T) {
-	fresh := ledgertest.Open(t)
+	fresh := ledgertest.OpenUnmigrated(t)
+	if n, err := ledger.MigrateTo(t.Context(), fresh.Pool, 22); err != nil || n != 22 {
+		t.Fatalf("fresh manifest migrations = %d, %v", n, err)
+	}
 	upgraded := ledgertest.OpenUnmigrated(t)
 	if n, err := ledger.MigrateTo(t.Context(), upgraded.Pool, 21); err != nil || n != 21 {
 		t.Fatalf("baseline migrations = %d, %v", n, err)
@@ -473,7 +476,7 @@ func checkLakeUpgrade(t *testing.T) {
 	if err != nil || a.State != "admitted" {
 		t.Fatalf("existing analysis intent = %+v, %v", a, err)
 	}
-	if _, err := ledger.Migrate(t.Context(), upgraded.Pool); err != nil {
+	if _, err := ledger.MigrateTo(t.Context(), upgraded.Pool, 22); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := upgraded.AnalysisProgress(t.Context(), caseID, actorID); err != nil || p.Pending != 1 {

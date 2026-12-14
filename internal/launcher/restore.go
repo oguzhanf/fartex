@@ -399,6 +399,13 @@ func allowedDumpObject(object string) bool {
 	if object == "SCHEMA - public pg_database_owner" || object == "COMMENT - SCHEMA public pg_database_owner" || object == "ACL - SCHEMA public pg_database_owner" {
 		return true
 	}
+	switch object {
+	case "ROW SECURITY public detection_runs fartex", "ROW SECURITY public findings fartex",
+		"ROW SECURITY public finding_evidence fartex", "ROW SECURITY public finding_occurrences fartex",
+		"POLICY public detection_runs lake_legacy_scope fartex", "POLICY public findings lake_legacy_scope fartex",
+		"POLICY public finding_evidence lake_legacy_scope fartex", "POLICY public finding_occurrences lake_legacy_scope fartex":
+		return true
+	}
 	fields := strings.Fields(object)
 	if len(fields) < 4 || fields[len(fields)-1] != "fartex" {
 		return false
@@ -445,6 +452,10 @@ func allowedDumpObject(object string) bool {
 			"lake_activate_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb, text)",
 			"lake_read_generation(uuid, uuid, uuid, text)", "lake_invalidate_generation()",
 			"lake_valid_coverage(jsonb)", "lake_require_activation()":
+			return true
+		case "lake_match_event_id(uuid, uuid, text, text)", "lake_locator_order(text)", "lake_add_matches(uuid, uuid, uuid, text, text, text, bigint, jsonb)",
+			"lake_read_match_receipts(uuid, uuid, uuid, bigint)", "lake_valid_match_locator(text, bigint)",
+			"lake_detection_read_scope(uuid, uuid, uuid)", "lake_find_occurrences(uuid, uuid, uuid, bigint, integer)":
 			return true
 		case "reach_read_memberships(uuid, uuid)", "reach_case_access(uuid, uuid)", "reach_read_targets(uuid, uuid)",
 			"reach_agent_lease(uuid, uuid, text, integer)", "reach_read_agent_targets(uuid, uuid, text, integer, text, text)",

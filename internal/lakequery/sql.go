@@ -29,17 +29,19 @@ const checkedFooterSQL = `
 	FROM parquet_kv_metadata(string_split($1::VARCHAR, chr(10)))
 	WHERE key = CAST('fartex.segment.v1' AS BLOB)`
 
-const searchSQL = `
-	WITH source AS (
-		SELECT *, earliest_utc IS NOT NULL AND latest_utc IS NOT NULL AS has_bounds
-		FROM read_parquet(string_split($1::VARCHAR, chr(10)), filename = true, hive_partitioning = false)
-	)
+const selectEventSQL = `
 	SELECT filename, event_id, case_id, evidence_id, source_id, source_sha256, source_size,
 		source_format, source_locator, parser_version, schema_version, mapping_version, class_uid,
 		claimed_time, time_zone, clock_basis, epoch_us(best_utc), best_utc_submicro_ns,
 		epoch_us(earliest_utc), earliest_utc_submicro_ns, epoch_us(latest_utc), latest_utc_submicro_ns,
 		epoch_us(observed_at), observed_at_submicro_ns, epoch_us(ingested_at), ingested_at_submicro_ns,
-		precision_ns, fields_json, ocsf_json
+		precision_ns, fields_json, ocsf_json`
+
+const searchSQL = `
+	WITH source AS (
+		SELECT *, earliest_utc IS NOT NULL AND latest_utc IS NOT NULL AS has_bounds
+		FROM read_parquet(string_split($1::VARCHAR, chr(10)), filename = true, hive_partitioning = false)
+	)` + selectEventSQL + `
 	FROM source
 	WHERE case_id = $2::VARCHAR
 	AND (($3::BOOLEAN AND NOT has_bounds)
@@ -105,23 +107,21 @@ func (r SQLRunner) Search(ctx context.Context, dir string, req EngineRequest, se
 	if err := verifyStagedMetadata(ctx, conn, list, allowed); err != nil {
 		return nil, err
 	}
-	stmt, err := conn.PrepareContext(ctx, searchSQL)
-	if err != nil {
-		return nil, ErrUnavailable
+	var rows *sql.Rows
+	if req.Rule != nil {
+		rows, err = ruleRows(ctx, conn, req, list)
+	} else {
+		rows, err = searchRows(ctx, conn, req, list)
 	}
-	defer stmt.Close()
-	from, fromNS := instantParts(req.Query.From)
-	to, toNS := instantParts(req.Query.To)
-	after, afterNS := instantParts(req.After.UTC)
-	literal, pattern := messagePattern(req.Query.Contains)
-	rows, err := stmt.QueryContext(ctx, list, req.CaseID, req.Query.IncludeUnknown, from, fromNS, to, toNS,
-		req.Query.EqualField, req.Query.EqualValue, literal, pattern, req.After.ID, after, afterNS, int64(req.Query.Limit+1))
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, err
 	}
 	defer rows.Close()
 	results := make([]analysis.Event, 0, req.Query.Limit+1)
 	remaining := req.MaxResponseBytes
+	if req.Rule != nil {
+		req.ruleResult.Segments = make(map[string]string)
+	}
 	for rows.Next() {
 		e, path, err := readEventRow(rows)
 		if err != nil {
@@ -142,12 +142,28 @@ func (r SQLRunner) Search(ctx context.Context, dir string, req EngineRequest, se
 		if remaining < 0 || len(results) > req.Query.Limit {
 			return nil, ErrLimit
 		}
+		if req.Rule != nil {
+			req.ruleResult.Segments[e.ID] = s.ID
+		}
 		results = append(results, e)
 	}
 	if rows.Err() != nil {
 		return nil, ErrUnavailable
 	}
 	return results, nil
+}
+
+func searchRows(ctx context.Context, conn *sql.Conn, req EngineRequest, list string) (*sql.Rows, error) {
+	from, fromNS := instantParts(req.Query.From)
+	to, toNS := instantParts(req.Query.To)
+	after, afterNS := instantParts(req.After.UTC)
+	literal, pattern := messagePattern(req.Query.Contains)
+	rows, err := conn.QueryContext(ctx, searchSQL, list, req.CaseID, req.Query.IncludeUnknown, from, fromNS, to, toNS,
+		req.Query.EqualField, req.Query.EqualValue, literal, pattern, req.After.ID, after, afterNS, int64(req.Query.Limit+1))
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	return rows, nil
 }
 
 func instantParts(t *time.Time) (any, int64) {

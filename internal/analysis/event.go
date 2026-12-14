@@ -176,4 +176,5 @@ type Coverage struct {
 	VerifiedRanges            []CoverageRange
 	ReasonCodes               []CoverageReason
 	Unknown                   bool
+	Detection                 []RuleSourceCoverage `json:",omitempty"`
 }
