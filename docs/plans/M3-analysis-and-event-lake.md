@@ -269,3 +269,25 @@ exit_check /tests/receipt.mjs verify-results /results "$mode"
 ```
 
 Require independent expected observations to match the preserved, derived and shown counts or recorded accountable gaps. Check retained hashes after replay and pressure, expected rule matches with attribution and evidence, search and timeline visibility of nonmatches, late and uncertain clocks, portal sinks and exact query bounds. Require zero upstream-console visits for analyst work, and fail any missing test result, unrestricted disclosure or invalid live receipt. Record the lane and coverage in each result.
+
+## As built
+
+Task 1 uses the recommended defaults provisionally while Task 0 awaits owner acceptance. The envelope carries parser, schema and mapping versions independently. The OCSF 1.10.0 recommendation and the pure-Go Parquet writer and dedicated DuckDB query process remain decisions for their consuming tasks. Task 1 adds the analysis contracts using the standard library.
+
+- `EventID` hashes the versioned, length-prefixed case, evidence ID, original SHA-256 and canonical record locator. `RawRef.Validate` accepts record ordinals under a relative channel or structured path, and zero-based byte offsets in an object or named member. Path components use canonical URL escaping. Parsers verify record existence and bound member-relative offsets against decoded member size.
+- `Event.Validate` checks custody identity and caps an optional OCSF JSON object at 64 KiB. `Coverage` keeps mutually exclusive parsed, fallback and skipped counts, inclusive verified UTC ranges, stable reason codes and an explicit unknown-coverage flag.
+- `ResolveTime` accepts an explicit RFC 3339 offset or a local timestamp with a caller-verified numeric or IANA zone. Unknown offsets, ambiguous or nonexistent local times and invalid clock inputs leave UTC time unresolved. Valid inputs retain an estimate and, when measured error is known and the endpoints are representable, closed bounds widened by precision plus measured error. `ProvenBefore` requires strict separation of valid intervals.
+- The tests-only run failed compilation on missing contracts. With inert implementations in a disposable copy, `TestM3EventIdentity` reported an empty ID and accepted invalid locators. `TestM3TimeBounds` reported a missing UTC estimate and failed to prove precedence across a one-nanosecond gap. Both named tests passed with the implementation. Fourteen individual guard mutations were caught, reverted and followed by a passing run.
+
+The resumed verification used a single reviewed checkout snapshot, one running container at a time, a 4 GiB container limit and `go test -p 2` with sequential package invocations for both module suites. The runner loaded the repository's pinned Go 1.26.12 and PostgreSQL 17.12 images under temporary `fxm3a` names. The module suites used `CGO_ENABLED=0` and disposable PostgreSQL on loopback in the same container. An initial SQL_ASCII fixture caused two Unicode-related API test failures. Both passed after recreating the fixture with UTF-8.
+
+| Check | Result |
+|---|---|
+| Task 1 tests with the plan selector | 25 test and subtest passes across the two named tests, zero failed or skipped |
+| Race detector on `./internal/analysis` | 25 test and subtest passes, zero failed or skipped |
+| Whole module, default build | 2,086 test and subtest passes, zero failed, 15 skipped |
+| Whole module, `fartex_fake` | 2,100 test and subtest passes, zero failed, 15 skipped |
+| Whole-module `go vet` | Passed for Linux, Windows and Darwin amd64 |
+| `gofmt` on the four Task 1 Go files | Passed |
+
+Each module suite ran 45 package invocations, including six packages with no tests. The 15 skips in each suite were the optional kind, OpenSSH, Chainsaw and EVTX fixture tests and one script-mode test that needs the Git index. The Windows and Darwin checks were cross-vet runs. All `fxm3a` containers, images, networks and volumes were removed.
