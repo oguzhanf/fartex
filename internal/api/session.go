@@ -37,6 +37,7 @@ func (s *Server) registerRoutes() {
 	rt.add("GET", "/api/v1/cases/{id}/event-records/{event}", false, s.getEventRecord)
 	rt.add("GET", "/api/v1/cases/{id}/event-records.csv", false, s.exportEventRecords)
 	rt.add("GET", "/api/v1/cases/{id}/analysis-progress", false, s.getAnalysisProgress)
+	rt.add("GET", "/api/v1/cases/{id}/analysis-detections", false, s.getAnalysisDetections)
 	rt.add("GET", "/api/v1/evidence/{id}", false, s.getEvidence)
 	rt.add("GET", "/api/v1/evidence/{id}/custody", false, s.getCustody)
 	rt.add("GET", "/api/v1/evidence/{id}/content", false, s.getEvidenceContent)

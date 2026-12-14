@@ -72,7 +72,8 @@ export function SearchStatus({ state }: { state: EventSearchState }) {
   const now = useNow();
   return (
     <>
-      {state.page && <CoverageStatus coverage={state.page.coverage} count={state.page.items.length} more={!!state.page.next_cursor}
+      {state.page && <CoverageStatus coverage={state.page.coverage} count={state.page.items.length}
+        total={state.page.total_matches} more={state.page.truncated}
         capped={state.capped} empty={state.page.items.length === 0 && !state.stale} />}
       {(state.pending || state.error || state.stale || state.exportError || state.exportCoverage) && (
         <div className="analysis-strip" role="status" aria-label="Event search status">
@@ -186,7 +187,8 @@ export default function EventSearch({ caseId, findings, onEvidence }: {
               tools={<EventActions
                 more={!!state.page?.next_cursor && !state.capped && !state.stale}
                 paging={state.pending === "more"} exporting={state.exporting} retry={!!state.error}
-                retryBlocked={waitingToRetry(state.error, now.getTime())} exportBlocked={waitingToRetry(state.exportError, now.getTime())}
+                retryBlocked={waitingToRetry(state.error, now.getTime())}
+                exportBlocked={!state.page?.snapshot_token || state.stale || waitingToRetry(state.exportError, now.getTime())}
                 onMore={() => reader.more(() => more.current?.focus())} onCancel={reader.cancelPage}
                 onExport={() => { void reader.exportCSV(); }} onRetry={() => reader.submit(state.query)} moreRef={more}
               />} />

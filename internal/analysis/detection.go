@@ -237,12 +237,18 @@ func (i RuleInstruction) validTest() bool {
 // supplies one complete character atom and a literal encoder. A JSON string
 // remains a series of encoded characters, never a source-supplied expression.
 func RuleStringPattern(i RuleInstruction, atom string, encodeLiteral func(string) string) string {
+	return "^" + RuleStringFragment(i, atom, encodeLiteral) + "$"
+}
+
+// RuleStringFragment scopes wildcard flags to the value so callers can
+// surround it with case-sensitive field names and delimiters.
+func RuleStringFragment(i RuleInstruction, atom string, encodeLiteral func(string) string) string {
 	var p strings.Builder
 	p.WriteString("(?s")
 	if !i.Cased {
 		p.WriteByte('i')
 	}
-	p.WriteString(")^")
+	p.WriteByte(':')
 	if i.Op == RuleEndsWith || i.Op == RuleContains {
 		p.WriteString(atom + "*")
 	}
@@ -265,7 +271,7 @@ func RuleStringPattern(i RuleInstruction, atom string, encodeLiteral func(string
 	if i.Op == RuleStartsWith || i.Op == RuleContains {
 		p.WriteString(atom + "*")
 	}
-	p.WriteString("$")
+	p.WriteByte(')')
 	return p.String()
 }
 

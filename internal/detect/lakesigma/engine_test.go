@@ -216,6 +216,24 @@ func runSigmaParity(t *testing.T, url string, key []byte, rule analysis.RulePlan
 		}
 		t.Logf("Sigma Parquet parity: %d rows, %d matched, %d emitted, %d truncated, one rule in %s across %d requests (retained build cache), request times %v",
 			rows, matched, emitted, truncated, time.Since(started), requests, durations)
+
+		if len(snap.Segments) > segmentsPerRequest {
+			t.Run("single_request", func(t *testing.T) {
+				seen := 0
+				start := time.Now()
+				coverage, err := engine.Evaluate(t.Context(), snap, Program{Rules: []analysis.RulePlan{rule}}, func(analysis.FindingMatch) error {
+					seen++
+					return nil
+				})
+				elapsed := time.Since(start)
+				if err != nil || seen != 1 || len(coverage.Detection) != 1 || elapsed >= 15*time.Second {
+					t.Fatalf("Sigma single request failed after %s, %d emitted, %v", elapsed, seen, err)
+				}
+				want := matchesThrough(rows)
+				checkCoverageEntry(t, coverage, rule.RuleID, evidence, "partial", want, 1, want-1)
+				t.Logf("Sigma single request: %d rows, %d matched, 1 emitted, %d truncated in %s", rows, want, want-1, elapsed)
+			})
+		}
 	})
 }
 

@@ -34,10 +34,13 @@ const (
 )
 
 type eventSearchView struct {
-	Items      []eventRecordView `json:"items"`
-	NextCursor *string           `json:"next_cursor"`
-	Coverage   eventCoverageView `json:"coverage"`
-	SnapshotID *string           `json:"snapshot_id"`
+	Items         []eventRecordView `json:"items"`
+	NextCursor    *string           `json:"next_cursor"`
+	TotalMatches  uint64            `json:"total_matches"`
+	Truncated     bool              `json:"truncated"`
+	Coverage      eventCoverageView `json:"coverage"`
+	SnapshotID    *string           `json:"snapshot_id"`
+	SnapshotToken string            `json:"snapshot_token"`
 }
 
 var eventQueryTime = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
@@ -91,6 +94,14 @@ func parseEventQuery(raw string, csv bool) (analysis.Query, error) {
 				return q, lakequery.ErrQuery
 			}
 			q.Limit = limit
+		case "snapshot_token":
+			if !csv || value == "" {
+				return q, lakequery.ErrQuery
+			}
+			if len(value) > analysis.MaxQueryCursor {
+				return q, lakequery.ErrStaleCursor
+			}
+			q.SnapshotToken = value
 		case "cursor":
 			if csv {
 				return q, lakequery.ErrQuery
@@ -132,14 +143,15 @@ func (s *Server) beginAnalysisRequest(w http.ResponseWriter, r *http.Request) (a
 }
 
 func (s *Server) analysisSnapshot(r *http.Request, scope analysisRequestScope, q analysis.Query) (analysis.Snapshot, error) {
+	pinned := q.Cursor != "" || q.SnapshotToken != ""
 	if scope.progress.ScopeToken == "" {
-		if q.Cursor != "" {
+		if pinned {
 			return analysis.Snapshot{}, lakequery.ErrStaleCursor
 		}
 		return analysis.Snapshot{Incomplete: true}, nil
 	}
 	snap, err := s.backend.Ledger.QuerySnapshot(r.Context(), scope.caseID, scope.actorID, q)
-	if (errors.Is(err, ledger.ErrNotFound) || err == nil && scope.progress.ScopeToken != snap.ScopeRevision) && q.Cursor != "" {
+	if (errors.Is(err, ledger.ErrNotFound) || err == nil && scope.progress.ScopeToken != snap.ScopeRevision) && pinned {
 		return analysis.Snapshot{}, lakequery.ErrStaleCursor
 	}
 	if err == nil && scope.progress.ScopeToken != snap.ScopeRevision {
@@ -216,6 +228,7 @@ func (s *Server) searchEventRecords(w http.ResponseWriter, r *http.Request) {
 		writeEventReadError(w, err, "case")
 		return
 	}
+	q.EmptyCoverageState = analysisProgressResponse(scope.progress).State
 	page, err := s.readEventPage(ctx, snap, q)
 	if err != nil {
 		writeEventReadError(w, err, "case")
@@ -223,7 +236,8 @@ func (s *Server) searchEventRecords(w http.ResponseWriter, r *http.Request) {
 	}
 	view := eventSearchView{
 		Items: make([]eventRecordView, 0, len(page.Events)), NextCursor: reachString(page.NextCursor),
-		Coverage: eventCoverage(page.Coverage, snap, scope.progress), SnapshotID: reachString(page.SnapshotID),
+		TotalMatches: page.TotalMatches, Truncated: page.NextCursor != "", SnapshotToken: page.SnapshotToken,
+		Coverage: eventPageCoverage(page.Coverage, page.CoverageContext), SnapshotID: reachString(page.SnapshotID),
 	}
 	for _, event := range page.Events {
 		view.Items = append(view.Items, eventRecord(event, false))
@@ -232,8 +246,10 @@ func (s *Server) searchEventRecords(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) readEventPage(ctx context.Context, snap analysis.Snapshot, q analysis.Query) (analysis.QueryPage, error) {
-	if q.Cursor == "" && len(snap.Generations) == 0 {
-		return analysis.QueryPage{SnapshotID: snap.ID, Coverage: analysis.Coverage{Unknown: true}}, nil
+	pinned := q.Cursor != "" || q.SnapshotToken != ""
+	if !pinned && len(snap.Generations) == 0 && (snap.ID == "" || s.backend.EventReader == nil) {
+		return analysis.QueryPage{SnapshotID: snap.ID, Coverage: analysis.Coverage{Unknown: true},
+			CoverageContext: snap.CoverageContext(q.EmptyCoverageState)}, nil
 	}
 	if s.backend.EventReader == nil {
 		return analysis.QueryPage{}, lakequery.ErrUnavailable
@@ -242,9 +258,12 @@ func (s *Server) readEventPage(ctx context.Context, snap analysis.Snapshot, q an
 	if err != nil {
 		return analysis.QueryPage{}, err
 	}
-	if len(page.Events) > q.Limit || len(page.NextCursor) > analysis.MaxQueryCursor ||
+	if q.SnapshotToken != "" && q.SnapshotToken != page.SnapshotToken {
+		return analysis.QueryPage{}, lakequery.ErrStaleCursor
+	}
+	if len(page.Events) > q.Limit || len(page.NextCursor) > analysis.MaxQueryCursor || len(page.SnapshotToken) > analysis.MaxQueryCursor ||
 		page.NextCursor != "" && (len(page.Events) == 0 || page.NextCursor == q.Cursor) ||
-		!validEventRecordID(page.SnapshotID) || q.Cursor == "" && page.SnapshotID != snap.ID {
+		!validEventRecordID(page.SnapshotID) || !pinned && page.SnapshotID != snap.ID {
 		return analysis.QueryPage{}, lakequery.ErrUnavailable
 	}
 	for _, event := range page.Events {
@@ -355,6 +374,8 @@ func (s *Server) exportEventRecords(w http.ResponseWriter, r *http.Request) {
 	var page analysis.QueryPage
 	var coverage eventCoverageView
 	var rows int
+	pinned := q.SnapshotToken != ""
+	q.EmptyCoverageState = analysisProgressResponse(scope.progress).State
 	seenCursors := map[string]bool{}
 	next := func(ctx context.Context) ([]string, error) {
 		if len(page.Events) == 0 {
@@ -374,11 +395,12 @@ func (s *Server) exportEventRecords(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 			if q.Cursor == "" {
-				coverage = eventCoverage(result.Coverage, snap, scope.progress)
-			} else if result.SnapshotID != page.SnapshotID {
+				q.SnapshotToken = ""
+				coverage = eventPageCoverage(result.Coverage, result.CoverageContext)
+			} else if result.SnapshotID != page.SnapshotID || result.SnapshotToken != page.SnapshotToken {
 				return nil, lakequery.ErrStaleCursor
 			} else {
-				current := eventCoverage(result.Coverage, snap, scope.progress)
+				current := eventPageCoverage(result.Coverage, result.CoverageContext)
 				coverage.Unknown = coverage.Unknown || current.Unknown
 				if current.State == "unavailable" || coverage.State == "complete" {
 					coverage.State = current.State
@@ -398,7 +420,7 @@ func (s *Server) exportEventRecords(w http.ResponseWriter, r *http.Request) {
 		writeEventReadError(w, err, "case")
 		return
 	}
-	if !s.recheckAnalysisRequest(w, r, scope, snap, false) {
+	if !s.recheckAnalysisRequest(w, r, scope, snap, pinned) {
 		return
 	}
 	header := w.Header()

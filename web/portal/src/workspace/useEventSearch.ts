@@ -195,12 +195,13 @@ export function createEventSearch(caseId: string, changed: (state: EventSearchSt
       }
     },
     async exportCSV() {
-      if (state.exporting || waitingToRetry(state.exportError)) return;
+      const token = state.page?.snapshot_token;
+      if (!token || state.stale || state.exporting || waitingToRetry(state.exportError)) return;
       const ctl = new AbortController();
       csv = ctl;
       patch({ exporting: true, exportCoverage: null, exportError: null });
       try {
-        const exportCoverage = await fetchEventCSV(caseId, state.query, ctl.signal);
+        const exportCoverage = await fetchEventCSV(caseId, state.query, token, ctl.signal);
         if (ctl.signal.aborted) return;
         patch({ exporting: false, exportCoverage });
       } catch (cause) {

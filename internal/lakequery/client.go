@@ -22,16 +22,19 @@ func (c *Client) Search(ctx context.Context, snap analysis.Snapshot, q analysis.
 	if c == nil || c.Broker == nil {
 		return analysis.QueryPage{}, ErrUnavailable
 	}
-	return c.Broker.search(ctx, snap, q)
+	return c.Broker.search(ctx, snap, q, true)
 }
 
 func (c *Client) GetEvent(ctx context.Context, snap analysis.Snapshot, eventID string) (analysis.Event, error) {
 	if !validEventID(eventID) {
 		return analysis.Event{}, ErrQuery
 	}
-	page, err := c.Search(ctx, snap, analysis.Query{
+	if c == nil || c.Broker == nil {
+		return analysis.Event{}, ErrUnavailable
+	}
+	page, err := c.Broker.search(ctx, snap, analysis.Query{
 		IncludeUnknown: true, EqualField: "event_id", EqualValue: eventID, Limit: 1,
-	})
+	}, false)
 	if err != nil {
 		return analysis.Event{}, err
 	}

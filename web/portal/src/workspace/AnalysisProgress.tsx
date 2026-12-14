@@ -81,8 +81,8 @@ export function AnalysisProgress({ progress, error, onRetry, now }: {
   );
 }
 
-export function CoverageStatus({ coverage, count, more, empty = false, capped = false }: {
-  coverage: Coverage; count: number; more: boolean; empty?: boolean; capped?: boolean;
+export function CoverageStatus({ coverage, count, total, more, empty = false, capped = false }: {
+  coverage: Coverage; count: number; total: number; more: boolean; empty?: boolean; capped?: boolean;
 }) {
   const reasons = Array.from(new Set(coverage.reason_codes.map((code) => REASONS.get(code)).filter(Boolean)));
   return (
@@ -90,12 +90,14 @@ export function CoverageStatus({ coverage, count, more, empty = false, capped = 
       <StatusPill info={coverageTone(coverage.state, coverage.unknown)} compact />
       {coverage.unknown && coverage.state !== "complete" && <span>Unknown coverage remains</span>}
       <span className="mono">
-        {empty ? (coverage.state === "complete" && !coverage.unknown ? "No matching events" : "Empty result unconfirmed")
-          : `${count} events loaded${capped ? " · Results truncated at the portal limit" : more ? " · More available" : ""}`}
+        {count} of {total} events loaded
+        {empty ? (coverage.state === "complete" && !coverage.unknown ? " · No matching events" : " · Empty result unconfirmed")
+          : capped ? " · Results truncated at the portal limit" : more ? " · More available" : ""}
       </span>
       <span className="mono">{coverage.parsed} parsed · {coverage.fallback} fallback · {coverage.skipped} skipped</span>
-      {coverage.verified_ranges.length > 0 && <span className="mono">{coverage.verified_ranges.length} verified ranges returned
-        {coverage.verified_ranges.length >= 1024 && " · May be truncated"}</span>}
+      {coverage.verified_ranges_total > 0 && <span className="mono">{coverage.verified_ranges.length} of {coverage.verified_ranges_total} verified ranges returned</span>}
+      {coverage.reason_codes_total > 0 && <span className="mono">{coverage.reason_codes.length} of {coverage.reason_codes_total} reason codes returned</span>}
+      {coverage.truncated && <span data-tone="wait">Coverage details truncated</span>}
       {reasons.length > 0 && <span>{reasons.join(" · ")}</span>}
     </div>
   );

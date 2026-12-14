@@ -55,14 +55,20 @@ export interface Coverage {
   fallback: number;
   skipped: number;
   verified_ranges: { from_utc: string; to_utc: string }[];
+  verified_ranges_total: number;
   reason_codes: string[];
+  reason_codes_total: number;
+  truncated: boolean;
 }
 
 export interface EventPage {
   items: EventRecord[];
+  total_matches: number;
+  truncated: boolean;
   next_cursor: string | null;
   coverage: Coverage;
   snapshot_id: string | null;
+  snapshot_token: string;
 }
 
 export interface AnalysisProgressView {
@@ -97,12 +103,14 @@ function retryTime(header: string | null): number | null {
 
 const casePath = (caseId: string) => `/api/v1/cases/${encodeURIComponent(caseId)}`;
 
-function queryPath(query: EventQuery, csv = false): string {
+function queryPath(query: EventQuery, snapshotToken?: string): string {
+  const csv = snapshotToken !== undefined;
   const params = new URLSearchParams();
   for (const key of ["from", "to", "equal_field", "equal_value", "contains", "include_unknown", "limit", "cursor"] as const) {
     const value = query[key];
     if (value !== undefined && !(csv && (key === "limit" || key === "cursor"))) params.set(key, String(value));
   }
+  if (csv) params.set("snapshot_token", snapshotToken);
   return `/event-records${csv ? ".csv" : ""}?${params}`;
 }
 
@@ -133,8 +141,8 @@ export async function fetchEvent(caseId: string, eventId: string, signal: AbortS
   return (await request(caseId, `/event-records/${eventId}`, signal)).json();
 }
 
-export async function fetchEventCSV(caseId: string, query: EventQuery, signal: AbortSignal) {
-  const path = queryPath(query, true);
+export async function fetchEventCSV(caseId: string, query: EventQuery, snapshotToken: string, signal: AbortSignal) {
+  const path = queryPath(query, snapshotToken);
   const response = await request(caseId, path, signal, "text/csv");
   // The server materializes and authorizes the CSV before sending its headers.
   // The browser uses a native same-origin attachment download under the portal CSP.

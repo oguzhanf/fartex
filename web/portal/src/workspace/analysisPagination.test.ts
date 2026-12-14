@@ -11,8 +11,9 @@ const CASE = "12345678-1234-1234-1234-123456789abc";
 const OTHER = "12345678-1234-1234-1234-123456789abd";
 const streamUrl = (id: string) => `/api/v1/cases/${id}/events`;
 const page = (snapshot_id: string, next_cursor: string | null = null): EventPage => ({
-  snapshot_id, next_cursor, items: [],
-  coverage: { state: "complete", unknown: false, parsed: 0, skipped: 0, fallback: 0, verified_ranges: [], reason_codes: [] },
+  snapshot_id, next_cursor, items: [], total_matches: 0, truncated: !!next_cursor, snapshot_token: "pin+&=",
+  coverage: { state: "complete", unknown: false, parsed: 0, skipped: 0, fallback: 0, verified_ranges: [], reason_codes: [],
+    verified_ranges_total: 0, reason_codes_total: 0, truncated: false },
 });
 const json = (data: unknown, status = 200, headers?: HeadersInit) => Response.json(data, { status, headers });
 const searchError = (status: number, error: string) => json({ error, message: "<img src=hostile>\u202e" }, status, { "Retry-After": "3" });
@@ -142,8 +143,10 @@ describe("analysis pagination and invalidation", () => {
     await vi.waitFor(() => expect(reader.current().page?.items.map(({ id }) => id)).toEqual(["a"]));
     reader.more(noop);
     expect(requests[2].url.searchParams.get("contains")).toBe(query.contains);
-    requests[2].reply(json({ ...page("snapshot", "next"), items: [item("a"), item("b")] }));
+    requests[2].reply(json({ ...page("snapshot", "next"), total_matches: 7, items: [item("a"), item("b")] }));
     await vi.waitFor(() => expect(reader.current().page?.items.map(({ id }) => id)).toEqual(["a", "b"]));
+    expect(renderToStaticMarkup(createElement(SearchStatus, { state: reader.current() })))
+      .toContain("2 of 7 events loaded · More available");
     reader.more(noop);
     requests[3].reply(json({ ...page("other"), items: [item("wrong")] }));
     await vi.waitFor(() => expect(reader.current().error?.code).toBe("stale_cursor"));
@@ -151,19 +154,47 @@ describe("analysis pagination and invalidation", () => {
     reader.dispose();
   });
 
+  it("pins the export check and download to the submitted search and blocks missing or stale snapshots", async () => {
+    const { reader, requests } = setup();
+    void reader.exportCSV();
+    expect(requests).toHaveLength(1);
+    requests[0].reply(json({ ...page("empty"), snapshot_token: "" }));
+    await vi.waitFor(() => expect(reader.current().pending).toBeNull());
+    void reader.exportCSV();
+    expect(requests).toHaveLength(1);
+    reader.submit(query);
+    requests[1].reply(json(page("visible")));
+    await vi.waitFor(() => expect(reader.current().pending).toBeNull());
+    const csv = reader.exportCSV();
+    expect(requests[2].url.searchParams.get("snapshot_token")).toBe("pin+&=");
+    expect(requests[2].url.searchParams.get("contains")).toBe("login");
+    requests[2].reply(new Response("data"));
+    await csv;
+    expect(renderToStaticMarkup(createElement(SearchStatus, { state: reader.current() })))
+      .toContain('name="snapshot_token" value="pin+&amp;="');
+    reader.submit({ contains: "new" });
+    void reader.exportCSV();
+    expect(requests).toHaveLength(4);
+    expect(reader.current().exportCoverage).toBeNull();
+    reader.dispose();
+  });
+
   it("invalidates pending detail and export on case access loss", async () => {
     const { reader, requests } = setup();
+    requests[0].reply(json(page("visible", "cursor")));
+    await vi.waitFor(() => expect(reader.current().pending).toBeNull());
+    reader.more(noop);
     const id = "a".repeat(64);
     const detail = reader.openDetail(id);
     const csv = reader.exportCSV();
     reader.invalidate("access");
-    expect(requests.map(({ signal }) => signal.aborted)).toEqual([true, true, true]);
+    expect(requests.slice(1).map(({ signal }) => signal.aborted)).toEqual([true, true, true]);
     expect(reader.current().detail).toBeNull();
     expect(reader.current().progress).toBeNull();
     expect(reader.current().error?.status).toBe(403);
-    requests[0].reply(json(page("stale")));
-    requests[1].reply(json({ id }));
-    requests[2].reply(new Response("stale"));
+    requests[1].reply(json(page("stale")));
+    requests[2].reply(json({ id }));
+    requests[3].reply(new Response("stale"));
     await Promise.all([detail, csv]);
     expect(reader.current().exportCoverage).toBeNull();
     expect(reader.current().page).toBeNull();
@@ -213,11 +244,12 @@ describe("analysis pagination and invalidation", () => {
     const signal = new AbortController().signal;
     const filters = { from: "2026-12-13T09:00:00+04:00", contains: "a&b", cursor: "opaque" };
     await fetchEvents(CASE, filters, signal);
-    const csv = await fetchEventCSV(CASE, filters, signal);
+    const csv = await fetchEventCSV(CASE, filters, "pin", signal);
     expect(fetch.mock.calls[0][0]).toContain("09%3A00%3A00%2B04%3A00");
     expect(fetch.mock.calls[0][0]).toContain("contains=a%26b");
     expect(fetch.mock.calls[0][0]).toContain("cursor=opaque");
     expect(fetch.mock.calls[1][0]).not.toContain("cursor=");
+    expect(fetch.mock.calls[1][0]).toContain("snapshot_token=pin");
     expect(csv.url).toBe(fetch.mock.calls[1][0]);
     expect(csv.coverage).toBe("partial");
     expect(csv.unknown).toBe(true);

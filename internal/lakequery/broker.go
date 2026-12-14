@@ -94,15 +94,20 @@ type EngineRequest struct {
 	Query            analysis.Query
 	After            EventKey
 	MaxResponseBytes int
-	Rule             *analysis.RulePlan `json:",omitempty"`
-	ruleResult       *ruleScanResult
+	// A non-nil output requests a count before pagination on the initial scan.
+	TotalMatches *uint64            `json:",omitempty"`
+	Rule         *analysis.RulePlan `json:",omitempty"`
+	ruleResult   *ruleScanResult
 }
 
 type cursorState struct {
 	snapshot *analysis.Snapshot
+	token    string
+	total    uint64
 	filter   [32]byte
 	after    EventKey
 	expires  time.Time
+	coverage analysis.QueryCoverageContext
 }
 
 type scanResult struct {
@@ -112,9 +117,9 @@ type scanResult struct {
 	err     error
 }
 
-func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analysis.Query) (analysis.QueryPage, error) {
+func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analysis.Query, pin bool) (analysis.QueryPage, error) {
 	var empty analysis.QueryPage
-	if len(q.Cursor) > analysis.MaxQueryCursor {
+	if len(q.Cursor) > analysis.MaxQueryCursor || len(q.SnapshotToken) > analysis.MaxQueryCursor {
 		return empty, ErrStaleCursor
 	}
 	if err := q.Validate(); err != nil {
@@ -131,16 +136,21 @@ func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analy
 		return empty, ErrLimit
 	}
 	token := q.Cursor
-	q.Cursor = ""
+	restart := q.SnapshotToken != ""
+	if restart {
+		token = q.SnapshotToken
+	}
+	q.Cursor, q.SnapshotToken = "", ""
 	q.From, q.To = utcCopy(q.From), utcCopy(q.To)
 
 	ctx, cancel := context.WithTimeout(ctx, l.Timeout)
 	defer cancel()
 	snap := &incoming
-	state := cursorState{filter: queryFilter(q), expires: time.Now().Add(cursorTTL)}
+	state := cursorState{filter: queryFilter(q), expires: time.Now().Add(cursorTTL), coverage: incoming.CoverageContext(q.EmptyCoverageState)}
+	q.EmptyCoverageState = ""
 	if token != "" {
 		prior, ok := b.readCursor(token)
-		if !ok || prior.filter != state.filter || prior.snapshot.ActorID != incoming.ActorID ||
+		if !ok || restart != (prior.after.ID == "") || prior.filter != state.filter || prior.snapshot.ActorID != incoming.ActorID ||
 			prior.snapshot.CaseID != incoming.CaseID || prior.snapshot.ScopeRevision != incoming.ScopeRevision {
 			return empty, ErrStaleCursor
 		}
@@ -155,6 +165,9 @@ func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analy
 	}
 
 	req := EngineRequest{CaseID: snap.CaseID, Query: q, After: state.after, MaxResponseBytes: l.MaxResponseBytes}
+	if pin && !resuming {
+		req.TotalMatches = &state.total
+	}
 	result := b.runScan(ctx, *snap, req, l, resuming)
 	if result.err != nil {
 		if err := b.checkAuthority(ctx, *snap, resuming); err != nil {
@@ -178,17 +191,20 @@ func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analy
 		return empty, result.err
 	}
 
-	page := analysis.QueryPage{Events: result.events, Coverage: snapshotQueryCoverage(*snap, q), SnapshotID: snap.ID}
+	if pin && !resuming {
+		pinned := copySnapshot(*snap)
+		state.snapshot = &pinned
+		state.token = b.newCursor()
+	}
+	page := analysis.QueryPage{Events: result.events, Coverage: snapshotQueryCoverage(*snap, q), SnapshotID: snap.ID,
+		SnapshotToken: state.token, TotalMatches: state.total, CoverageContext: state.coverage}
 	if page.Events == nil {
 		page.Events = []analysis.Event{}
 	}
 	if len(page.Events) > q.Limit {
 		page.Events = page.Events[:q.Limit:q.Limit]
-		page.NextCursor = b.newCursor()
-		state.after = eventKey(page.Events[q.Limit-1])
-		if state.snapshot == nil {
-			pinned := copySnapshot(*snap)
-			state.snapshot = &pinned
+		if pin {
+			page.NextCursor = b.newCursor()
 		}
 	}
 	body, err := json.Marshal(page)
@@ -201,7 +217,11 @@ func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analy
 	if err := b.checkAuthority(ctx, *snap, resuming); err != nil {
 		return empty, err
 	}
+	if pin && !resuming {
+		b.saveCursor(state.token, state)
+	}
 	if page.NextCursor != "" {
+		state.after = eventKey(page.Events[q.Limit-1])
 		b.saveCursor(page.NextCursor, state)
 	}
 	return page, nil
@@ -289,7 +309,15 @@ func (b *Broker) scan(ctx context.Context, snap analysis.Snapshot, req EngineReq
 		return scanResult{}
 	}
 	batch := len(eligible)
-	if req.Rule == nil && orderDisjointSegments(eligible, req.Query.IncludeUnknown) {
+	if req.TotalMatches != nil {
+		if total, ok := manifestMatches(eligible, req.Query); ok {
+			*req.TotalMatches = total
+			req.TotalMatches = nil
+		}
+	}
+	// An unresolved initial count needs every eligible segment in one
+	// admitted scan. Pinned counts let subsequent pages stop at lookahead.
+	if req.Rule == nil && req.TotalMatches == nil && orderDisjointSegments(eligible, req.Query.IncludeUnknown) {
 		batch = 1
 	}
 	var results []analysis.Event
@@ -324,6 +352,31 @@ func (b *Broker) scan(ctx context.Context, snap analysis.Snapshot, req EngineReq
 		batch *= 2
 	}
 	return scanResult{events: results}
+}
+
+// segmentMayMatch has already applied the equality fields fixed per
+// segment. Only count from the sealed manifest when the entire known-time
+// range is included and no row-level predicate remains.
+func manifestMatches(eligible []analysis.Segment, q analysis.Query) (uint64, bool) {
+	if q.Contains != "" || q.EqualField == "source_id" || q.EqualField == "event_id" {
+		return 0, false
+	}
+	var total uint64
+	for _, s := range eligible {
+		if s.EarliestUTC != nil && (q.From != nil && s.EarliestUTC.Before(*q.From) ||
+			q.To != nil && s.LatestUTC.After(*q.To)) {
+			return 0, false
+		}
+		rows := s.Rows
+		if !q.IncludeUnknown {
+			rows -= s.UnknownBounds
+		}
+		if uint64(rows) > ^uint64(0)-total {
+			return 0, false
+		}
+		total += uint64(rows)
+	}
+	return total, true
 }
 
 // A disjoint prefix can satisfy a page when its lookahead precedes every
@@ -397,6 +450,21 @@ func (b *Broker) scanBatch(ctx context.Context, req EngineRequest, eligible []an
 	}
 	if !validResultRows(rows, eligible, req) || !validRuleResult(rows, eligible, req) {
 		return scanResult{err: ErrSegment}
+	}
+	if req.TotalMatches != nil {
+		// Subtract instead of summing manifest row counts to avoid overflow.
+		excess := *req.TotalMatches
+		for _, seg := range eligible {
+			excess -= min(excess, uint64(seg.Rows))
+		}
+		if excess != 0 {
+			return scanResult{err: ErrUnavailable}
+		}
+		if len(rows) <= req.Query.Limit {
+			*req.TotalMatches = uint64(len(rows))
+		} else if *req.TotalMatches < uint64(len(rows)) {
+			return scanResult{err: ErrUnavailable}
+		}
 	}
 	return scanResult{events: rows, rule: req.ruleResult}
 }
@@ -723,7 +791,7 @@ func (b *Broker) saveCursor(token string, state cursorState) {
 			delete(b.cursors, id)
 			continue
 		}
-		if oldest == "" || saved.expires.Before(b.cursors[oldest].expires) {
+		if id != state.token && (oldest == "" || saved.expires.Before(b.cursors[oldest].expires)) {
 			oldest = id
 		}
 	}

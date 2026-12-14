@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -208,6 +209,9 @@ func m3RouteBroker(f *dbFixture, root *os.Root, events []analysis.Event) *lakequ
 				}
 				out = append(out, row)
 			}
+			if req.TotalMatches != nil {
+				*req.TotalMatches = uint64(len(out))
+			}
 			return out[:min(len(out), req.Query.Limit+1)], nil
 		}),
 	}}
@@ -220,7 +224,7 @@ func TestM3AnalysisRouteScope(t *testing.T) {
 	actorID := m3RouteActor(t, f)
 	outsiderID := ledger.NewID()
 	outsider := secondReachSession(t, f, outsiderID)
-	for _, path := range []string{"/event-records", "/event-records/" + m3TestEventID, "/event-records.csv", "/analysis-progress"} {
+	for _, path := range []string{"/event-records", "/event-records/" + m3TestEventID, "/event-records.csv", "/analysis-progress", "/analysis-detections"} {
 		t.Run(path, func(t *testing.T) {
 			response := doRequest(f.server, http.MethodGet, base+path, "", nil, true)
 			if response.Code != http.StatusUnauthorized {
@@ -242,6 +246,59 @@ func TestM3AnalysisRouteScope(t *testing.T) {
 	search := base + "/event-records"
 	detail := search + "/" + events[0].ID
 	csvPath := base + "/event-records.csv"
+	t.Run("pinned_export_and_search_totals", func(t *testing.T) {
+		pending := m3RouteSource(t, f, caseID, actorID, "later publication", true)
+		defer m3RouteGrant(t, f, caseID, pending.ID, actorID, false)
+		// A reader grant enters analysis_progress's scope only on admission.
+		// Admit now so publication below changes the manifest alone.
+		if a := m3RouteAdmit(t, f, pending, "m3-api-v1"); a.State != "admitted" {
+			t.Fatalf("pending normalization = %+v", a)
+		}
+		before, err := f.apiDB.QuerySnapshot(t.Context(), caseID, actorID, analysis.Query{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := m3RouteOK(t, m3RouteGet(f, search+"?limit=1"))
+		token, _ := first["snapshot_token"].(string)
+		if token == "" || first["total_matches"] != float64(2) || first["truncated"] != true {
+			t.Fatalf("missing first page metadata: %v", first)
+		}
+		last := m3RouteOK(t, m3RouteGet(f, search+"?limit=1&cursor="+url.QueryEscape(first["next_cursor"].(string))))
+		if last["total_matches"] != float64(2) || last["truncated"] != false || last["snapshot_token"] != token {
+			t.Fatalf("unstable totals or pin: %v", last)
+		}
+		m3RoutePublish(t, f, pending, false)
+		latest, err := f.apiDB.QuerySnapshot(t.Context(), caseID, actorID, analysis.Query{})
+		if err != nil || before.ID != first["snapshot_id"] || latest.ID == before.ID || latest.ScopeRevision != before.ScopeRevision ||
+			len(latest.Generations) != len(before.Generations)+1 {
+			t.Fatalf("expected an appended manifest under unchanged authority: %v", err)
+		}
+		path := csvPath + "?snapshot_token=" + url.QueryEscape(token)
+		for range 2 {
+			response := m3RouteGet(f, path)
+			if response.Code != http.StatusOK {
+				t.Fatalf("pinned CSV failed: %d %s", response.Code, response.Body)
+			}
+			rows, err := csv.NewReader(response.Body).ReadAll()
+			if err != nil || len(rows) != 3 || rows[0][0] != "event_id" ||
+				rows[1][0] != "Text: "+events[0].ID || rows[2][0] != "Text: "+events[1].ID {
+				t.Fatalf("pinned CSV did not restart at first match: %d %v %v", response.Code, rows, err)
+			}
+		}
+		for _, bad := range []string{path + "&contains=changed", path + "tampered"} {
+			assertError(t, m3RouteGet(f, bad), http.StatusConflict, "stale_cursor")
+		}
+		for _, bad := range []string{csvPath + "?snapshot_token=", path + "&snapshot_token=a", path + "&cursor=x", search + "?snapshot_token=x"} {
+			assertError(t, m3RouteGet(f, bad), http.StatusBadRequest, "invalid_query")
+		}
+		m3RouteGrant(t, f, caseID, source.ID, actorID, false)
+		defer m3RouteGrant(t, f, caseID, source.ID, actorID, true)
+		denied := m3RouteGet(f, path)
+		assertError(t, denied, http.StatusConflict, "stale_cursor")
+		if denied.Header().Get("Content-Disposition") != "" || strings.Contains(denied.Body.String(), source.ID) {
+			t.Fatal("revoked export returned evidence")
+		}
+	})
 	t.Run("hidden_source_does_not_change_shape_or_counts", func(t *testing.T) {
 		before := m3RouteGet(f, search)
 		beforeProgress := m3RouteGet(f, base+"/analysis-progress")
@@ -254,7 +311,11 @@ func TestM3AnalysisRouteScope(t *testing.T) {
 		check := func() {
 			for path, prior := range map[string]*httptest.ResponseRecorder{search: before, base + "/analysis-progress": beforeProgress} {
 				after := m3RouteGet(f, path)
-				if after.Code != prior.Code || after.Body.String() != prior.Body.String() {
+				a, b := m3RouteOK(t, after), m3RouteOK(t, prior)
+				// Fresh searches generate a random export token for the same snapshot.
+				delete(a, "snapshot_token")
+				delete(b, "snapshot_token")
+				if !reflect.DeepEqual(a, b) {
 					t.Fatalf("hidden source changed %s response: %s / %s", path, prior.Body, after.Body)
 				}
 			}
@@ -461,6 +522,153 @@ func TestM3AnalysisRouteScope(t *testing.T) {
 }
 
 const m3TestEventID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func TestM3PinnedCoverage(t *testing.T) {
+	f := newDBFixture(t)
+	caseID := f.createCase("Pinned coverage")["id"].(string)
+	source := m3RouteSource(t, f, caseID, m3RouteActor(t, f), "first publication", true)
+	if a := m3RouteAdmit(t, f, source, "m3-api-v1"); a.State != "admitted" {
+		t.Fatalf("admit normalization = %+v", a)
+	}
+	client := m3RouteBroker(f, nil, nil)
+	f.server.backend.EventReader = client
+	base := "/api/v1/cases/" + caseID + "/event-records"
+	const bounds = "?from=2021-06-10T21%3A00%3A00Z&to=2021-06-10T21%3A00%3A05Z"
+	search := func(state string, unknown bool) map[string]any {
+		t.Helper()
+		page := m3RouteOK(t, m3RouteGet(f, base+bounds+"&limit=1"))
+		coverage := m3RouteObject(t, page["coverage"])
+		if token, _ := page["snapshot_token"].(string); token == "" || coverage["state"] != state || coverage["unknown"] != unknown {
+			t.Fatalf("expected pinned %s coverage: %v", state, page)
+		}
+		return page
+	}
+	checkCSV := func(page map[string]any, count int) {
+		t.Helper()
+		response := m3RouteGet(f, base+".csv"+bounds+"&snapshot_token="+url.QueryEscape(page["snapshot_token"].(string)))
+		if response.Code != http.StatusOK {
+			t.Fatalf("export failed: %d %s", response.Code, response.Body)
+		}
+		rows, err := csv.NewReader(response.Body).ReadAll()
+		if err != nil || len(rows) != count+1 {
+			t.Fatalf("expected %d pinned matches: %v %v", count, rows, err)
+		}
+		want := m3RouteObject(t, page["coverage"])
+		if response.Header().Get("X-Fartex-Coverage") != want["state"] ||
+			response.Header().Get("X-Fartex-Coverage-Unknown") != fmt.Sprint(want["unknown"]) {
+			t.Errorf("CSV coverage changed since search: want %v, got %v", want, response.Header())
+		}
+	}
+	pending := search("pending", true)
+	root, events := m3RoutePublish(t, f, source, false)
+	client.Broker.Root = root
+	client.Broker.Engine = m3RouteBroker(f, root, events).Broker.Engine
+	complete := search("complete", false)
+	checkCSV(pending, 0)
+
+	// Queuing additional work on an admitted source changes progress while
+	// the search's authorization and normalized generation remain valid.
+	a, err := f.apiDB.AdmitAnalysis(t.Context(), analysis.WorkSpec{CaseID: caseID, EvidenceID: source.ID,
+		Kind: analysis.KindScan, Revision: "extra-scan", EstimatedBytes: source.SizeBytes})
+	if err != nil || a.State != "admitted" {
+		t.Fatalf("admit scan = %+v %v", a, err)
+	}
+	search("partial", true)
+	checkCSV(complete, 2)
+	next := m3RouteOK(t, m3RouteGet(f, base+bounds+"&limit=1&cursor="+url.QueryEscape(complete["next_cursor"].(string))))
+	if !reflect.DeepEqual(next["coverage"], complete["coverage"]) {
+		t.Fatalf("cursor coverage changed: %v / %v", complete["coverage"], next["coverage"])
+	}
+}
+
+func TestM3CoverageListCaps(t *testing.T) {
+	for _, extra := range []int{0, 1} {
+		c := analysis.Coverage{VerifiedRanges: make([]analysis.CoverageRange, 1024+extra)}
+		for i := range 32 + extra {
+			c.ReasonCodes = append(c.ReasonCodes, analysis.CoverageReason(fmt.Sprintf("reason_%d", i)))
+		}
+		raw, err := json.Marshal(eventCoverage(c, analysis.Snapshot{}, analysis.Progress{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			t.Fatal(err)
+		}
+		if len(list(t, obj, "verified_ranges")) != 1024 || len(list(t, obj, "reason_codes")) != 32 ||
+			obj["verified_ranges_total"] != float64(1024+extra) || obj["reason_codes_total"] != float64(32+extra) ||
+			obj["truncated"] != (extra > 0) {
+			t.Fatalf("incorrect coverage caps or totals at extra=%d", extra)
+		}
+	}
+}
+
+func TestM3AnalysisDetections(t *testing.T) {
+	f := newDBFixture(t)
+	caseID := f.createCase("Scoped detection receipts")["id"].(string)
+	path := "/api/v1/cases/" + caseID + "/analysis-detections"
+	actor := m3RouteActor(t, f)
+	visible := m3RouteSource(t, f, caseID, actor, "visible", true)
+	hidden := m3RouteSource(t, f, caseID, actor, "hidden", false)
+	const revision = "route-scan"
+	execReachFixture(t, f, `INSERT INTO lake_detection_rules(scan_revision,engine,engine_version,rule_id,rule_version,rule_digest,
+		canonical_detector_id,authors,pack_digest,compiler_version,field_map_version)
+		VALUES ($1,'yara-x','1.25.0','fixture-file-0','1',$2,'',ARRAY['File Author'],'','',''),
+		       ($1,'yara-x','1.25.0','fixture-file-1','1',$2,'',ARRAY['File Author'],'','','')`, revision, m3TestEventID)
+	ctx := t.Context()
+	for _, item := range []ledger.EvidenceItem{visible, hidden} {
+		a, err := f.apiDB.AdmitAnalysis(ctx, analysis.WorkSpec{CaseID: caseID, EvidenceID: item.ID, Kind: analysis.KindScan,
+			Revision: revision, EstimatedBytes: item.SizeBytes})
+		if err != nil || a.State != "admitted" {
+			t.Fatalf("admit scan = %+v %v", a, err)
+		}
+		lease, err := f.db.ClaimAnalysis(ctx, analysis.KindScan, "api-scanner", analysis.Pressure{FreeBytes: 8 << 30, Healthy: true})
+		if err != nil || lease == nil || lease.EvidenceID != item.ID {
+			t.Fatalf("claim scan = %+v %v", lease, err)
+		}
+		ref := analysis.RawRef{CaseID: caseID, EvidenceID: item.ID, SHA256: item.SHA256, Size: item.SizeBytes, Format: "file", Locator: "offset:0"}
+		match := analysis.FindingMatch{RuleVersion: "1", RuleDigest: m3TestEventID,
+			Engine: analysis.EngineYARA, EngineVersion: "1.25.0", Authors: []string{"File Author"}, Ref: ref, EventID: analysis.EventID(ref)}
+		for i := range 2 {
+			match.RuleID = "fixture-file-" + strconv.Itoa(i)
+			match.FileOffsets = []analysis.FileMatchOffset{{Offset: int64(i), Length: 1}}
+			if err := f.db.AddLakeMatches(ctx, *lease, []analysis.FindingMatch{match}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.db.FinishAnalysis(ctx, *lease, analysis.Outcome{State: "covered"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, query := range []string{"limit=0", "limit=101", "limit=1&limit=2", "cursor=-1", "cursor=bad", "evidence_id=bad", "sql=bad"} {
+		assertError(t, m3RouteGet(f, path+"?"+query), http.StatusBadRequest, "invalid_query")
+	}
+	page := m3RouteOK(t, m3RouteGet(f, path+"?limit=1"))
+	cursor, _ := page["next_cursor"].(string)
+	if cursor == "" || page["truncated"] != true || len(list(t, page, "items")) != 1 {
+		t.Fatalf("missing detection page: %v", page)
+	}
+	last := m3RouteOK(t, m3RouteGet(f, path+"?limit=1&cursor="+url.QueryEscape(cursor)))
+	if last["next_cursor"] != nil || last["truncated"] != false || len(list(t, last, "items")) != 1 {
+		t.Fatalf("unexpected detection lookahead: %v", last)
+	}
+	for i, body := range []map[string]any{page, last} {
+		item := m3RouteObject(t, list(t, body, "items")[0])
+		receipt := m3RouteObject(t, list(t, item, "receipts")[0])
+		if receipt["rule_digest"] != m3TestEventID || receipt["engine"] != analysis.EngineYARA ||
+			m3RouteObject(t, receipt["ref"])["evidence_id"] != visible.ID || strings.Contains(fmt.Sprint(body), hidden.ID) ||
+			m3RouteObject(t, list(t, receipt, "file_offsets")[0])["offset"] != float64(i) ||
+			!strings.Contains(fmt.Sprint(receipt["authors"]), "File Author") || item["receipts_truncated"] != false {
+			t.Fatalf("incorrect scoped detection: %v", body)
+		}
+	}
+	assertError(t, m3RouteGet(f, path+"?evidence_id="+hidden.ID), http.StatusNotFound, "not_found")
+	m3RouteGrant(t, f, caseID, visible.ID, actor, false)
+	assertError(t, m3RouteGet(f, path+"?evidence_id="+visible.ID), http.StatusNotFound, "not_found")
+	if got := m3RouteOK(t, m3RouteGet(f, path)); len(list(t, got, "items")) != 0 || got["next_cursor"] != nil {
+		t.Fatalf("revocation exposed detections: %v", got)
+	}
+}
 
 func TestM3ProgressAndTimelineAPI(t *testing.T) {
 	f := newDBFixture(t)

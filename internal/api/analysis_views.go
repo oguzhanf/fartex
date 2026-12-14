@@ -198,13 +198,16 @@ func analysisProgressResponse(p analysis.Progress) analysisProgressView {
 }
 
 type eventCoverageView struct {
-	State          string               `json:"state"`
-	Unknown        bool                 `json:"unknown"`
-	Parsed         uint64               `json:"parsed"`
-	Fallback       uint64               `json:"fallback"`
-	Skipped        uint64               `json:"skipped"`
-	VerifiedRanges []eventCoverageRange `json:"verified_ranges"`
-	ReasonCodes    []string             `json:"reason_codes"`
+	State               string               `json:"state"`
+	Unknown             bool                 `json:"unknown"`
+	Parsed              uint64               `json:"parsed"`
+	Fallback            uint64               `json:"fallback"`
+	Skipped             uint64               `json:"skipped"`
+	VerifiedRanges      []eventCoverageRange `json:"verified_ranges"`
+	VerifiedRangesTotal int                  `json:"verified_ranges_total"`
+	ReasonCodes         []string             `json:"reason_codes"`
+	ReasonCodesTotal    int                  `json:"reason_codes_total"`
+	Truncated           bool                 `json:"truncated"`
 }
 
 type eventCoverageRange struct {
@@ -215,11 +218,17 @@ type eventCoverageRange struct {
 var eventCoverageReason = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 func eventCoverage(coverage analysis.Coverage, snap analysis.Snapshot, progress analysis.Progress) eventCoverageView {
+	return eventPageCoverage(coverage, snap.CoverageContext(analysisProgressResponse(progress).State))
+}
+
+func eventPageCoverage(coverage analysis.Coverage, context analysis.QueryCoverageContext) eventCoverageView {
 	view := eventCoverageView{
 		State: "complete", Parsed: coverage.Parsed, Fallback: coverage.Fallback, Skipped: coverage.Skipped,
-		Unknown:        coverage.Unknown || snap.Incomplete,
-		VerifiedRanges: make([]eventCoverageRange, 0, min(len(coverage.VerifiedRanges), 1024)),
-		ReasonCodes:    make([]string, 0, min(len(coverage.ReasonCodes), 32)),
+		Unknown:             coverage.Unknown || context.Incomplete,
+		VerifiedRanges:      make([]eventCoverageRange, 0, min(len(coverage.VerifiedRanges), 1024)),
+		VerifiedRangesTotal: len(coverage.VerifiedRanges),
+		ReasonCodes:         make([]string, 0, min(len(coverage.ReasonCodes), 32)),
+		ReasonCodesTotal:    len(coverage.ReasonCodes),
 	}
 	for _, scope := range coverage.VerifiedRanges[:min(len(coverage.VerifiedRanges), 1024)] {
 		view.VerifiedRanges = append(view.VerifiedRanges, eventCoverageRange{scope.FromUTC.UTC(), scope.ToUTC.UTC()})
@@ -229,15 +238,12 @@ func eventCoverage(coverage analysis.Coverage, snap analysis.Snapshot, progress 
 			view.ReasonCodes = append(view.ReasonCodes, string(reason))
 		}
 	}
+	view.Truncated = view.VerifiedRangesTotal > len(view.VerifiedRanges) || view.ReasonCodesTotal > len(view.ReasonCodes)
 	switch {
-	case len(snap.Generations) == 0:
-		view.State = analysisProgressResponse(progress).State
+	case context.EmptyState != "":
+		view.State = context.EmptyState
 		view.Unknown = true
-		if view.State == "complete" {
-			view.State = "pending"
-		}
-	case view.Unknown || coverage.Fallback > 0 || coverage.Skipped > 0 || len(view.ReasonCodes) != 0 ||
-		slices.ContainsFunc(snap.Generations, func(g analysis.QueryGeneration) bool { return g.Status == "partial" }):
+	case view.Unknown || context.Partial || coverage.Fallback > 0 || coverage.Skipped > 0 || len(view.ReasonCodes) != 0:
 		view.State = "partial"
 	}
 	return view

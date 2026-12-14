@@ -21,12 +21,127 @@ func TestM3QueryIsolation(t *testing.T) {
 }
 
 func TestM3QueryCommonWorkload(t *testing.T) {
+	t.Run("export_snapshot", checkQueryExportSnapshot)
 	t.Run("valid_empty_page_keeps_coverage", checkQueryEmptyPage)
 	t.Run("coverage_across_evidence", checkQueryCoverageAcrossEvidence)
 	t.Run("segment_prefix_ordering", checkQuerySegmentPrefix)
 	t.Run("snapshot_pagination_and_filters", checkQueryCommonWorkload)
 	if os.Getenv("FXM3_QUERY_BENCH_ROWS") != "" {
 		t.Run("seeded_DG13_workload", checkQuerySeededWorkload)
+	}
+}
+
+type exportAuthority struct{ denied string }
+
+func (a *exportAuthority) RecheckQuerySnapshot(_ context.Context, s analysis.Snapshot) error {
+	if s.ID == a.denied {
+		return ErrForbidden
+	}
+	return nil
+}
+
+func checkQueryExportSnapshot(t *testing.T) {
+	root := openQueryRoot(t)
+	lease := analysis.Lease{CaseID: "case1", EvidenceID: "evidence1", JobID: "job1", Worker: "worker1",
+		Kind: analysis.KindNormalize, Revision: "revision1", Generation: 1}
+	seg, events := sealQueryRows(t, root, lease, queryOriginal, "generation1", []queryRow{
+		{source: "one", message: "hit"}, {source: "one", message: "hit"},
+		{source: "one", message: "hit"}, {source: "one", message: "miss"},
+	})
+	want := orderedQueryIDs(events[:3]...)
+	auth := &exportAuthority{}
+	client := &Client{Broker: &Broker{
+		Authority: auth, Root: root, CursorKey: testCursorKey(),
+		Engine: testEngine(func(_ context.Context, req EngineRequest, _ []SegmentInput) ([]analysis.Event, error) {
+			if req.Query.SnapshotToken != "" || req.Query.Cursor != "" {
+				t.Error("broker token reached worker")
+			}
+			if req.TotalMatches != nil {
+				*req.TotalMatches = uint64(len(want))
+			}
+			rows := want
+			for len(rows) > 0 && req.After.ID != "" && rows[0].ID <= req.After.ID {
+				rows = rows[1:]
+			}
+			return rows[:min(len(rows), req.Query.Limit+1)], nil
+		}),
+	}}
+	snap := localSnapshot(seg)
+	q := analysis.Query{EqualField: "source_id", EqualValue: "one", Contains: "hit", IncludeUnknown: true, Limit: 1}
+	first := searchQuery(t, client, snap, q)
+	if first.TotalMatches != 3 || first.SnapshotToken == "" || first.NextCursor == "" || first.SnapshotToken == first.NextCursor {
+		t.Fatal("missing exact filtered count or separate export and paging tokens")
+	}
+	fresh := snap
+	fresh.ID, fresh.Segments = "new", nil
+	q.Cursor = first.NextCursor
+	second := searchQuery(t, client, fresh, q)
+	requireQueryEvents(t, second.Events, want[1])
+	if second.TotalMatches != 3 || second.SnapshotToken != first.SnapshotToken {
+		t.Fatal("continuation lost original filtered total or token")
+	}
+	q.Cursor, q.SnapshotToken, q.Limit = "", first.SnapshotToken, 100
+	for range 2 {
+		export := searchQuery(t, client, fresh, q)
+		requireQueryEvents(t, export.Events, want...)
+		if export.SnapshotID != snap.ID || export.TotalMatches != 3 || export.NextCursor != "" {
+			t.Fatal("export used a different snapshot")
+		}
+	}
+	for _, change := range []func(*analysis.Snapshot, *analysis.Query){
+		func(s *analysis.Snapshot, _ *analysis.Query) { s.ActorID = "other" },
+		func(s *analysis.Snapshot, _ *analysis.Query) { s.CaseID = "other" },
+		func(s *analysis.Snapshot, _ *analysis.Query) { s.ScopeRevision = "other" },
+		func(_ *analysis.Snapshot, q *analysis.Query) { q.Contains = "other" },
+		func(_ *analysis.Snapshot, q *analysis.Query) { q.SnapshotToken = first.NextCursor },
+		func(_ *analysis.Snapshot, q *analysis.Query) { q.Cursor, q.SnapshotToken = q.SnapshotToken, "" },
+	} {
+		s, altered := fresh, q
+		change(&s, &altered)
+		page, err := client.Search(t.Context(), s, altered)
+		assertClosedPage(t, page, err, ErrStaleCursor)
+	}
+	auth.denied = snap.ID
+	page, err := client.Search(t.Context(), fresh, q)
+	assertClosedPage(t, page, err, ErrStaleCursor)
+	auth.denied = ""
+	q.SnapshotToken = ""
+	single := searchQuery(t, client, snap, q)
+	if single.SnapshotToken == "" || single.NextCursor != "" {
+		t.Fatal("single page requires an export token")
+	}
+	q.SnapshotToken = single.SnapshotToken
+	requireQueryEvents(t, searchQuery(t, client, fresh, q).Events, want...)
+	client.Broker.Engine = testEngine(func(_ context.Context, req EngineRequest, _ []SegmentInput) ([]analysis.Event, error) {
+		if req.TotalMatches != nil {
+			*req.TotalMatches = uint64(seg.Rows) + 1
+		}
+		return want[:2], nil
+	})
+	q.SnapshotToken, q.Limit = "", 1
+	page, err = client.Search(t.Context(), snap, q)
+	assertClosedPage(t, page, err, ErrUnavailable)
+}
+
+func TestM3QueryDetailDoesNotPin(t *testing.T) {
+	root := openQueryRoot(t)
+	seg, events := sealLocalQueryRows(t, root)
+	snap := localSnapshot(seg)
+	client := &Client{Broker: &Broker{
+		Authority: testAuthority{}, Root: root, CursorKey: testCursorKey(),
+		Engine: testEngine(func(context.Context, EngineRequest, []SegmentInput) ([]analysis.Event, error) {
+			return events, nil
+		}),
+	}}
+	if _, err := client.GetEvent(t.Context(), snap, events[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.Broker.cursors) != 0 {
+		t.Fatal("detail lookup consumed a cursor slot")
+	}
+	q := analysis.Query{IncludeUnknown: true, EqualField: "event_id", EqualValue: events[0].ID, Limit: 1}
+	if page := searchQuery(t, client, snap, q); page.SnapshotToken == "" || page.TotalMatches != 1 {
+		t.Fatal("public event ID search lost its snapshot or count")
 	}
 }
 
@@ -245,7 +360,7 @@ func checkQueryEmptyPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorized empty query failed: %v", err)
 	}
-	if len(page.Events) != 0 || page.NextCursor != "" || page.SnapshotID != snap.ID ||
+	if len(page.Events) != 0 || page.NextCursor != "" || page.SnapshotID != snap.ID || page.TotalMatches != 0 || page.SnapshotToken == "" ||
 		page.Coverage.Parsed != 1 || !page.Coverage.Unknown ||
 		!reflect.DeepEqual(page.Coverage.ReasonCodes, []analysis.CoverageReason{analysis.CoverageSourceGap}) {
 		t.Errorf("authorized empty result lost snapshot or coverage: %+v", page)
@@ -271,7 +386,7 @@ func assertClosedPage(t *testing.T, page analysis.QueryPage, err, want error) {
 	if !errors.Is(err, want) {
 		t.Errorf("query error = %v, want %v", err, want)
 	}
-	if len(page.Events) != 0 || page.NextCursor != "" || page.SnapshotID != "" || page.Coverage.Unknown ||
+	if len(page.Events) != 0 || page.NextCursor != "" || page.SnapshotID != "" || page.Coverage.Unknown || page.SnapshotToken != "" || page.TotalMatches != 0 ||
 		page.Coverage.Parsed != 0 || page.Coverage.Fallback != 0 || page.Coverage.Skipped != 0 ||
 		len(page.Coverage.ReasonCodes) != 0 || len(page.Coverage.VerifiedRanges) != 0 {
 		t.Error("failed request exposed page data")

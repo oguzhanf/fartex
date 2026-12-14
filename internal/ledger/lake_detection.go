@@ -19,6 +19,53 @@ type LakeOccurrenceLink struct {
 	FindingID    string
 }
 
+type CaseLakeOccurrence struct {
+	LakeOccurrenceLink
+	EvidenceID string
+}
+
+// FindCaseLakeOccurrences merges authorized per-source keysets. File detections
+// need no active Parquet generation, so a query snapshot cannot enumerate them.
+// Cap contributing sources before expanding their bounded discovery pages.
+func (db *DB) FindCaseLakeOccurrences(ctx context.Context, caseID, actorID string, after int64, limit int) ([]CaseLakeOccurrence, int64, error) {
+	if !ValidID(caseID) || !ValidID(actorID) {
+		return nil, 0, ErrNotFound
+	}
+	if after < 0 || limit < 1 || limit > maxLakeDiscoveryPage {
+		return nil, 0, errors.New("invalid lake occurrence page")
+	}
+	var payload []byte
+	err := db.QueryRow(ctx, `
+		WITH sources AS MATERIALIZED (
+			SELECT e.id, scoped.links
+			FROM evidence e
+			CROSS JOIN LATERAL (SELECT lake_find_occurrences(e.case_id,e.id,$2,$3,$4) AS links OFFSET 0) scoped
+			WHERE e.case_id=$1 AND jsonb_array_length(scoped.links)>0
+			LIMIT $5
+		), page AS (
+			SELECT s.id, link, (link->>'OccurrenceID')::bigint AS occurrence
+			FROM sources s CROSS JOIN LATERAL jsonb_array_elements(s.links) AS link
+			ORDER BY occurrence LIMIT $6
+		)
+		SELECT CASE WHEN (SELECT count(*) FROM sources)<$5 THEN
+			COALESCE(jsonb_agg(link || jsonb_build_object('EvidenceID',id) ORDER BY occurrence),'[]'::jsonb)
+		END FROM page`, caseID, actorID, after, limit, analysis.MaxQuerySegments+1, limit+1).Scan(&payload)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(payload) == 0 {
+		return nil, 0, analysis.ErrQueryLimit
+	}
+	var links []CaseLakeOccurrence
+	if err := json.Unmarshal(payload, &links); err != nil {
+		return nil, 0, err
+	}
+	if len(links) > limit {
+		return links[:limit], links[limit-1].OccurrenceID, nil
+	}
+	return links, 0, nil
+}
+
 // LakeMatchReceipt records one engine's observation of an exact custody location.
 // A shared occurrence means reviewed equivalence. It does not count as independent corroboration.
 type LakeMatchReceipt struct {

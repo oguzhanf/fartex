@@ -38,10 +38,11 @@ type wireRequest struct {
 }
 
 type wireReply struct {
-	Events    []analysis.Event
-	Code      string
-	SegmentID string
-	Rule      *ruleScanResult `json:",omitempty"`
+	Events       []analysis.Event
+	Code         string
+	SegmentID    string
+	Rule         *ruleScanResult `json:",omitempty"`
+	TotalMatches *uint64         `json:",omitempty"`
 }
 
 type segmentFailure struct{ id string }
@@ -240,7 +241,8 @@ func validateWireRequest(w wireRequest) error {
 	if err := q.Validate(); err != nil {
 		return err
 	}
-	if q.Cursor != "" || q.Limit <= 0 || w.Request.CaseID == "" || len(w.Request.CaseID) > 64 ||
+	if q.Cursor != "" || q.SnapshotToken != "" || q.Limit <= 0 || w.Request.CaseID == "" || len(w.Request.CaseID) > 64 ||
+		w.Request.TotalMatches != nil && (after.ID != "" || w.Request.Rule != nil || *w.Request.TotalMatches != 0) ||
 		after.ID != "" && !validEventID(after.ID) || after.UTC != nil &&
 		(after.ID == "" || after.UTC.UTC().Year() < 1 || after.UTC.UTC().Year() > 9999) {
 		return ErrQuery
@@ -328,6 +330,12 @@ func (r wireReply) engineResult(req EngineRequest) ([]analysis.Event, error) {
 	if err != nil {
 		return nil, err
 	}
+	if (req.TotalMatches == nil) != (r.TotalMatches == nil) {
+		return nil, ErrUnavailable
+	}
+	if req.TotalMatches != nil {
+		*req.TotalMatches = *r.TotalMatches
+	}
 	if req.Rule != nil && req.ruleResult != nil && r.Rule != nil &&
 		len(r.Rule.Counts) <= analysis.MaxQuerySegments && len(r.Rule.Segments) <= req.Query.Limit {
 		*req.ruleResult = *r.Rule
@@ -348,6 +356,7 @@ func stagedReply(ctx context.Context, dir string, wire wireRequest, scan StagedS
 	reply := makeReply(events, err)
 	if err == nil {
 		reply.Rule = wire.Request.ruleResult
+		reply.TotalMatches = wire.Request.TotalMatches
 	}
 	return reply
 }

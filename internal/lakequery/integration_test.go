@@ -711,6 +711,9 @@ func checkQuerySegmentPrefix(t *testing.T) {
 			for i, event := range want {
 				page := searchQuery(t, client, snap, q)
 				requireQueryEvents(t, page.Events, event)
+				if page.TotalMatches != uint64(len(want)) {
+					t.Fatalf("page %d got %d matches across segments, want %d", i, page.TotalMatches, len(want))
+				}
 				if (page.NextCursor != "") != (i < len(want)-1) {
 					t.Fatalf("unexpected pagination boundary at row %d of %d", i+1, len(want))
 				}
@@ -853,6 +856,9 @@ func checkQueryCommonWorkload(t *testing.T) {
 	q.Limit = 1
 	first := searchQuery(t, client, snap, q)
 	requireQueryEvents(t, first.Events, want[0])
+	if first.TotalMatches != uint64(len(want)) || first.SnapshotToken == "" {
+		t.Fatalf("got %d time-filtered matches, want %d and an export token", first.TotalMatches, len(want))
+	}
 	if first.NextCursor == "" {
 		t.Fatal("first page has no cursor")
 	}
@@ -867,6 +873,9 @@ func checkQueryCommonWorkload(t *testing.T) {
 	if snap.ID == fresh.ID || len(fresh.Segments) != 2 {
 		t.Fatal("fresh snapshot did not pick up the concurrent append")
 	}
+	export := q
+	export.Limit, export.SnapshotToken = 20, first.SnapshotToken
+	requireQueryEvents(t, searchQuery(t, client, fresh, export).Events, want...)
 
 	page = first
 	for i := 1; i < len(want); i++ {
@@ -876,6 +885,9 @@ func checkQueryCommonWorkload(t *testing.T) {
 		q.Cursor = page.NextCursor
 		page = searchQuery(t, client, fresh, q)
 		requireQueryEvents(t, page.Events, want[i])
+		if page.TotalMatches != first.TotalMatches || page.SnapshotToken != first.SnapshotToken {
+			t.Fatalf("page %d changed total or export token", i)
+		}
 		if page.SnapshotID != first.SnapshotID || !reflect.DeepEqual(page.Coverage, first.Coverage) {
 			t.Errorf("page %d changed snapshot or coverage after append", i)
 		}
@@ -976,7 +988,7 @@ func checkQuerySeededWorkload(t *testing.T) {
 								elapsed, run+1, repeats, total, probe.matches, err)
 						}
 						samples = append(samples, elapsed)
-						if len(page.Events) != pageSize || page.NextCursor == "" || page.SnapshotID != snap.ID {
+						if len(page.Events) != pageSize || page.NextCursor == "" || page.SnapshotID != snap.ID || page.TotalMatches != uint64(probe.matches) {
 							t.Fatalf("DG-13 page returned %d rows, cursor present %t, expected %d total matches",
 								len(page.Events), page.NextCursor != "", probe.matches)
 						}

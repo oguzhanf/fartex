@@ -88,16 +88,33 @@ describe("analysis chronology and coverage", () => {
   });
 
   it("calls an empty page confirmed only with complete, known coverage", () => {
-    const base = { state: "complete" as const, unknown: false, parsed: 0, fallback: 0, skipped: 0, verified_ranges: [], reason_codes: [] };
+    const base = { state: "complete" as const, unknown: false, parsed: 0, fallback: 0, skipped: 0, verified_ranges: [], reason_codes: [],
+      verified_ranges_total: 0, reason_codes_total: 0, truncated: false };
     const html = (coverage: typeof base | (Omit<typeof base, "state"> & { state: "partial" | "pending" | "unavailable" })) =>
-      renderToStaticMarkup(createElement(CoverageStatus, { coverage, empty: true, more: false, count: 0 }));
+      renderToStaticMarkup(createElement(CoverageStatus, { coverage, empty: true, more: false, count: 0, total: 0 }));
     expect(html(base)).toContain("No matching events");
     for (const coverage of [{ ...base, unknown: true }, { ...base, state: "partial" }, { ...base, state: "pending" }, { ...base, state: "unavailable" }] as const) {
       expect(html(coverage)).not.toContain("No matching events");
       expect(html(coverage)).toContain("Empty result unconfirmed");
     }
-    expect(renderToStaticMarkup(createElement(CoverageStatus, { coverage: base, count: 100, more: true })))
-      .toContain("100 events loaded · More available");
+    expect(renderToStaticMarkup(createElement(CoverageStatus, { coverage: base, count: 100, total: 201, more: true })))
+      .toContain("100 of 201 events loaded · More available");
+  });
+
+  it("distinguishes coverage truncation from the portal cap without guessing from list lengths", () => {
+    const coverage = { state: "partial" as const, unknown: true, parsed: 0, fallback: 0, skipped: 0,
+      verified_ranges: Array(1024).fill({ from_utc: "", to_utc: "" }), verified_ranges_total: 1024,
+      reason_codes: ["source_gap"], reason_codes_total: 1, truncated: false };
+    const full = renderToStaticMarkup(createElement(CoverageStatus, { coverage, count: 1, total: 1, more: false }));
+    expect(full).not.toContain("truncated");
+    const capped = renderToStaticMarkup(createElement(CoverageStatus, {
+      coverage: { ...coverage, verified_ranges_total: 1200, reason_codes_total: 8, truncated: true },
+      count: 2000, total: 2300, more: false, capped: true,
+    }));
+    expect(capped).toContain("2000 of 2300 events loaded · Results truncated at the portal limit");
+    expect(capped).toContain("1024 of 1200 verified ranges");
+    expect(capped).toContain("1 of 8 reason codes");
+    expect(capped).toContain("Coverage details truncated");
   });
 
   it("renders the hostile corpus in event fields, keys, clock metadata, locators and references as inert text", () => {

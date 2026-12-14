@@ -33,9 +33,17 @@ type Query struct {
 	EqualField, EqualValue, Contains string
 	Limit                            int
 	Cursor                           string
+	// SnapshotToken restarts an authorized search at its first row.
+	SnapshotToken string
+	// The API supplies the progress state for a search before first publication.
+	// This display hint is local to the broker and never part of the filter.
+	EmptyCoverageState string `json:"-"`
 }
 
 func (q Query) Validate() error {
+	if q.Cursor != "" && q.SnapshotToken != "" {
+		return ErrInvalidQuery
+	}
 	switch q.EqualField {
 	case "", "source_id", "event_id", "evidence_id", "source_format", "mapping_version", "parser_version", "schema_version":
 	default:
@@ -67,10 +75,20 @@ func (q Query) Validate() error {
 }
 
 type QueryPage struct {
-	Events     []Event
-	NextCursor string
-	Coverage   Coverage
-	SnapshotID string
+	Events        []Event
+	NextCursor    string
+	Coverage      Coverage
+	SnapshotID    string
+	SnapshotToken string
+	TotalMatches  uint64
+	// CoverageContext comes from the original search, even on replay.
+	CoverageContext QueryCoverageContext `json:"-"`
+}
+
+type QueryCoverageContext struct {
+	Incomplete bool
+	Partial    bool
+	EmptyState string
 }
 
 // QueryGeneration pins an active generation, including generations with
@@ -88,4 +106,21 @@ type Snapshot struct {
 	Segments                           []Segment
 	Coverage                           Coverage
 	Incomplete                         bool
+}
+
+func (s Snapshot) CoverageContext(emptyState string) QueryCoverageContext {
+	c := QueryCoverageContext{Incomplete: s.Incomplete}
+	if len(s.Generations) == 0 {
+		c.EmptyState = emptyState
+		if c.EmptyState == "" || c.EmptyState == "complete" {
+			c.EmptyState = "pending"
+		}
+	}
+	for _, g := range s.Generations {
+		if g.Status == "partial" {
+			c.Partial = true
+			break
+		}
+	}
+	return c
 }

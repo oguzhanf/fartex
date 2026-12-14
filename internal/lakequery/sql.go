@@ -37,11 +37,13 @@ const selectEventSQL = `
 		epoch_us(observed_at), observed_at_submicro_ns, epoch_us(ingested_at), ingested_at_submicro_ns,
 		precision_ns, fields_json, ocsf_json`
 
-const searchSQL = `
+const searchSourceSQL = `
 	WITH source AS (
 		SELECT *, earliest_utc IS NOT NULL AND latest_utc IS NOT NULL AS has_bounds
 		FROM read_parquet(string_split($1::VARCHAR, chr(10)), filename = true, hive_partitioning = false)
-	)` + selectEventSQL + `
+	)`
+
+const searchFilterSQL = `
 	FROM source
 	WHERE case_id = $2::VARCHAR
 	AND (($3::BOOLEAN AND NOT has_bounds)
@@ -60,7 +62,11 @@ const searchSQL = `
 		WHEN 'parser_version' THEN parser_version = $9::VARCHAR
 		WHEN 'schema_version' THEN schema_version = $9::VARCHAR
 		ELSE false END
-	AND ($10::VARCHAR = '' OR (contains(fields_json, $10::VARCHAR) AND regexp_matches(fields_json, $11::VARCHAR)))
+	AND ($10::VARCHAR = '' OR (contains(fields_json, $10::VARCHAR) AND regexp_matches(fields_json, $11::VARCHAR)))`
+
+const countMatchesSQL = searchSourceSQL + " SELECT count(*)" + searchFilterSQL
+
+const searchSQL = searchSourceSQL + selectEventSQL + searchFilterSQL + `
 	AND ($12::VARCHAR = ''
 		OR (NOT has_bounds AND ($13::BIGINT IS NOT NULL OR event_id > $12::VARCHAR))
 		OR (has_bounds AND $13::BIGINT IS NOT NULL AND (
@@ -150,16 +156,31 @@ func (r SQLRunner) Search(ctx context.Context, dir string, req EngineRequest, se
 	if rows.Err() != nil {
 		return nil, ErrUnavailable
 	}
+	if req.TotalMatches != nil {
+		*req.TotalMatches = uint64(len(results))
+		// Only a lookahead row leaves the exact count unknown. Aggregate
+		// over the same verified stage without materializing more events.
+		if len(results) > req.Query.Limit {
+			if err := conn.QueryRowContext(ctx, countMatchesSQL, filterArgs(req, list)...).Scan(req.TotalMatches); err != nil {
+				return nil, ErrUnavailable
+			}
+		}
+	}
 	return results, nil
 }
 
-func searchRows(ctx context.Context, conn *sql.Conn, req EngineRequest, list string) (*sql.Rows, error) {
+func filterArgs(req EngineRequest, list string) []any {
 	from, fromNS := instantParts(req.Query.From)
 	to, toNS := instantParts(req.Query.To)
-	after, afterNS := instantParts(req.After.UTC)
 	literal, pattern := messagePattern(req.Query.Contains)
-	rows, err := conn.QueryContext(ctx, searchSQL, list, req.CaseID, req.Query.IncludeUnknown, from, fromNS, to, toNS,
-		req.Query.EqualField, req.Query.EqualValue, literal, pattern, req.After.ID, after, afterNS, int64(req.Query.Limit+1))
+	return []any{list, req.CaseID, req.Query.IncludeUnknown, from, fromNS, to, toNS,
+		req.Query.EqualField, req.Query.EqualValue, literal, pattern}
+}
+
+func searchRows(ctx context.Context, conn *sql.Conn, req EngineRequest, list string) (*sql.Rows, error) {
+	after, afterNS := instantParts(req.After.UTC)
+	args := append(filterArgs(req, list), req.After.ID, after, afterNS, int64(req.Query.Limit+1))
+	rows, err := conn.QueryContext(ctx, searchSQL, args...)
 	if err != nil {
 		return nil, ErrUnavailable
 	}

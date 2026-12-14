@@ -281,7 +281,15 @@ func (b *ruleBinder) predicate(plan analysis.RulePlan) string {
 }
 
 func (b *ruleBinder) test(i analysis.RuleInstruction) string {
-	token := `(?:^\{|,)"` + regexp.QuoteMeta(jsonStringInterior(i.Field.Key)) + `":("` + ruleJSONChar + `*"|null)(?:,|\}$)`
+	key := `(?:^\{|,)"` + regexp.QuoteMeta(jsonStringInterior(i.Field.Key)) + `":`
+	if i.Field.Type == analysis.RuleString && i.Op != analysis.RuleExists && i.Op != analysis.RuleMissing {
+		// Match a complete member in one pass. Only the value can fold case,
+		// and wildcard atoms consume entire JSON escapes without crossing keys.
+		value := analysis.RuleStringFragment(i, ruleJSONChar, jsonStringInterior)
+		pattern := key + `"` + value + `"(?:,|\}$)`
+		return "regexp_matches(fields_json, " + b.bind(pattern) + "::VARCHAR)"
+	}
+	token := key + `("` + ruleJSONChar + `*"|null)(?:,|\}$)`
 	field := "regexp_extract(fields_json, " + b.bind(token) + "::VARCHAR, 1)"
 	switch i.Op {
 	case analysis.RuleMissing:
@@ -292,11 +300,6 @@ func (b *ruleBinder) test(i analysis.RuleInstruction) string {
 			comparison = " <> ''"
 		}
 		return "(" + field + comparison + ")"
-	}
-	if i.Field.Type == analysis.RuleString {
-		inside := "regexp_extract(" + field + `, '^"(.*)"$', 1, 's')`
-		pattern := analysis.RuleStringPattern(i, ruleJSONChar, jsonStringInterior)
-		return "(starts_with(" + field + ", '\"') AND regexp_full_match(" + inside + ", " + b.bind(pattern) + "::VARCHAR))"
 	}
 	width := "BIGINT"
 	if i.Field.Type == analysis.RuleInt32 {
