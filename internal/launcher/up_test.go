@@ -19,6 +19,7 @@ const healthyServices = `{"Service":"ledger","State":"running","Health":"healthy
 {"Service":"detect","State":"running","Health":"healthy"}
 {"Service":"gateway","State":"running","Health":"healthy"}
 {"Service":"agents","State":"running","Health":"healthy"}
+{"Service":"connectors","State":"running","Health":"healthy"}
 {"Service":"api","State":"running","Health":"healthy","Publishers":[{"URL":"127.0.0.1","TargetPort":7780,"PublishedPort":7780,"Protocol":"tcp"}]}`
 
 type fakeRunner struct {

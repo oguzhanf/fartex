@@ -118,8 +118,8 @@ func shareSecret(file *os.File) error {
 	return file.Chmod(0444)
 }
 
-// Compose preserves the permissions of file-backed secrets. Only the API has
-// the key mount and the supplemental group needed to open its 0440 file.
+// Compose preserves file permissions. The API, migrator and connectors get
+// the supplemental group and only their individual file mounts.
 func protectReachApprovalKey(file *os.File) error {
 	if err := file.Chown(-1, os.Getegid()); err != nil {
 		return err

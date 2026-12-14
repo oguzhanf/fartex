@@ -43,7 +43,7 @@ func (l *Launcher) cmdUninstall(ctx context.Context, args []string) int {
 // open the data again.
 var dataFiles = []string{"secrets.env", "state.json", stateCreationFile, secretsDirName, modelDirName, modelStatusDirName, "backups"}
 
-var uninstallFiles = []string{"kit.yaml", podmanFile, ownershipFile, "compose.env", endpointFile, modelFile, "answers.json", installJournalName, updateJournalName, analysisFile, analysisPodmanFile}
+var uninstallFiles = []string{"kit.yaml", podmanFile, ownershipFile, "compose.env", endpointFile, modelFile, "answers.json", installJournalName, updateJournalName, connectorsFile, analysisFile, analysisPodmanFile}
 
 func (l *Launcher) uninstall(ctx context.Context, home string, o uninstallOptions) int {
 	if !dirExists(home) {

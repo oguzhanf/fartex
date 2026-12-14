@@ -31,7 +31,8 @@ func TestKitGivesEachServiceOnlyItsOwnPasswordFile(t *testing.T) {
 	services := root.get("services")
 	expected := map[string]string{
 		"ledger":         "db_owner",
-		"ledger-init":    "db_agents,db_api,db_collector,db_detect,db_owner",
+		"ledger-init":    "db_agents,db_api,db_collector,db_connectors,db_custody,db_detect,db_owner",
+		"connectors":     "broker_key,custody_seed,db_connectors,db_custody,reach_approval_key",
 		"gateway":        "gateway_key",
 		"agents":         "db_agents,gateway_key",
 		"api":            "db_api,reach_approval_key",
@@ -52,10 +53,10 @@ func TestKitGivesEachServiceOnlyItsOwnPasswordFile(t *testing.T) {
 	}
 	// The files come from the state directory and the names are the file names.
 	secrets := root.get("secrets")
-	if secrets == nil || len(secrets.keys) != 7 {
-		t.Fatalf("the kit must declare seven secrets: %+v", secrets)
+	if secrets == nil || len(secrets.keys) != 11 {
+		t.Fatalf("the kit must declare eleven secrets: %+v", secrets)
 	}
-	for _, name := range []string{"db_owner", "db_api", "db_collector", "db_detect", "db_agents", "gateway_key", "reach_approval_key"} {
+	for _, name := range []string{"db_owner", "db_api", "db_collector", "db_detect", "db_agents", "gateway_key", "reach_approval_key", "db_connectors", "db_custody", "broker_key", "custody_seed"} {
 		if file := secrets.get(name, "file"); file == nil || file.scalar != "./secrets/"+name {
 			t.Errorf("secret %s comes from %+v, want ./secrets/%s", name, file, name)
 		}
@@ -163,7 +164,7 @@ func TestKitLedgerInitMigratesBeforeTheServicesStart(t *testing.T) {
 
 func TestKitLongRunningServicesRestartHaveAnInitAndLimitProcesses(t *testing.T) {
 	services := kitServices(t)
-	pids := map[string]string{"ledger": "512", "velociraptor": "512", "api": "256", "collector": "256", "detect": "256", "gateway": "128", "agents": "128"}
+	pids := map[string]string{"ledger": "512", "velociraptor": "512", "api": "256", "collector": "256", "detect": "256", "gateway": "128", "agents": "128", "connectors": "128"}
 	for name, want := range pids {
 		service := services.get(name)
 		if restart := service.get("restart"); restart == nil || restart.scalar != "unless-stopped" {
@@ -197,6 +198,7 @@ func TestKitEveryTmpfsHasASizeAndIsNoexecNosuidNodev(t *testing.T) {
 		"detect":         "/scratch=1152m,/tmp=16m",
 		"gateway":        "/run/private=1m,/tmp=8m",
 		"agents":         "/run/private=1m,/tmp=8m",
+		"connectors":     "/run/private=1m",
 	}
 	found := 0
 	for _, name := range services.keys {
@@ -230,8 +232,8 @@ func TestKitEveryTmpfsHasASizeAndIsNoexecNosuidNodev(t *testing.T) {
 			t.Errorf("%s: tmpfs = %v, want %s", name, got, want)
 		}
 	}
-	if found != 11 {
-		t.Errorf("the kit has %d tmpfs mounts, want 11", found)
+	if found != 12 {
+		t.Errorf("the kit has %d tmpfs mounts, want 12", found)
 	}
 }
 

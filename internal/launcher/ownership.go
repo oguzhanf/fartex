@@ -26,7 +26,7 @@ func ownershipOverlay(id string) string {
 		}
 	}
 	labels("services", slices.Concat(serviceNames[:], initServices[:]))
-	labels("networks", []string{"default", "detect", "agents_db", "gateway_net"})
+	labels("networks", []string{"default", "detect", "agents_db", "gateway_net", "connectors_db"})
 	labels("volumes", fartexVolumes)
 	return out.String()
 }

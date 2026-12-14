@@ -151,7 +151,7 @@ func TestInstallationFromBeforeTheRolesIsUpgradedWithoutLosingAnything(t *testin
 	// A second save changes no secret.
 	before := secretsSnapshot(t, home)
 	again, err := loadInstallation(home)
-	if err != nil || len(again.roleSecrets) != 5 {
+	if err != nil || len(again.roleSecrets) != len(roleSecretNames) {
 		t.Fatalf("reload: %v, %d role secrets", err, len(again.roleSecrets))
 	}
 	if _, err := saveInstallation(home, again, 7791, "0.9.2", endpointRequest{}); err != nil {

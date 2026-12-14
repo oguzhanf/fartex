@@ -380,12 +380,16 @@ func (options upOptions) changesEndpoint(inst installation) bool {
 }
 
 func allHealthy(services map[string]serviceStatus) bool {
+	return kitHealthy(services, serviceNames[:])
+}
+
+func kitHealthy(services map[string]serviceStatus, required []string) bool {
 	for _, name := range initServices {
 		if init, present := services[name]; present && !init.finished() {
 			return false
 		}
 	}
-	for _, service := range serviceNames {
+	for _, service := range required {
 		if !services[service].healthy() {
 			return false
 		}
@@ -394,6 +398,10 @@ func allHealthy(services map[string]serviceStatus) bool {
 }
 
 func (l *Launcher) checkImage(ctx context.Context, inst installation) bool {
+	return l.checkKitImages(ctx, inst, true)
+}
+
+func (l *Launcher) checkKitImages(ctx context.Context, inst installation, withConnectors bool) bool {
 	api := apiImage + version.Version
 	collector := collectorImage + version.Version
 	detect := detectImage + version.Version
@@ -424,9 +432,13 @@ func (l *Launcher) checkImage(ctx context.Context, inst installation) bool {
 		{detect, "detect"},
 		{gateway, "gateway"},
 		{agents, "agents"},
+		{connectorsImage + strings.TrimPrefix(api, apiImage), "connectors"},
 	}
 	ok := true
 	for i, image := range images {
+		if image.dockerfile == "connectors" && !withConnectors {
+			continue
+		}
 		var expected, manifest string
 		if inst.state != nil {
 			expected = inst.state.ImageConfigs[i]
@@ -463,8 +475,8 @@ func (l *Launcher) checkImage(ctx context.Context, inst installation) bool {
 }
 
 type imagePins struct {
-	configs           [5]string
-	manifests         [5]string
+	configs           [6]string
+	manifests         [6]string
 	analysisConfigs   [3]string
 	analysisManifests [3]string
 }
@@ -513,6 +525,11 @@ func (l *Launcher) checkResources(ctx context.Context, home string, inst install
 		{"volume", "fartex-vr-data"},
 		{"volume", "fartex-collector-keys"},
 		{"volume", "fartex-vr-client"},
+		{"volume", "fartex-broker"},
+		{"volume", "fartex-collected"},
+		{"volume", "fartex-restricted"},
+		{"volume", "fartex-import"},
+		{"network", "fartex_connectors"},
 		{"network", "fartex_default"},
 		{"network", "fartex_detect"},
 		{"network", "fartex_agents"},
@@ -554,6 +571,7 @@ func (l *Launcher) showComposeError(stderr string, secrets []string) {
 }
 
 func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (bool, string) {
+	required := installedServices(home)
 	stopProbes := l.watchPodmanHealth(ctx, home)
 	defer stopProbes()
 	ticker := time.NewTicker(pollInterval)
@@ -582,7 +600,7 @@ func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (b
 					fmt.Fprintf(l.out, "Waiting for the %s service to finish.\n", name)
 				}
 			}
-			for _, service := range serviceNames {
+			for _, service := range required {
 				if services[service].failed() {
 					return false, service
 				}
@@ -595,7 +613,7 @@ func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (b
 					fmt.Fprintf(l.out, "Waiting for the %s service to become healthy.\n", service)
 				}
 			}
-			if allHealthy(services) && services["api"].publishedPort() == port && l.ready(ctx, url) {
+			if kitHealthy(services, required) && services["api"].publishedPort() == port && l.ready(ctx, url) {
 				return true, ""
 			}
 		}
@@ -611,7 +629,7 @@ func (l *Launcher) waitReady(ctx context.Context, home, url string, port int) (b
 				return false, name
 			}
 		}
-		for _, service := range serviceNames {
+		for _, service := range required {
 			if !latest[service].healthy() {
 				return false, service
 			}

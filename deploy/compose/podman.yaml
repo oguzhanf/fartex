@@ -4,7 +4,7 @@
 # It makes two changes. Both are about tmpfs mounts, and nothing else.
 #
 # 1. The owner of the private scratch folders. kit.yaml gives the private scratch
-#    folders of three services to the service user with the tmpfs options uid=65532
+#    folders to the service user with the tmpfs options uid=65532
 #    and gid=65532 (and mode 0700). Podman refuses those two options ("unknown mount
 #    option": Podman 4.9, 5.4 and 6.2 were all tried). Podman has its own option for
 #    the same thing: U. A tmpfs with U is owned by the user and group of the
@@ -31,6 +31,10 @@
 # user: line of kit.yaml or the USER of the image), so the result is the same; the test
 # lanes check it.
 services:
+  connectors:
+    tmpfs:
+      - /run/private:size=1m,U,mode=0700,noexec,nosuid,nodev
+      - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev
   ledger:
     tmpfs:
       - /run/secrets:size=64k,mode=0555,noexec,nosuid,nodev

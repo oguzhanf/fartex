@@ -49,11 +49,13 @@ type backupMeta struct {
 }
 
 const (
-	partLedger   = "ledger.dump"
-	partEvidence = "evidence.tar"
-	partLake     = "lake.tar"
-	partConfig   = "config.tar"
-	partSecrets  = "secrets.enc"
+	partLedger     = "ledger.dump"
+	partEvidence   = "evidence.tar"
+	partCollected  = "collected.tar"
+	partRestricted = "restricted.tar"
+	partLake       = "lake.tar"
+	partConfig     = "config.tar"
+	partSecrets    = "secrets.enc"
 )
 
 // configFiles are the files of the state folder that hold no secret and that a
@@ -226,6 +228,23 @@ func (l *Launcher) createBackup(ctx context.Context, home string, inst installat
 	}); err != nil {
 		return err
 	}
+	if inst.state.Images.Connectors != "" {
+		for _, store := range custodyStores {
+			if err := add(store.part, func(w io.Writer) error {
+				r := l.streamCommand(ctx, nil, w, store.toolArgs(inst, true, "bash", "-e", "-o", "pipefail", "-c",
+					"cd /data/"+store.name+"; find "+store.prefix+"sha256 -type f -print0 | tar -cf - --null --no-recursion --verbatim-files-from --hard-dereference -T -")...)
+				if !r.ok() {
+					return errors.New("the " + store.name + " originals could not be copied")
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := validateCustodyFile(filepath.Join(work, store.part), store.prefix); err != nil {
+				return err
+			}
+		}
+	}
 	if inst.roleSecrets[analysisSecretNames[0]] != "" && l.hasLakeVolume(ctx) {
 		if err := add(partLake, func(w io.Writer) error {
 			r := l.streamCommand(ctx, nil, w, lakeToolArgs(inst, true, "bash", "-e", "-o", "pipefail", "-c",
@@ -353,6 +372,11 @@ func writeSecretsTar(w io.Writer, home string) error {
 	names := []string{"secrets.env"}
 	entries, _ := os.ReadDir(filepath.Join(home, secretsDirName))
 	for _, e := range entries {
+		// Source credentials stay in the broker volume. Its unlock key and
+		// the private signing seed require independent operator recovery.
+		if e.Name() == "broker_key" || e.Name() == "custody_seed" {
+			continue
+		}
 		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 			names = append(names, filepath.Join(secretsDirName, e.Name()))
 		}
@@ -507,6 +531,7 @@ func validBackupManifest(meta backupMeta) bool {
 		want[partSecrets] = 16 << 20
 	}
 	want[partLake] = (64 << 30) + (1 << 30)
+	want[partCollected], want[partRestricted] = want[partEvidence], want[partEvidence]
 	for _, part := range meta.Parts {
 		cap, ok := want[part.Name]
 		if !ok || part.Size < 0 || part.Size > cap || !validSHA256(part.SHA256) {
@@ -515,6 +540,10 @@ func validBackupManifest(meta backupMeta) bool {
 		delete(want, part.Name)
 	}
 	delete(want, partLake)
+	if want[partCollected] != 0 && want[partRestricted] != 0 {
+		delete(want, partCollected)
+		delete(want, partRestricted)
+	}
 	return len(want) == 0
 }
 

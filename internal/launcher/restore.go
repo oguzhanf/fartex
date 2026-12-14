@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/oguzhanf/fartex/internal/evidence"
 )
 
 const restoreUsage = "Usage: fartex restore FILE [--yes] [--verify-only] [--passphrase-file FILE] [--secrets-to DIR] [--allow-unauthenticated]"
@@ -98,6 +100,10 @@ func (l *Launcher) cmdRestore(ctx context.Context, args []string) int {
 		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
 		return 1
 	}
+	if err := validateCustodyArchives(parts, &inst); err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
+		return 1
+	}
 	installed := strings.TrimPrefix(inst.state.Images.API, apiImage)
 	if meta.Version != installed {
 		fmt.Fprintf(l.out, "The backup is from Fartex %s, but Fartex %s is installed here. A backup can be restored only into the same version. Install that version (or restore, then update). Nothing was changed.\n", meta.Version, installed)
@@ -163,6 +169,10 @@ func (l *Launcher) verifyBackupCommand(home, file, secretsTo string, options bac
 		fmt.Fprintf(l.out, "The backup was refused: %s.\n", err)
 		return 1
 	}
+	if err := validateCustodyArchives(parts, nil); err != nil {
+		fmt.Fprintf(l.out, "The backup was refused: %s.\n", err)
+		return 1
+	}
 	fmt.Fprintf(l.out, "The backup is valid. It was made %s by Fartex %s, and holds %d parts.\n", meta.Created.Format(time.RFC3339), meta.Version, len(meta.Parts))
 	if secretsTo == "" {
 		return 0
@@ -223,6 +233,8 @@ func extractSecrets(plain []byte, dir string) error {
 		}
 		if clean == filepath.Join(secretsDirName, reachApprovalSecret) {
 			err = protectReachApprovalKey(file)
+		} else if clean == filepath.Join(secretsDirName, "db_connectors") || clean == filepath.Join(secretsDirName, "db_custody") {
+			err = protectContainerSecret(file, filepath.Base(clean))
 		} else {
 			err = protectSecret(file)
 		}
@@ -243,6 +255,9 @@ func extractSecrets(plain []byte, dir string) error {
 func (l *Launcher) restoreData(ctx context.Context, home string, inst installation, parts string, dbOnly, limited bool) error {
 	if !dbOnly {
 		if err := validateEvidenceFile(filepath.Join(parts, partEvidence)); err != nil {
+			return err
+		}
+		if err := validateCustodyArchives(parts, &inst); err != nil {
 			return err
 		}
 	}
@@ -283,6 +298,12 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 	}
 	if err := l.stopAnalysis(ctx, home); err != nil {
 		return err
+	}
+	withCustody := inst.state != nil && inst.state.Images.Connectors != ""
+	if withCustody {
+		if err := run("stop", "connectors"); err != nil {
+			return err
+		}
 	}
 	if err := run("stop", "api", "collector", "detect", "gateway", "agents", "velociraptor"); err != nil {
 		return err
@@ -335,6 +356,11 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 		ev.Close()
 		if !r.ok() {
 			return fmt.Errorf("the evidence could not be restored: %s", firstLine(redact(r.stderr, secrets...)))
+		}
+		if withCustody {
+			if err := l.restoreCustody(ctx, inst, parts); err != nil {
+				return err
+			}
 		}
 	}
 	if withLake {
@@ -472,6 +498,14 @@ func (l *Launcher) restoreSQL(ctx context.Context, home, database string, statem
 const maxEvidenceBytes = 64 << 30
 
 func validateEvidenceFile(file string) error {
+	return validateOriginals(file, nil)
+}
+
+func validateCustodyFile(file, prefix string) error {
+	return validateOriginals(file, &prefix)
+}
+
+func validateOriginals(file string, custodyPrefix *string) error {
 	data, err := os.Open(file)
 	if err != nil {
 		return err
@@ -499,6 +533,16 @@ func validateEvidenceFile(file string) error {
 			case "path", "size", "mtime", "atime", "ctime":
 			default:
 				return errors.New("the evidence archive contains unsupported file metadata")
+			}
+		}
+		if custodyPrefix != nil {
+			hash := path.Base(name)
+			if !evidence.ValidHash(hash) || name != *custodyPrefix+evidence.StoredPath(hash) {
+				return errors.New("the custody archive contains a misplaced original")
+			}
+			digest := sha256.New()
+			if n, err := io.Copy(digest, tr); err != nil || n != h.Size || hex.EncodeToString(digest.Sum(nil)) != hash {
+				return errors.New("the custody original does not match its recorded digest")
 			}
 		}
 		seen[name] = true

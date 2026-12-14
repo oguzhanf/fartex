@@ -319,7 +319,7 @@ func TestKitStartOrderOfTheGatewayAndTheAgents(t *testing.T) {
 func TestKitApiReadsTheModelStatusFolderReadOnly(t *testing.T) {
 	services := kitServices(t)
 	api := services.get("api")
-	if mounted := mountText(serviceMounts(t, api)); mounted != "./model-status:ro,fartex-evidence:rw" && mounted != "fartex-evidence:rw,./model-status:ro" {
+	if mounted := mountText(serviceMounts(t, api)); mounted != "./model-status:ro,fartex-collected:ro,fartex-evidence:rw,fartex-import:rw" {
 		t.Errorf("api mounts %s", mounted)
 	}
 	if v := api.get("environment", "FARTEX_MODEL_STATUS_DIR"); v == nil || v.scalar != "/run/fartex-model" {

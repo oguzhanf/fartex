@@ -539,7 +539,7 @@ func (r *installRun) step(op, key string, data map[string]string, fn func(map[st
 	return r.j.done(id)
 }
 
-var stateNames = []string{"state.json", "kit.yaml", "podman.yaml", ownershipFile, "compose.env", "secrets.env", "endpoint.yaml", "model.yaml", "answers.json", analysisFile, analysisPodmanFile}
+var stateNames = []string{"state.json", "kit.yaml", "podman.yaml", ownershipFile, "compose.env", "secrets.env", "endpoint.yaml", "model.yaml", "answers.json", connectorsFile, analysisFile, analysisPodmanFile}
 
 func listNames(dir string) []string {
 	entries, err := os.ReadDir(dir)

@@ -141,6 +141,18 @@ The host key is checked. The first time, fartex shows the fingerprint and asks y
 - Another port. Use `--port` with `fartex install`.
 - The default state folder is `.fartex` in your home directory. To use a different private folder, set `FARTEX_HOME` before running Fartex.
 
+## Request evidence in a case
+
+This workflow is under qualification. Synthetic Linux SSH, Kubernetes and staged export checks do not establish support for a particular live source or for recovery of its signed evidence.
+
+1. Ask the kit owner to register the case, verified source, collection profile and authorized time window. The owner must grant request and approval rights for that target and profile to separate people. An owner can create a reviewer with `fartex operator add --approver reviewer`. Deliver the one-time link privately. The account still needs the target membership.
+2. Open the case and press `r` for **Guided collection**. Choose **New request**, a delegated source and profile, then the UTC start and end. Check the retention period, expiry and limits. Describe why you need the evidence. Leave credentials and connection details out of the reason. You can submit a request without a model.
+3. Have the reviewer open **Collection requests**, check the source owner, scope, limits, expected impact and stop behavior, then choose **Approve** or **Deny** and confirm. If the preview changes, review the current request before deciding again.
+4. Compare the requested and covered windows in **Progress and coverage**. Record any gaps in the handoff. Partial coverage leaves part of the question open. If access must stop, **Revoke** ends remaining reads and keeps evidence already preserved.
+5. Open a verified item and record its evidence ID and size. The receipt identifies the preserved original. Keep the case ID, requested and covered windows, gaps and next decision with the handoff. Verify the original separately through an authorized custody read before claiming integrity.
+
+After restoring data, check the scope and credential bindings with the kit owner before starting another collection. A backup alone does not establish that old grants are valid or that every restricted original can be recovered.
+
 ## Update
 
 Run this to update to a newer release:

@@ -1,0 +1,31 @@
+# These services run on the fresh inner engine. The installer owns the kit.
+services:
+  fixtures:
+    image: ${FXM2_DBTEST:-fxm2b-dbtest:dev}
+    pull_policy: never
+    network_mode: none
+    cpus: 2
+    mem_limit: 2g
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GOMAXPROCS: "2"
+      GOGC: "50"
+      GOPROXY: "off"
+      GOTOOLCHAIN: local
+      CGO_ENABLED: "0"
+  kind:
+    image: fxm2b-kind:dev
+    pull_policy: never
+    privileged: true
+    network_mode: none
+    cgroup: private
+    cpus: 2
+    mem_limit: 2g
+    environment:
+      GOMAXPROCS: "2"
+      GOGC: "50"
+    volumes:
+      - /var/lib/docker
+      - ${FXM2_KIND_INPUT:-/rel}/node.tar:/fxm2k-input/node.tar:ro
+      - ${FXM2_KIND_INPUT:-/rel}/fixture.tar:/fxm2k-input/fixture.tar:ro

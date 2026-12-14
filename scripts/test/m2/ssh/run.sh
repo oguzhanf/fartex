@@ -51,10 +51,10 @@ if [ -z "${FXM2B_SSH_IMAGE:-}" ]; then
 fi
 docker network create --internal "$network" >/dev/null
 made_network=1
-docker create --pull=never --name "$target" --network "$network" "$image" sleep 900 >/dev/null
+docker create --memory 2g --cpus 2 --pull=never --name "$target" --network "$network" "$image" sleep 900 >/dev/null
 made_target=1
 docker start "$target" >/dev/null
-docker create --pull=never --name "$client" --network "$network" "$image" sleep 900 >/dev/null
+docker create --memory 2g --cpus 2 --pull=never --name "$client" --network "$network" "$image" sleep 900 >/dev/null
 made_client=1
 docker start "$client" >/dev/null
 
@@ -215,7 +215,12 @@ expect_response 'directory traversal denial reports a permission gap' "$journal_
 docker exec "$target" chmod 0750 /var/lib/fartex-ssh
 
 if [ -n "$dbtest_image" ]; then
-    docker create --pull=never --name "$dbtest" --network "$network" "$dbtest_image" sleep 900 >/dev/null
+    set --
+    if [ "$dbtest_image" = fxm2b-go:dev ] && [ "${FXM2_PRELOADED:-}" = 1 ]; then
+        set -- -v /src:/src:ro -v /go:/go:ro -v /tmp/fxm2-go-cache:/root/.cache/go-build -w /src
+    fi
+    docker create --memory 2g --cpus 2 --pull=never "$@" -e GOMAXPROCS=2 -e GOGC=50 \
+        -e GOPROXY=off -e GOTOOLCHAIN=local -e CGO_ENABLED=0 --name "$dbtest" --network "$network" "$dbtest_image" sleep 900 >/dev/null
     made_dbtest=1
     docker start "$dbtest" >/dev/null
     docker exec "$client" cat "$key_dir/client-key" | docker exec -i "$dbtest" sh -ec 'umask 077; cat > /tmp/fxm2s-ssh-key; test -s /tmp/fxm2s-ssh-key'
@@ -223,7 +228,7 @@ if [ -n "$dbtest_image" ]; then
     fingerprint=$(printf '%s\n' "$fingerprint" | awk '{print $2}')
     go_result=$(docker exec -e "FXM2S_SSH_TEST_ADDR=$target:22" -e FXM2S_SSH_TEST_KEY=/tmp/fxm2s-ssh-key \
         -e "FXM2S_SSH_TEST_PIN=$fingerprint" -e FXM2S_SSH_TEST_USER=collector \
-        "$dbtest" go test ./internal/collector/brokered/ssh -v -run '^TestOpenSSHFixture$' -count=1) || {
+        "$dbtest" go test -p 1 ./internal/collector/brokered/ssh -v -run '^TestOpenSSHFixture$' -count=1) || {
         printf '%s\n' "$go_result" >&2
         fail 'Go connector against OpenSSH'
     }

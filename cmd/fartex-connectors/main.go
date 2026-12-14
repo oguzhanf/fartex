@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,12 +39,15 @@ type serviceConfig struct {
 	CustodyKeyFile  string                             `json:"custody_key_file"`
 	CustodyKeyRef   string                             `json:"custody_key_ref"`
 	RestrictedDir   string                             `json:"restricted_dir"`
+	EvidenceDir     string                             `json:"evidence_dir"`
 	Worker          string                             `json:"worker"`
 	SSHUsers        map[string]string                  `json:"ssh_users"`
 	Kubernetes      map[string]kubernetes.Registration `json:"kubernetes"`
 }
 
 var errConfig = errors.New("connector configuration unavailable or invalid")
+
+const readyFile = "/run/private/ready"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -62,6 +66,11 @@ func run(ctx context.Context, configFile string, args []string, input io.Reader,
 	var expires time.Time
 	var err error
 	switch {
+	case command == "healthcheck" && len(args) == 1:
+		if info, err := os.Stat(readyFile); err != nil || !info.Mode().IsRegular() {
+			return errors.New("connectors not ready")
+		}
+		return nil
 	case command == "serve" && len(args) <= 1:
 	case command == "put" && len(args) == 3:
 		expires, err = time.Parse(time.RFC3339, args[2])
@@ -117,7 +126,28 @@ func run(ctx context.Context, configFile string, args []string, input io.Reader,
 			ssh.LinuxProfileID: ssh.BrokerDialer(cfg.SSHUsers), kubernetes.ProfileID: kubernetes.BrokerDialer(cfg.Kubernetes),
 		}
 	}
-	b, err := broker.NewForIncarnation(cfg.StateDir, cfg.KeyFile, incarnation, connectorLedger.ForBrokerIncarnation(incarnation), dialers)
+	keyFile := cfg.KeyFile
+	// The installed kit mounts hex secrets. Keep the broker's raw 32-byte
+	// key in a private tmpfs file unique to this service or CLI invocation.
+	if info, err := os.Stat(keyFile); err == nil && info.Size() == 64 {
+		key, err := readConnectorKey(keyFile)
+		if err != nil {
+			return errConfig
+		}
+		file, err := os.CreateTemp("/run/private", "broker-*")
+		if err != nil {
+			clear(key)
+			return errConfig
+		}
+		keyFile = file.Name()
+		defer os.Remove(keyFile)
+		_, err = file.Write(key)
+		clear(key)
+		if file.Close() != nil || err != nil {
+			return errConfig
+		}
+	}
+	b, err := broker.NewForIncarnation(cfg.StateDir, keyFile, incarnation, connectorLedger.ForBrokerIncarnation(incarnation), dialers)
 	if err != nil {
 		return errors.New("credential store sealed or unavailable")
 	}
@@ -170,7 +200,7 @@ func changeCredential(b *broker.Broker, command, binding string, expires time.Ti
 }
 
 func serve(ctx, startup context.Context, cfg serviceConfig, b *broker.Broker, connectorDB *ledger.DB, policy reach.GoPolicy, approvalKey []byte, output io.Writer) error {
-	if cfg.Worker == "" || cfg.RestrictedDir == "" || cfg.CustodyKeyRef == "" || cfg.CustodyKeyFile == "" {
+	if cfg.Worker == "" || cfg.RestrictedDir == "" || cfg.EvidenceDir == "" || cfg.EvidenceDir == cfg.RestrictedDir || cfg.CustodyKeyRef == "" || cfg.CustodyKeyFile == "" {
 		return errConfig
 	}
 	custodyDB, err := openRole(startup, cfg.CustodyDB, "fartex_custody")
@@ -178,7 +208,7 @@ func serve(ctx, startup context.Context, cfg serviceConfig, b *broker.Broker, co
 		return err
 	}
 	defer custodyDB.Close()
-	raw, err := readInputFile(cfg.CustodyKeyFile, ed25519.SeedSize)
+	raw, err := readConnectorKey(cfg.CustodyKeyFile)
 	if err != nil || len(raw) != ed25519.SeedSize {
 		clear(raw)
 		return errConfig
@@ -199,16 +229,42 @@ func serve(ctx, startup context.Context, cfg serviceConfig, b *broker.Broker, co
 		return errors.New("restricted custody store unavailable")
 	}
 	defer restricted.Close()
+	published, err := evidence.OpenAcquisitionStore(cfg.EvidenceDir)
+	if err != nil {
+		return errors.New("published custody store unavailable")
+	}
+	defer published.Close()
 	worker := brokered.Worker{
-		Ledger: connectorLedger, Broker: b, Custody: brokered.NewCustody(nil, restricted, signer, custodyLedger),
+		Ledger: connectorLedger, Broker: b, Custody: brokered.NewCustody(published, restricted, signer, custodyLedger),
 		Profiles: []brokered.Profile{
 			{ID: ssh.LinuxProfileID, Revision: ssh.ProfileRevision, Connector: ssh.Linux()},
 			{ID: kubernetes.ProfileID, Revision: kubernetes.ProfileRevision, Connector: kubernetes.Connector{}},
 		},
 		Identity: cfg.Worker, Version: "m2-broker-v1",
 	}
+	if err := os.WriteFile(readyFile, []byte("ready\n"), 0600); err != nil {
+		return errors.New("connector readiness unavailable")
+	}
+	defer os.Remove(readyFile)
 	worker.Run(ctx, func(err error) { _, _ = fmt.Fprintln(output, err) })
 	return nil
+}
+
+func readConnectorKey(path string) ([]byte, error) {
+	raw, err := readInputFile(path, 64)
+	if err != nil {
+		return nil, errConfig
+	}
+	if len(raw) == 32 {
+		return raw, nil
+	}
+	defer clear(raw)
+	key := make([]byte, 32)
+	if n, err := hex.Decode(key, raw); err != nil || n != len(key) {
+		clear(key)
+		return nil, errConfig
+	}
+	return key, nil
 }
 
 func readInputFile(path string, limit int64) ([]byte, error) {

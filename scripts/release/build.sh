@@ -39,7 +39,7 @@ registry=${FARTEX_REGISTRY:-ghcr.io/oguzhanf}
 epoch=${SOURCE_DATE_EPOCH:-0}
 [[ $epoch =~ ^[0-9]+$ ]] || fail "SOURCE_DATE_EPOCH must be a whole number"
 platforms=${RELEASE_PLATFORMS:-linux/amd64}
-services='api collector detect gateway agents'
+services='api collector detect gateway agents connectors'
 analysis=${RELEASE_ANALYSIS:-}
 if [ -z "$analysis" ]; then
     if [ "$platforms" = linux/amd64 ]; then analysis=1; else analysis=0; fi

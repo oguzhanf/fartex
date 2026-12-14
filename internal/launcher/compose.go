@@ -20,7 +20,16 @@ import (
 
 const projectName = "fartex"
 
-var serviceNames = [...]string{"ledger", "api", "velociraptor", "collector", "detect", "gateway", "agents"}
+var serviceNames = [...]string{"ledger", "api", "velociraptor", "collector", "detect", "gateway", "agents", "connectors"}
+
+// During rollback Compose uses the saved kit. A pre-M2 kit has neither
+// a connector service nor a corresponding image to inspect.
+func installedServices(home string) []string {
+	if inst, err := loadInstallation(home); err == nil && inst.state != nil && inst.state.Images.Connectors == "" {
+		return slices.DeleteFunc(slices.Clone(serviceNames[:]), func(name string) bool { return name == "connectors" })
+	}
+	return serviceNames[:]
+}
 
 const (
 	analysisFile       = "analysis.yaml"
@@ -239,7 +248,7 @@ func (l *Launcher) compose(ctx context.Context, home string, args ...string) com
 				if !l.checkResources(ctx, home, inst) {
 					return commandResult{stderr: "an engine resource failed verification before start", exitCode: 1}
 				}
-				if !l.checkImage(ctx, inst) {
+				if !l.checkKitImages(ctx, inst, inst.state.Images.Connectors != "") {
 					return commandResult{stderr: "a service image failed verification before start", exitCode: 1}
 				}
 				if _, bounded := ctx.Deadline(); !bounded {
@@ -255,7 +264,7 @@ func (l *Launcher) compose(ctx context.Context, home string, args ...string) com
 	if len(args) == 2 && args[0] == "up" && args[1] == "-d" && analysisConfigured(home) {
 		// Compose otherwise treats a failure in an optional worker as a failure of
 		// the case and custody stack. Bring up the ordinary services first.
-		base := append(slices.Clone(args), serviceNames[:]...)
+		base := append(slices.Clone(args), installedServices(home)...)
 		result := l.containerCommand(ctx, l.composeArgs(home, base...)...)
 		if result.ok() {
 			l.startAnalysis(ctx, home)

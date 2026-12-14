@@ -4,13 +4,15 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/fartex-connectors ./cmd/fartex-connectors
+RUN mkdir -p -m 0700 /out/data/broker /out/data/collected /out/data/collected/sha256 /out/data/restricted \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/fartex-connectors ./cmd/fartex-connectors
 RUN find third_party/go-licenses -type d -exec chmod 0755 {} + \
  && find third_party/go-licenses -type f -exec chmod 0644 {} +
 
 FROM scratch AS runtime
 WORKDIR /app
 COPY --from=build /out/fartex-connectors /app/fartex-connectors
+COPY --from=build --chown=65532:65532 /out/data /data
 COPY --chmod=0644 LICENSE NOTICE /licenses/
 COPY --from=build /src/third_party/go-licenses/ /licenses/go-licenses/
 COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE

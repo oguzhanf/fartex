@@ -11,7 +11,7 @@ import (
 
 func (f *installFixture) installed(t *testing.T) {
 	t.Helper()
-	for _, s := range []string{"api", "collector", "detect", "gateway", "agents"} {
+	for _, s := range []string{"api", "collector", "detect", "gateway", "agents", "connectors"} {
 		if _, ok := f.engine.images["fartex-"+s+":0.1.0"]; !ok {
 			t.Errorf("image fartex-%s:0.1.0 is not on the machine", s)
 		}

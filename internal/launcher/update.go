@@ -27,7 +27,7 @@ func pendingRestore(home string) bool {
 }
 
 // updateFiles are the state files that an update changes and that rollback puts back.
-var updateFiles = []string{"state.json", "compose.env", "kit.yaml", "podman.yaml", ownershipFile, "endpoint.yaml", "model.yaml", analysisFile, analysisPodmanFile}
+var updateFiles = []string{"state.json", "compose.env", "kit.yaml", "podman.yaml", ownershipFile, "endpoint.yaml", "model.yaml", connectorsFile, analysisFile, analysisPodmanFile}
 
 func (l *Launcher) cmdUpdate(ctx context.Context, args []string) int {
 	var o installOptions
@@ -330,7 +330,7 @@ func (u *updateRun) execute(ctx context.Context) error {
 		next := u.oldInst
 		st := *next.state
 		st.Images = imageTags{Ledger: ledgerImage, API: apiImage + u.version, Collector: collectorImage + u.version, Detect: detectImage + u.version,
-			Gateway: gatewayImage + u.version, Agents: agentsImage + u.version}
+			Gateway: gatewayImage + u.version, Agents: agentsImage + u.version, Connectors: connectorsImage + u.version}
 		next.state = &st
 		st.LocalImages = u.opts.bundle != ""
 		if pins := l.releaseImagePins(); pins != nil {

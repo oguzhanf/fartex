@@ -15,7 +15,7 @@ import (
 
 func newLineReader(in io.Reader) *bufio.Reader { return bufio.NewReader(in) }
 
-var fartexVolumes = []string{"fartex-ledger", "fartex-evidence", "fartex-vr-config", "fartex-vr-data", "fartex-collector-keys", "fartex-vr-client"}
+var fartexVolumes = []string{"fartex-ledger", "fartex-evidence", "fartex-vr-config", "fartex-vr-data", "fartex-collector-keys", "fartex-vr-client", "fartex-broker", "fartex-collected", "fartex-restricted", "fartex-import"}
 
 func (r *installRun) cleanupTemp() {
 	if r.bundleDir != "" {

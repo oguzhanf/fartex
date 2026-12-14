@@ -271,8 +271,10 @@ func TestOfflineBackupUsesTheLocalToolImage(t *testing.T) {
 	if code := f.run("backup"); code != 0 {
 		t.Fatal("backup failed")
 	}
-	if f.engine.count("--entrypoint", "bash", ledgerImage) != 1 {
-		t.Fatal("backup did not use the recorded local tool image")
+	for _, store := range []string{"evidence", "collected", "restricted"} {
+		if f.engine.count("--pull=never", "-v", "fartex-"+store+":/data/"+store+":ro", "--entrypoint", "bash", ledgerImage) != 1 {
+			t.Errorf("backup did not use the recorded local tool image for %s", store)
+		}
 	}
 }
 

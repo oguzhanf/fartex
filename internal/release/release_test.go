@@ -13,7 +13,7 @@ const (
 )
 
 func TestParseInfoAcceptsACompleteRelease(t *testing.T) {
-	images := "api=" + m1 + "/" + c1 + ",collector=" + m1 + "/" + c1 + ",detect=" + m1 + "/" + c1 + ",gateway=" + m1 + "/" + c1 + ",agents=" + m1 + "/" + c1
+	images := "api=" + m1 + "/" + c1 + ",collector=" + m1 + "/" + c1 + ",detect=" + m1 + "/" + c1 + ",gateway=" + m1 + "/" + c1 + ",agents=" + m1 + "/" + c1 + ",connectors=" + m1 + "/" + c1
 	info, err := ParseInfo("0.1.0", "ghcr.io/oguzhanf", images, "amd64="+strings.Repeat("a", 64)+",arm64="+strings.Repeat("b", 64))
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestParseInfoWithoutDigestsIsADevBuild(t *testing.T) {
 
 func TestParseInfoAnalysisImages(t *testing.T) {
 	image := "=" + m1 + "/" + c1
-	base := "api" + image + ",collector" + image + ",detect" + image + ",gateway" + image + ",agents" + image
+	base := "api" + image + ",collector" + image + ",detect" + image + ",gateway" + image + ",agents" + image + ",connectors" + image
 	analysis := ",analysis" + image + ",lake-query" + image + ",yara" + image
 	info, err := ParseInfo("0.1.0", "ghcr.io/oguzhanf", base+analysis, "")
 	if err != nil || !info.HasDigests() || info.Ref("lake-query") != "ghcr.io/oguzhanf/fartex-lake-query@"+m1 {

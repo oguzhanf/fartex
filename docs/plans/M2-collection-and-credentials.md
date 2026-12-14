@@ -950,3 +950,103 @@ The tests-first container run found all six initial tests failing on the missing
 | ReachWorkspace lazy chunk | 6,888 | |
 
 The checks used fixtures and component rendering in Vitest. Browser appearance and keyboard focus in a browser remain unverified. Docker cleanup verified zero `fxm2p` containers, images, volumes and networks.
+
+## As built (Task 8, installed kit and qualification)
+
+### Deployment gap before changes
+
+The API already mounts the reach approval key. The ledger defines connector and custody roles and the migrator accepts optional password files for both. Restore already recognizes selected broker and custody functions. The kit supplies neither password file and has no connectors service, connector configuration, embedded state, custody seed, restricted store, import spool or ordinary brokered evidence mount. The launcher and release service lists omit the connector image. Existing backup coverage of the ledger and legacy evidence does not establish recovery of separate custody files.
+
+The existing connectors command hosts the embedded broker, executor and custody writer in one process with two database identities. It registers Linux SSH and Kubernetes, opens restricted storage and passes nil for ordinary storage. Fixture adapters do not establish installed live support. A stopped process cannot open new sessions. Outage behavior, file permissions, restore and deployed acquisition still require tests.
+
+### Installed behavior
+
+The default release adds one image, `fartex-connectors`, containing the existing broker, executor and custody writer. They share a process and filesystem permissions. Connector and custody operations use separate existing database logins. The one-shot owner migrator sets passwords from files. No migration was needed. The restore allow-list already contained the deployed signatures. `TestM2BackupDumpObjects` now checks additional exact signatures and rejects a wrong owner and argument type.
+
+The service runs as 65532 with a read-only root, all capabilities dropped, no new privileges, 512 MiB of RAM, one CPU and 128 PIDs. It has no published port or engine socket. Only the ledger shares its internal network. Readiness indicates startup completed. No source route or registration is supplied by default. The launcher writes a protected configuration, preserves SSH and Kubernetes registrations on update and rebuilds fixed paths. It provisions a separate broker key and signing seed and refuses to silently replace lost keys on an installed kit. The API gets read-only ordinary originals and a separate temporary upload spool. The installed executor still has only the Linux and Kubernetes profiles. Staging an import does not qualify end-to-end import dispatch.
+
+The launcher labels the new resources and includes the connector in image selection, readiness, upgrades, rollback and removal. Backup adds separate ordinary and restricted archives, checks digest-based paths and bytes, and excludes staging, the credential volume, broker key and private signing seed. Retain key recovery material separately. A restore changes the broker incarnation. Re-enter bindings and require fresh approvals. The signed recovery helper uses a disposable signer and an independent public anchor. Its signed records are sealed fixture objects. Production ledger signature recovery, old grants across a deployed restore and hold enforcement still require qualification.
+
+### Disposable verification
+
+**M2 milestone exit remains false.** No lab access, owner attestation, independent security review, real model, browser, signing or publication. The site release page remains deferred. The draft quick start describes the operator workflow. See [controller setup](../../scripts/test/m2/README.md). The initial three installed-kit tests failed on the original snapshot for service inclusion, configuration and preflight. The recovery tests initially failed to compile without the key reader and custody archive validator.
+
+The Linux amd64 Debian Docker lane ran with private cgroups, independent storage, no host socket, no published host port and no outer network. Only its inner launcher used the standard project and loopback portal. The staged core kits reused local test image files and portal assets with freshly built fake-provider Go services. All 133 checksums per kit verified for 0.1.0, 0.2.0 and the intentionally unhealthy 0.3.0. These are unsigned local test versions. The optional M3 fleet was off because a matching YARA build was not verified. The retained Task 11 query OCI SHA-256 matched `bdf6f8c46a99f86eda8eb91208615850f8fd599cebaa2586cfb7b8552c9dd8cf`. Worker inputs last changed at a328e9a before the archive build. The verified archive was imported with the cached Skopeo tool. No DuckDB rebuild or query execution. No new production dependency or third-party image. Test helpers use the existing Debian M1e tools, Python standard library, Go, OpenSSH, kind and pinned node and BusyBox fixture images.
+
+| Lane | Observed checks | Qualification still open |
+| --- | --- | --- |
+| m2-install-and-upgrade | Cold 37,145 ms and warm 1,225 ms on the first offline run. Protected state and wrong checksum refusal passed. M1e Debian offline install 12/0/0, backup_restore 16/0/0, update 17/0/0 including automatic rollback, uninstall 16/0/0. Total 61/0/0. | The test versions used the current schema. An actual M1 installation with enrolled collection, findings and custody was not upgraded. No Podman or other host qualification. |
+| m2-source-matrix | Linux OpenSSH 28 checks, kind Kubernetes 1.37.0 two required tests including permission loss and real expiry, four endpoint fixture tests and four import fixture tests passed. Windows, AD and API staged JSON fixtures preserved three originals and denied six substitutions. macOS used synthetic logical records. | Native Windows, AD, macOS and provider APIs unverified. Linux and kind exercised real disposable transports with test fixtures outside the installed worker. No comprehensive source access-log reconciliation. |
+| m2-secret-canaries-and-outages | Four fake-model and nine broker-related tests passed. Stopping the gateway allowed human upload. With connectors stopped, a synthetic request stayed queued for three reads and was revoked. The seeded marker was absent from the journal, archive and expanded database dump. | Empty service logs provided no leakage evidence. Deployed audit outage, gateway traffic and complete trace capture remain unverified. |
+| m2-custody-restore | Damaged backup refused. Legacy bytes and custody verified. Separate synthetic ordinary and sealed objects and signed records were withdrawn after backup, restored, and checked with the held public key. Missing trust was rejected. | A hold-protected case and reproduction of a linked Windows finding remain open, along with deployed grant replay and signing-key recovery. |
+| m2-analyst-walkthrough | Skipped. No pinned headless harness. | All browser metrics and focus behavior remain unverified. |
+| m2-authorized-live-exit | Skipped. The controller checks a protected signed receipt and refuses execution in this environment even with an attestation. | An authorized runner, independent review, S1 isolation and owner approval are required. No live evidence was gathered. |
+
+The first combined controller recorded 19 passed, 0 failed and 19 unverified checks. The signed recovery rerun recorded 15/0/28. The expanded dump scan initially failed because Python's buffered file position differed from the inherited descriptor position. Unbuffered handoff and an offset regression test corrected it. The final installed canary rerun recorded 17/0/27. These snapshots include aggregate and unselected checks and must not be summed. All three reported incomplete. The operator decisions in the earlier table remain open, including embedded storage versus OpenBao, key recovery, the provider and authority model, approval policy, retention, access, isolation, model routing and qualification thresholds.
+
+### Final tests and cleanup
+
+The sequential whole-module runs used the digest-pinned Go 1.26.12 Bookworm image, two CPUs, 2 GiB, GOMAXPROCS=2, GOGC=50 and go test -p 1 -count=1 -json ./... with the optional fartex_fake tag. The test database was a separate disk-backed PostgreSQL 17.12 instance with UTF-8 and SCRAM. All changed Go sources matched the tested snapshot.
+
+| Configuration | Named passes including subtests | Failed | Skipped | Package pass/fail/skip |
+| --- | ---: | ---: | ---: | --- |
+| Default | 2,478 | 0 | 27 | 47/0/9 |
+| fartex_fake | 2,492 | 0 | 27 | 47/0/9 |
+
+Both added 24 passes over baseline. The skipped OpenSSH and kind tests ran separately. Other skips covered external detection samples, native analysis, deployed engine tests and Git index mode in the snapshot. The upgrade checks included schema 14, preservation of earlier ledger rows, a simulated pre-connector launcher and real updates between the current test builds. The API database test refused download on audit failure. The broker test rejected restored state without bindings. Controller tests passed 20/20 after adding the named walkthrough skip and live alias. Neither restricted lane was invoked. The full disposable run preceded the last reporting and helper changes. Installed checks were rerun separately. Host cleanup found zero fxm2k containers, networks, volumes or images and seven running healthy development containers.
+
+### Task 8 file inventory
+
+- `build/api.Dockerfile`
+- `build/connectors.Dockerfile`
+- `cmd/fartex-connectors/main_test.go`
+- `cmd/fartex-connectors/main.go`
+- `deploy/compose/kit.yaml`
+- `deploy/compose/podman.yaml`
+- `docs/drafts/quick-start.md`
+- `docs/plans/M2-collection-and-credentials.md`
+- `internal/collector/brokered/importexport/source_matrix_test.go`
+- `internal/launcher/backup.go`
+- `internal/launcher/compose.go`
+- `internal/launcher/custody_recovery_test.go`
+- `internal/launcher/custody_recovery.go`
+- `internal/launcher/fakeengine_test.go`
+- `internal/launcher/fakeevidence_test.go`
+- `internal/launcher/install_rollback.go`
+- `internal/launcher/install_test.go`
+- `internal/launcher/install.go`
+- `internal/launcher/installer_security_test.go`
+- `internal/launcher/kit_m1d_test.go`
+- `internal/launcher/kit_secfix_test.go`
+- `internal/launcher/kit_test.go`
+- `internal/launcher/m2_connectors_test.go`
+- `internal/launcher/ownership.go`
+- `internal/launcher/platform_unix.go`
+- `internal/launcher/podman_test.go`
+- `internal/launcher/reach_approval_key_test.go`
+- `internal/launcher/restore_dump_test.go`
+- `internal/launcher/restore.go`
+- `internal/launcher/secrets_secfix_test.go`
+- `internal/launcher/secrets.go`
+- `internal/launcher/state.go`
+- `internal/launcher/uninstall.go`
+- `internal/launcher/up_test.go`
+- `internal/launcher/up.go`
+- `internal/launcher/update.go`
+- `internal/release/release_test.go`
+- `internal/release/release.go`
+- `scripts/release/build.sh`
+- `scripts/test/m1e/lane-cases.sh`
+- `scripts/test/m1e/lane-lib.sh`
+- `scripts/test/m2-exit.sh`
+- `scripts/test/m2/browser.mjs`
+- `scripts/test/m2/canaries.sh`
+- `scripts/test/m2/compose.yaml`
+- `scripts/test/m2/custody/main_test.go`
+- `scripts/test/m2/custody/main.go`
+- `scripts/test/m2/Dockerfile`
+- `scripts/test/m2/driver.py`
+- `scripts/test/m2/qualify.py`
+- `scripts/test/m2/README.md`
+- `scripts/test/m2/ssh/run.sh`
+- `scripts/test/m2/test_qualify.py`

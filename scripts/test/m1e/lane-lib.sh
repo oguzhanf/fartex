@@ -160,10 +160,21 @@ push_blob() {
     curl -sf -X PUT --data-binary "@$file" -H "Content-Type: application/octet-stream" "${location}&digest=$digest" >/dev/null
 }
 
-# Push the five Fartex images of the release into the registry as fartex/<name>.
+# Older kits predate connectors. Honor a declared image even if its archive
+# is absent so pushing an incomplete release fails.
+release_has_connectors() {
+    [ -f "$1/images/fartex-connectors.tar" ] ||
+        { [ -f "$1/release.json" ] && jq -e '.images.connectors != null' "$1/release.json" >/dev/null; }
+}
+release_services() {
+    echo 'api collector detect gateway agents'
+    if release_has_connectors "$1"; then echo connectors; fi
+}
+
+# Push the base images of each release into the registry as fartex/<name>.
 push_release() {
     local dir=${1:-$REL} version=${2:-0.1.0} svc
-    for svc in api collector detect gateway agents; do
+    for svc in $(release_services "$dir"); do
         push_oci "$dir/images/fartex-$svc.tar" "fartex/fartex-$svc" "$version" || { echo "push of $svc failed" >&2; return 1; }
     done
 }

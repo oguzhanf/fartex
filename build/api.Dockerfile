@@ -51,7 +51,9 @@ RUN set -eu; \
 FROM testsrc AS build
 ARG VERSION=dev
 ARG GOTAGS=
-RUN mkdir -p /out /out/data/evidence && CGO_ENABLED=0 go build -trimpath -tags "${GOTAGS}" \
+RUN mkdir -p /out /out/data/evidence \
+ && mkdir -p -m 0700 /out/data/import /out/data/collected /out/data/collected/sha256 \
+ && CGO_ENABLED=0 go build -trimpath -tags "${GOTAGS}" \
     -ldflags "-s -w -X github.com/oguzhanf/fartex/internal/version.Version=${VERSION}" \
     -o /out/fartex-api ./cmd/fartex-api
 RUN find third_party/go-licenses -type d -exec chmod 0755 {} + \

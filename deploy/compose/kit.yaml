@@ -12,9 +12,9 @@
 # number of processes. Every tmpfs has a size and is mounted noexec, nosuid and
 # nodev. The one-shot steps (ledger-init, collector-init) never restart.
 #
-# The tmpfs options uid and gid (the private scratch folders of detect, gateway and
-# agents) are for Docker. Podman refuses them, so with Podman the launcher adds
-# podman.yaml, which gives the same three folders the same owner and mode with the
+# The tmpfs options uid and gid (the private scratch folders of detect, gateway,
+# agents and connectors) are for Docker. Podman refuses them, so the launcher adds
+# podman.yaml, which gives those folders the same owner and mode with the
 # Podman option U (see that file). Keep the two files in step; a unit test checks it.
 services:
   ledger:
@@ -50,6 +50,7 @@ services:
       - default
       - detect
       - agents_db
+      - connectors_db
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fartex", "-d", "fartex"]
       interval: 2s
@@ -58,7 +59,7 @@ services:
       start_period: 5s
 
   # The one-shot step that makes the ledger ready: it connects as the owner,
-  # applies the schema migrations (which create the four service accounts and
+  # applies the schema migrations (which create the service accounts and
   # grant each only what its service needs), and sets the password of each service
   # account from its secret file. It runs at every start and can run again. It is
   # the only part of Fartex that holds the owner password and the only one that
@@ -66,6 +67,7 @@ services:
   # services start after it has ended with success.
   ledger-init:
     image: fartex-api:${FARTEX_VERSION:?Fartex version is required}
+    group_add: ["${FARTEX_REACH_APPROVAL_GID:-0}"]
     command: ["migrate"]
     restart: "no"
     cap_drop: [ALL]
@@ -82,12 +84,60 @@ services:
       FARTEX_ROLE_PASSWORD_FILE_COLLECTOR: /run/secrets/db_collector
       FARTEX_ROLE_PASSWORD_FILE_DETECT: /run/secrets/db_detect
       FARTEX_ROLE_PASSWORD_FILE_AGENTS: /run/secrets/db_agents
+      FARTEX_ROLE_PASSWORD_FILE_CONNECTORS: /run/secrets/db_connectors
+      FARTEX_ROLE_PASSWORD_FILE_CUSTODY: /run/secrets/db_custody
     secrets:
       - db_owner
       - db_api
       - db_collector
       - db_detect
       - db_agents
+      - db_connectors
+      - db_custody
+
+  # Embedded broker and custody writer. Source networks require separate
+  # operator authorization. The default installation has no source routes.
+  connectors:
+    image: fartex-connectors:${FARTEX_VERSION:?Fartex version is required}
+    restart: unless-stopped
+    init: true
+    user: "65532:65532"
+    group_add: ["${FARTEX_REACH_APPROVAL_GID:-0}"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    pids_limit: 128
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1
+    tmpfs:
+      - /run/private:size=1m,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev
+    depends_on:
+      ledger:
+        condition: service_healthy
+      ledger-init:
+        condition: service_completed_successfully
+    environment:
+      FARTEX_CONNECTORS_CONFIG_FILE: /app/connectors.json
+    secrets:
+      - db_connectors
+      - db_custody
+      - broker_key
+      - custody_seed
+      - reach_approval_key
+    volumes:
+      - ./connectors.json:/app/connectors.json:ro
+      - fartex-broker:/data/broker
+      - fartex-collected:/data/collected
+      - fartex-restricted:/data/restricted
+    networks:
+      - connectors_db
+    healthcheck:
+      test: ["CMD", "/app/fartex-connectors", "healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
 
   api:
     image: fartex-api:${FARTEX_VERSION:?Fartex version is required}
@@ -100,6 +150,9 @@ services:
       - no-new-privileges:true
     read_only: true
     depends_on:
+      # Let the writer initialize the volume before the read-only API mount.
+      connectors:
+        condition: service_started
       ledger:
         condition: service_healthy
       ledger-init:
@@ -108,6 +161,8 @@ services:
       FARTEX_DB_URL: postgresql://fartex_api@ledger:5432/fartex?sslmode=disable
       FARTEX_DB_PASSWORD_FILE: /run/secrets/db_api
       FARTEX_REACH_APPROVAL_KEY_FILE: /run/secrets/reach_approval_key
+      FARTEX_IMPORT_STAGING_DIR: /data/import
+      FARTEX_BROKERED_EVIDENCE_DIR: /data/collected
       FARTEX_EVIDENCE_DIR: /data/evidence
       # Non-secret model status that the launcher writes (see model-status in the
       # state directory). The api reads it to show which model is connected.
@@ -118,6 +173,8 @@ services:
     volumes:
       - fartex-evidence:/data/evidence
       - ./model-status:/run/fartex-model:ro
+      - fartex-import:/data/import
+      - fartex-collected:/data/collected:ro
     ports:
       - "127.0.0.1:${FARTEX_PORT:?Portal port is required}:7780"
     healthcheck:
@@ -380,6 +437,9 @@ services:
       start_period: 5s
 
 networks:
+  connectors_db:
+    name: fartex_connectors
+    internal: true
   # No route out of this network. Only the ledger and the detect service are on it.
   detect:
     name: fartex_detect
@@ -398,6 +458,14 @@ networks:
 # state directory from before the database accounts gets the new files at its next
 # start). db_owner holds the same password as secrets.env.
 secrets:
+  db_connectors:
+    file: ./secrets/db_connectors
+  db_custody:
+    file: ./secrets/db_custody
+  broker_key:
+    file: ./secrets/broker_key
+  custody_seed:
+    file: ./secrets/custody_seed
   db_owner:
     file: ./secrets/db_owner
   db_api:
@@ -415,6 +483,14 @@ secrets:
     file: ./secrets/reach_approval_key
 
 volumes:
+  fartex-broker:
+    name: fartex-broker
+  fartex-collected:
+    name: fartex-collected
+  fartex-restricted:
+    name: fartex-restricted
+  fartex-import:
+    name: fartex-import
   fartex-ledger:
     name: fartex-ledger
   fartex-evidence:

@@ -10,7 +10,29 @@ THIRD="postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f52
 FAILURE_LOG='^temp: /tmp/fartex-install-failed-'
 PORTAL=http://127.0.0.1:7780
 
-fx() { "$FARTEX" "$@"; }
+declare -a baseline_args=() update_args=() unhealthy_args=()
+fx() {
+    if [ "$1" = install ]; then
+        "$FARTEX" "$@" "${baseline_args[@]}"
+    else
+        "$FARTEX" "$@"
+    fi
+}
+
+# Read a unique expected digest from the staged release. Verify both the
+# launcher's own entry and the bundle before changing the disposable engine.
+offline_bundle_args() {
+    local dir=$1 version=$2 entry digest
+    local -n result=$3
+    local bundle="fartex-bundle-$version-amd64.tar"
+    [ -x "$dir/fartex-linux-amd64" ] || return 1
+    for entry in fartex-linux-amd64 "$bundle"; do
+        digest=$(awk -v file="$entry" '$2 == file && NF == 2 { print $1 }' "$dir/SHA256SUMS") || return 1
+        [[ "$digest" =~ ^[a-fA-F0-9]{64}$ ]] || return 1
+        (cd "$dir" && printf '%s  %s\n' "$digest" "$entry" | sha256sum --strict --check -) || return 1
+    done
+    result=(--bundle "$dir/$bundle" --sha256 "$digest")
+}
 say() { printf '\n--- %s\n' "$*"; }
 portal_up() { [ "$(curl -s -o /dev/null -w '%{http_code}' "${1:-$PORTAL}/")" = 200 ]; }
 # The sign-in page is client-rendered. Prove the real flow: the page and its script load, an anonymous call is refused,
@@ -25,7 +47,19 @@ sign_in_page() {
     curl -s -o /dev/null -c $jar -X POST -H 'Content-Type: application/json' -H 'X-Fartex-Request: 1' -H "Origin: $base" -d "{\"token\":\"$t\"}" "$base/api/v1/session/login" || return 1
     [ "$(curl -s -b $jar -o /dev/null -w '%{http_code}' "$base/api/v1/cases")" = 200 ]
 }
-all_healthy() { [ "$(fx status 2>&1 | grep -c 'is healthy')" = 7 ]; }
+healthy_status() {
+    local svc status
+    status=$(cat) || return 1
+    for svc in ledger velociraptor $(release_services "$1"); do
+        grep -Fxq "$svc is healthy." <<<"$status" || return 1
+    done
+}
+all_healthy() {
+    local dir=${1:-$REL} launcher=$FARTEX status
+    if [ "$dir" != "$REL" ]; then launcher="$dir/fartex-linux-amd64"; fi
+    status=$("$launcher" status 2>&1) || return 1
+    healthy_status "$dir" <<<"$status"
+}
 in_out() { grep -qi -- "$1" "$OUT"; }
 approval_key_hash() {
     local key="$FXHOME/secrets/reach_approval_key"
@@ -62,7 +96,7 @@ case_happy() {
     [ "$rc" = 0 ] && ok "install exits 0 ($((end - start)) s)" || { bad "install exits 0" "$(tail -14 "$OUT")"; return; }
     check "portal answers on 7780" portal_up
     check "sign-in page is served" sign_in_page
-    check "all seven services are healthy" all_healthy
+    check "all base services are healthy" all_healthy
     in_out 'Sign in: http://127.0.0.1:7780/login#token=' && ok "install prints a sign-in link" || bad "install prints a sign-in link" "$(tail -3 "$OUT")"
     local approval_key_before; approval_key_before=$(approval_key_hash)
     check "the approval key has mode 0440 under a private directory" approval_key_mode
@@ -118,6 +152,10 @@ case_uninstall() {
     [ -z "$(rt ps -a --format '{{.Names}}' | grep '^fartex')" ] && ok "no container remains" || bad "no container remains"
     [ -z "$(rt network ls --format '{{.Name}}' | grep '^fartex')" ] && ok "no network remains" || bad "no network remains"
     rt volume inspect fartex-ledger fartex-evidence >/dev/null 2>&1 && ok "the data volumes remain" || bad "the data volumes remain"
+    if release_has_connectors "$REL"; then
+        rt volume inspect fartex-broker fartex-collected fartex-restricted fartex-import >/dev/null 2>&1 &&
+            ok "connector data volumes remain" || bad "connector data volumes remain"
+    fi
     [ -f "$FXHOME/secrets.env" ] && ok "the state folder with the secrets remains" || bad "the state folder remains"
     [ -s "$FXHOME/secrets/reach_approval_key" ] && ok "uninstall keeps the approval key" || bad "uninstall removed the approval key"
     [ -f "$FXHOME/backups/uninstall-test.fxbak" ] && in_out 'backups' && ok "default uninstall keeps the backup and says so" || bad "backup retained"
@@ -282,9 +320,9 @@ approval_key_compose() {
         "FARTEX_REACH_APPROVAL_KEY_FILE" as $env |
         [.secrets | to_entries[] | select(.value.file == $file) | .key] == [$name] and
         .services.api.environment[$env] == $path and
-        [.services | to_entries[] |
+        ([.services | to_entries[] |
             select(any(.value.secrets[]?; (if type == "string" then . else .source end) == $name)) |
-            .key] == ["api"] and
+            .key] | sort) == (if .services.connectors then ["api", "connectors"] else ["api"] end) and
         all(.services | to_entries[] | select(.key != "api") | .value;
             .environment[$env] == null and
             all(.volumes[]?; .source != $file and .target != $path))
@@ -334,7 +372,11 @@ podman_merged_mounts() {
         mount("/tmp"; "size=256m," + $flags) as $tmp256 |
         mount("/run/private"; "size=1m,U,mode=0700," + $flags) as $private |
         check("ledger"; [mount("/tmp"; "size=64m," + $flags), $secret]; ["db_owner"]) |
-        check("ledger-init"; [$secret]; ["db_owner", "db_api", "db_collector", "db_detect", "db_agents"]) |
+        ["db_owner", "db_api", "db_collector", "db_detect", "db_agents"] as $roles |
+        if .services.connectors then
+            check("ledger-init"; [$secret]; $roles + ["db_connectors", "db_custody"]) |
+            check("connectors"; [$private, $secret]; ["broker_key", "custody_seed", "db_connectors", "db_custody", "reach_approval_key"])
+        else check("ledger-init"; [$secret]; $roles) end |
         check("api"; [$secret]; ["db_api", "reach_approval_key"]) |
         check("collector-init"; [$tmp256]; []) |
         check("velociraptor"; [$tmp256]; []) |
@@ -352,7 +394,12 @@ case_isolation() {
     new_case "isolation: scratch folders, copied secrets, read-only root, capabilities, networks, published port"
     preload_third
     fx install --yes --no-open > "$OUT" 2>&1 || { bad "install for the isolation checks" "$(tail -5 "$OUT")"; return; }
-    all_healthy && ok "all seven services are healthy" || { bad "healthy before the isolation checks"; return; }
+    all_healthy && ok "all base services are healthy" || { bad "healthy before the isolation checks"; return; }
+    if release_has_connectors "$REL"; then
+        expect_stat "connector private folder is private to its service user" connectors /run/private "65532:65532 700"
+        [ "$(rt network inspect fartex_connectors --format '{{.Internal}}')" = true ] &&
+            ok "connector network is internal" || bad "connector network is internal"
+    fi
     if [ "$RUNTIME_CLI" = podman ]; then
         check "Podman Compose merges the expected tmpfs options and secret mounts" podman_merged_mounts
     fi
@@ -365,7 +412,7 @@ case_isolation() {
     expect_stat "agents copy of the key is 65532:65532 mode 0400" agents /run/private/gateway_key "65532:65532 400"
     # Hardening, read from the processes: no capability, no new privileges, read-only root.
     local svc p q bad_caps="" bad_nnp="" bad_ro=""
-    for svc in api collector detect gateway agents velociraptor; do
+    for svc in $(release_services "$REL") velociraptor; do
         p=$(pid_of "$svc"); [ -n "$p" ] && [ "$p" != 0 ] || continue
         for q in $(tree_of "$p"); do
             [ "$svc" = ledger-init ] || true
@@ -374,7 +421,7 @@ case_isolation() {
         done
         awk '$5=="/"{print $6}' "/proc/$p/mountinfo" | head -1 | grep -qE '(^|,)ro(,|$)' || bad_ro="$bad_ro $svc"
     done
-    [ -z "$bad_caps" ] && ok "no process of the six services has a capability" || bad "capabilities" "$bad_caps"
+    [ -z "$bad_caps" ] && ok "no process of the checked services has a capability" || bad "capabilities" "$bad_caps"
     [ -z "$bad_nnp" ] && ok "every process of the services has no-new-privileges" || bad "no-new-privileges" "$bad_nnp"
     [ -z "$bad_ro" ] && ok "the root file system of every service is read-only" || bad "read-only root" "$bad_ro"
     # The ledger keeps only the five capabilities that its image needs.
@@ -490,7 +537,7 @@ rootless_run() {
     as_user "$FARTEX install --yes --no-open" > "$OUT" 2>&1; local rc=$?
     [ "$rc" = 0 ] && ok "install as the non-root user exits 0" || { bad "rootless install" "rc=$rc $(tail -8 "$OUT")"; return; }
     as_user "$FARTEX status" > "$OUT" 2>&1
-    [ "$(grep -c 'is healthy' "$OUT")" = 7 ] && ok "all seven services are healthy (as the user)" || bad "rootless services healthy" "$(cat "$OUT")"
+    healthy_status "$REL" < "$OUT" && ok "all base services are healthy (as the user)" || bad "rootless services healthy" "$(cat "$OUT")"
     check "portal answers on 127.0.0.1:7780" portal_up
     local p
     p=$(rl_pid detect)
@@ -498,7 +545,7 @@ rootless_run() {
     p=$(rl_pid gateway)
     [ "$(as_user "podman unshare stat -c '%u:%g %a' /proc/$p/root/run/private/gateway_key" 2>&1)" = "65532:65532 400" ] && ok "rootless: the gateway's copy of the key is 65532:65532 mode 0400" || bad "rootless key copy" "$(as_user "podman unshare stat -c '%u:%g %a' /proc/$p/root/run/private/gateway_key" 2>&1)"
     local svc q bad_caps="" bad_nnp=""
-    for svc in api collector detect gateway agents velociraptor; do
+    for svc in $(release_services "$REL") velociraptor; do
         p=$(rl_pid "$svc")
         [ -n "$p" ] || { bad_caps="$bad_caps $svc(no pid)"; continue; }
         for q in $(tree_of "$p"); do
@@ -506,7 +553,7 @@ rootless_run() {
             grep -q '^NoNewPrivs:[[:space:]]*1' "/proc/$q/status" || bad_nnp="$bad_nnp $svc($q)"
         done
     done
-    [ -z "$bad_caps" ] && ok "rootless: no process of the six services has a capability" || bad "rootless capabilities" "$bad_caps"
+    [ -z "$bad_caps" ] && ok "rootless: no process of the checked services has a capability" || bad "rootless capabilities" "$bad_caps"
     [ -z "$bad_nnp" ] && ok "rootless: every process has no-new-privileges" || bad "rootless no-new-privileges" "$bad_nnp"
     # The limits of the kit file (detect: 3584 MiB, 256 processes) must be in force in the cgroup of the container.
     p=$(rl_pid detect); local cg; cg=$(sed -n 's/^0:://p' "/proc/$p/cgroup")
@@ -596,8 +643,8 @@ case_bundle() {
     expect_residue_only "machine is clean after the wrong checksum" "$FAILURE_LOG"
     # The unhealthy update fixture has no compiled-in bundle checksum. It
     # exercises the architecture gate after explicit checksum verification.
-    rm -rf /tmp/wrongarch; mkdir -p /tmp/wrongarch; for s in api collector detect gateway agents; do cp "$REL/images/fartex-$s.tar" "/tmp/wrongarch/fartex-$s.tar"; done
-    local members='['; for s in api collector detect gateway agents; do members="$members{\"name\":\"fartex-$s\",\"ref\":\"fartex-$s:0.1.0\"},"; done
+    rm -rf /tmp/wrongarch; mkdir -p /tmp/wrongarch; for s in $(release_services "$REL"); do cp "$REL/images/fartex-$s.tar" "/tmp/wrongarch/fartex-$s.tar"; done
+    local members='['; for s in $(release_services "$REL"); do members="$members{\"name\":\"fartex-$s\",\"ref\":\"fartex-$s:0.1.0\"},"; done
     printf '%s]' "${members%,}" > /tmp/wrongarch/members.json
     fx bundle pack --from-dir /tmp/wrongarch --version 0.1.0 --arch arm64 --out /tmp/arm.tar > "$OUT" 2>&1
     local asum; asum=$(sha256sum /tmp/arm.tar | cut -d' ' -f1)
@@ -621,7 +668,7 @@ case_backup_restore() {
     new_case "backup and restore on the real engine"
     fx install --yes --no-open > "$OUT" 2>&1 || { bad "install" "$(tail -3 "$OUT")"; return; }
     check "the approval key has mode 0440 under a private directory" approval_key_mode
-    check "rendered Compose grants the approval key only to the API" approval_key_compose
+    check "rendered Compose limits approval key access to the expected services" approval_key_compose
     check "the API group can read its read-only approval key mount" approval_key_api_mount
     local approval_key_before; approval_key_before=$(approval_key_hash)
     local psql="rt compose -p fartex --env-file $FXHOME/compose.env -f $FXHOME/kit.yaml exec -T ledger psql -U fartex -d fartex -tA"
@@ -671,7 +718,7 @@ case_update() {
     $psql -c "create table fxie_probe(x text); insert into fxie_probe values ('one');" >/dev/null
     # bad release first: 0.3.0 has an api that exits at once
     if [ -x "$REL3/fartex-linux-amd64" ]; then
-        "$REL3/fartex-linux-amd64" update --yes --no-open > "$OUT" 2>&1; local rc=$?
+        "$REL3/fartex-linux-amd64" update --yes --no-open "${unhealthy_args[@]}" > "$OUT" 2>&1; local rc=$?
         [ "$rc" != 0 ] && ok "an unhealthy new version makes the update fail" || bad "unhealthy update fails" "rc=$rc"
         in_out 'goes back\|puts back\|running again' && ok "the update rolled back automatically" || bad "automatic rollback message" "$(tail -5 "$OUT")"
         [ "$(jq -r '.images.api // .api // empty' "$FXHOME/state.json" 2>/dev/null)" != "" ] || true
@@ -683,17 +730,17 @@ case_update() {
         [ -n "$approval_key_before" ] && [ "$(approval_key_hash)" = "$approval_key_before" ] &&
             ok "rollback keeps the approval key" || bad "rollback changed or lost the approval key"
     fi
-    "$REL2/fartex-linux-amd64" update --yes --no-open > "$OUT" 2>&1; rc=$?
+    "$REL2/fartex-linux-amd64" update --yes --no-open "${update_args[@]}" > "$OUT" 2>&1; rc=$?
     [ "$rc" = 0 ] && ok "update to 0.2.0 exits 0" || { bad "update to 0.2.0" "rc=$rc $(tail -5 "$OUT")"; return; }
     grep -q '0.2.0' "$FXHOME/state.json" && ok "the state names 0.2.0" || bad "state names 0.2.0"
     [ "$($psql -c 'select x from fxie_probe')" = one ] && ok "data is kept by the update" || bad "data kept by update"
     ls "$FXHOME"/backups/pre-update-0.1.0-* >/dev/null 2>&1 && ok "a pre-update backup exists" || bad "pre-update backup exists"
     rt image inspect fartex-api:0.1.0 >/dev/null 2>&1 && bad "the old own image is removed after a good update" || ok "the old own image is removed after a good update"
-    all_healthy && ok "healthy on 0.2.0" || bad "healthy on 0.2.0"
+    all_healthy "$REL2" && ok "healthy on 0.2.0" || bad "healthy on 0.2.0"
     [ -n "$approval_key_before" ] && [ "$(approval_key_hash)" = "$approval_key_before" ] &&
         ok "update keeps the approval key" || bad "update changed or lost the approval key"
-    "$REL2/fartex-linux-amd64" update --yes > "$OUT" 2>&1; in_out 'nothing to update' && ok "updating again is a no-op" || bad "second update no-op" "$(tail -2 "$OUT")"
-    "$FARTEX" update --yes > "$OUT" 2>&1; [ $? != 0 ] && in_out 'older' && ok "the older launcher refuses to go back" || bad "downgrade refused" "$(tail -2 "$OUT")"
+    "$REL2/fartex-linux-amd64" update --yes "${update_args[@]}" > "$OUT" 2>&1; in_out 'nothing to update' && ok "updating again is a no-op" || bad "second update no-op" "$(tail -2 "$OUT")"
+    "$FARTEX" update --yes "${baseline_args[@]}" > "$OUT" 2>&1; [ $? != 0 ] && in_out 'older' && ok "the older launcher refuses to go back" || bad "downgrade refused" "$(tail -2 "$OUT")"
 }
 
 case_ssh() {
@@ -739,7 +786,7 @@ CONF
     # The "remote" machine is this one, and its state folder is root's ~/.fartex.
     local remote_status
     remote_status=$(FARTEX_HOME=/root/.fartex "$FARTEX" status 2>&1)
-    [ "$(grep -c 'is healthy' <<<"$remote_status")" = 7 ] && ok "the remote Fartex is healthy" || bad "remote healthy" "$remote_status"
+    healthy_status "$REL" <<<"$remote_status" && ok "the remote Fartex is healthy" || bad "remote healthy" "$remote_status"
     # 4. connect opens a tunnel to the remote loopback
     FARTEX_HOME=$client fx connect --local-port 17780 > /tmp/connect.txt 2>&1 &
     local cpid=$! i=0
@@ -835,11 +882,31 @@ ALL="happy operator isolation podman_compose uninstall registry_down pull_cut po
 REL2=${REL2:-/rel2}
 REL3=${REL3:-/rel3}
 
-start_registry
-push_release "$REL" 0.1.0 || { echo "cannot fill the registry"; exit 2; }
-[ -d "$REL2" ] && { push_release "$REL2" 0.2.0 || exit 2; }
-[ -d "$REL3" ] && { push_release "$REL3" 0.3.0 || exit 2; }
-if [ $# -eq 0 ]; then set -- $ALL; fi
+if [ "${M1E_OFFLINE_BUNDLES:-0}" = 1 ]; then
+    if [ $# -eq 0 ]; then set -- happy backup_restore update uninstall; fi
+    need_update=0
+    for c in "$@"; do
+        case "$c" in
+            happy|backup_restore|uninstall) ;;
+            update) need_update=1 ;;
+            *) echo "offline bundles support only happy, backup_restore, update and uninstall" >&2; exit 2 ;;
+        esac
+    done
+    FARTEX="$REL/fartex-linux-amd64"
+    offline_bundle_args "$REL" 0.1.0 baseline_args || { echo "invalid offline baseline" >&2; exit 2; }
+    if [ "$need_update" = 1 ]; then
+        offline_bundle_args "$REL2" 0.2.0 update_args || { echo "invalid offline update" >&2; exit 2; }
+        offline_bundle_args "$REL3" 0.3.0 unhealthy_args || { echo "invalid offline rollback fixture" >&2; exit 2; }
+    fi
+    # Docker import restores the local tag without a registry digest.
+    THIRD=postgres:17.12
+else
+    start_registry
+    push_release "$REL" 0.1.0 || { echo "cannot fill the registry"; exit 2; }
+    [ -d "$REL2" ] && { push_release "$REL2" 0.2.0 || exit 2; }
+    [ -d "$REL3" ] && { push_release "$REL3" 0.3.0 || exit 2; }
+    if [ $# -eq 0 ]; then set -- $ALL; fi
+fi
 for c in "$@"; do "case_$c"; done
 reset_machine
 printf '\n==== %s: %d passed, %d failed, %d skipped, %d findings%s\n' "$LANE_NAME" "$PASS" "$FAIL" "${SKIPPED:-0}" "${FINDINGS:-0}" "$FAILED_NAMES"

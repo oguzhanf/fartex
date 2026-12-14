@@ -17,7 +17,7 @@ import (
 
 // Services are the base images that Fartex builds itself. Each is published as
 // <registry>/fartex-<service>.
-var Services = []string{"api", "collector", "detect", "gateway", "agents"}
+var Services = []string{"api", "collector", "detect", "gateway", "agents", "connectors"}
 
 // AnalysisServices are available as a complete optional release set on amd64.
 var AnalysisServices = []string{"analysis", "lake-query", "yara"}

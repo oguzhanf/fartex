@@ -57,6 +57,8 @@ type fakeEngine struct {
 	// db and evidence are the data of the installation.
 	db       string
 	evidence map[string]string
+	collected map[string]string
+	restricted map[string]string
 	// failRestore makes pg_restore fail.
 	failRestore bool
 	dumpListing string
@@ -347,10 +349,10 @@ func (e *fakeEngine) compose(name string, args []string) (string, string, int, e
 			}
 			e.runningVersion = v
 		}
-		for _, v := range []string{"fartex-ledger", "fartex-evidence", "fartex-vr-config", "fartex-vr-data", "fartex-collector-keys", "fartex-vr-client"} {
+		for _, v := range fartexVolumes {
 			e.volumes[v] = "fartex"
 		}
-		for _, n := range []string{"fartex_default", "fartex_detect", "fartex_agents", "fartex_gateway"} {
+		for _, n := range []string{"fartex_default", "fartex_detect", "fartex_agents", "fartex_gateway", "fartex_connectors"} {
 			e.networks[n] = "fartex"
 		}
 		for _, c := range []string{"c-ledger", "c-api", "c-collector"} {

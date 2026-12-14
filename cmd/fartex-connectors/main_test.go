@@ -2,10 +2,25 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestM2ConnectorKeyFormats(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "key")
+	want := bytes.Repeat([]byte{0x1f}, 32)
+	for _, data := range [][]byte{want, []byte(hex.EncodeToString(want)), bytes.Repeat([]byte("!"), 64), want[:31]} {
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		key, err := readConnectorKey(file)
+		if valid := data[0] == '1' || len(data) == 32; valid != (err == nil) || valid && !bytes.Equal(key, want) {
+			t.Fatal("unexpected key validation result")
+		}
+	}
+}
 
 func TestCommandRejectsCredentialArgumentsWithoutEcho(t *testing.T) {
 	var output bytes.Buffer

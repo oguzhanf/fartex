@@ -74,7 +74,7 @@ func TestPodmanOverlayChangesOnlyTheOwnerOptionAndAddsTheSecretsTmpfs(t *testing
 		// Every line of the kit file is in the overlay again, with only the owner option changed.
 		changed := 0
 		for path, kitLine := range kitTmpfs {
-			if name != "detect" && name != "gateway" && name != "agents" {
+			if name != "detect" && name != "gateway" && name != "agents" && name != "connectors" {
 				break // the other services keep their kit lines; the overlay adds nothing for them but the secrets tmpfs
 			}
 			line, ok := got[path]
@@ -91,7 +91,7 @@ func TestPodmanOverlayChangesOnlyTheOwnerOptionAndAddsTheSecretsTmpfs(t *testing
 				t.Errorf("%s: tmpfs %s is %q in the overlay, want %q", name, path, line, expected)
 			}
 		}
-		if name == "detect" || name == "gateway" || name == "agents" {
+		if name == "detect" || name == "gateway" || name == "agents" || name == "connectors" {
 			if changed != 1 {
 				t.Errorf("%s: %d scratch folders changed owner option, want exactly 1", name, changed)
 			}

@@ -207,7 +207,7 @@ func TestKitMountsGiveEachServiceOnlyWhatItNeeds(t *testing.T) {
 	}
 	got := append([]string(nil), services.keys...)
 	sort.Strings(got)
-	want := []string{"agents", "api", "collector", "collector-init", "detect", "gateway", "ledger", "ledger-init", "velociraptor"}
+	want := []string{"agents", "api", "collector", "collector-init", "connectors", "detect", "gateway", "ledger", "ledger-init", "velociraptor"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("services = %v, want %v", got, want)
 	}
@@ -215,7 +215,8 @@ func TestKitMountsGiveEachServiceOnlyWhatItNeeds(t *testing.T) {
 		"ledger": "fartex-ledger:rw",
 		// The database setup step mounts no volume; it reaches the ledger over the network.
 		"ledger-init": "",
-		"api":         "./model-status:ro,fartex-evidence:rw",
+		"api":         "./model-status:ro,fartex-collected:ro,fartex-evidence:rw,fartex-import:rw",
+		"connectors":  "./connectors.json:ro,fartex-broker:rw,fartex-collected:rw,fartex-restricted:rw",
 		// The gateway and the investigator service mount no volume: they get files as
 		// secrets and reach the ledger and each other over the network.
 		"gateway":        "",

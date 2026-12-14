@@ -24,12 +24,32 @@ const (
 	defaultDetectCPUs = 4
 )
 
-// roleSecretNames are the files of the four service accounts of the ledger and the
-// key of the model gateway (gateway_key: the agents service sends it, the gateway
-// checks it). The owner password stays in secrets.env (an existing installation
-// has it there and the database volume was made with it); db_owner is a copy for
-// the containers.
-var roleSecretNames = [...]string{"db_api", "db_collector", "db_detect", "db_agents", "gateway_key"}
+// The owner password stays in secrets.env. db_owner is a copy for the containers.
+var roleSecretNames = [...]string{"db_api", "db_collector", "db_detect", "db_agents", "gateway_key",
+	"db_connectors", "db_custody", "broker_key", "custody_seed"}
+
+// This file contains paths only. Source registrations are empty at installation.
+const connectorsConfig = `{
+  "state_dir": "/data/broker",
+  "key_file": "/run/secrets/broker_key",
+  "connector_db": {
+    "url": "postgresql://fartex_connectors@ledger:5432/fartex?sslmode=disable",
+    "password_file": "/run/secrets/db_connectors"
+  },
+  "custody_db": {
+    "url": "postgresql://fartex_custody@ledger:5432/fartex?sslmode=disable",
+    "password_file": "/run/secrets/db_custody"
+  },
+  "approval_key_file": "/run/secrets/reach_approval_key",
+  "custody_key_file": "/run/secrets/custody_seed",
+  "custody_key_ref": "fartex-custody-v1",
+  "restricted_dir": "/data/restricted",
+  "evidence_dir": "/data/collected",
+  "worker": "connectors-1",
+  "ssh_users": {},
+  "kubernetes": {}
+}
+`
 
 var analysisSecretNames = [...]string{"db_normalizer", "db_scanner", "lake_query_key"}
 
@@ -57,6 +77,9 @@ func (inst installation) secrets() []string {
 // secretsComplete detects installations that must be restarted with a new kit
 // file to pick up a newly required secret.
 func secretsComplete(home string) bool {
+	if info, err := os.Lstat(filepath.Join(home, connectorsFile)); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	for _, name := range append([]string{ownerSecret, reachApprovalSecret}, roleSecretNames[:]...) {
 		if _, err := os.Stat(filepath.Join(home, secretsDirName, name)); err != nil {
 			return false
@@ -76,10 +99,15 @@ func validSecretValue(value string) bool {
 func loadRoleSecrets(home string) (map[string]string, error) {
 	secrets := map[string]string{}
 	for _, name := range allRoleSecretNames() {
-		data, err := os.ReadFile(filepath.Join(home, secretsDirName, name))
+		path := filepath.Join(home, secretsDirName, name)
+		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
+		if err != nil || !info.Mode().IsRegular() || (connectorSecret(name) && checkStateOwner(path, info, false) != nil) {
+			return nil, errors.New("invalid installation secret file")
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +120,7 @@ func loadRoleSecrets(home string) (map[string]string, error) {
 	return secrets, nil
 }
 
-// ensureSecretFiles writes the four secret files. The owner file always has the
+// ensureSecretFiles writes the secret files. The owner file always has the
 // owner password of secrets.env. A role file that exists is never changed; a
 // missing one gets a new random value (first start after the upgrade).
 func ensureSecretFiles(home string, inst *installation, analysis ...bool) error {
@@ -121,7 +149,18 @@ func ensureSecretFiles(home string, inst *installation, analysis ...bool) error 
 	}
 	for _, name := range names {
 		if inst.roleSecrets[name] != "" {
-			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+				if connectorSecret(name) {
+					file, err := openStateCreationRecord(filepath.Join(dir, name))
+					if err != nil {
+						return err
+					}
+					err = protectContainerSecret(file, name)
+					file.Close()
+					if err != nil {
+						return err
+					}
+				}
 				continue
 			}
 		}
@@ -211,8 +250,12 @@ func writeSecretFile(dir, name, value string) error {
 }
 
 func protectContainerSecret(file *os.File, name string) error {
-	if name == reachApprovalSecret {
+	if name == reachApprovalSecret || connectorSecret(name) {
 		return protectReachApprovalKey(file)
 	}
 	return shareSecret(file)
+}
+
+func connectorSecret(name string) bool {
+	return name == "db_connectors" || name == "db_custody" || name == "broker_key" || name == "custody_seed"
 }

@@ -40,7 +40,7 @@ func TestReachApprovalKeyInstalledWithProtectedMode(t *testing.T) {
 	}
 }
 
-func TestReachApprovalKeyComposeGrantsOnlyTheAPIAccess(t *testing.T) {
+func TestReachApprovalKeyComposeGrantsOnlyAPIAndConnectorsAccess(t *testing.T) {
 	for _, engine := range []string{"docker", "podman"} {
 		t.Run(engine, func(t *testing.T) {
 			app, _, _, home := testLauncher(t)
@@ -82,7 +82,7 @@ func TestReachApprovalKeyComposeGrantsOnlyTheAPIAccess(t *testing.T) {
 						for _, entry := range secrets.list {
 							if entry.scalar == approvalKeyFile {
 								mounts++ // Compose secret mounts are implicitly read-only.
-								if name != "api" {
+								if name != "api" && name != "connectors" {
 									t.Errorf("service %s has the approval key mount", name)
 								}
 							}
@@ -104,8 +104,8 @@ func TestReachApprovalKeyComposeGrantsOnlyTheAPIAccess(t *testing.T) {
 			if wantFiles := map[string]int{"docker": 1, "podman": 2}[engine]; files != wantFiles {
 				t.Errorf("Compose uses %d kit and engine overlay files, want %d", files, wantFiles)
 			}
-			if definitions != 1 || mounts != 1 || settings != 1 {
-				t.Errorf("Compose has %d approval key definitions, %d mounts and %d path settings, want one each", definitions, mounts, settings)
+			if definitions != 1 || mounts != 2 || settings != 1 {
+				t.Errorf("Compose has %d approval key definitions, %d mounts and %d path settings, want one definition, two mounts and one API setting", definitions, mounts, settings)
 			}
 		})
 	}

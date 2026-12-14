@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -30,6 +31,8 @@ const (
 	detectImage       = "fartex-detect:"
 	gatewayImage      = "fartex-gateway:"
 	agentsImage       = "fartex-agents:"
+	connectorsImage   = "fartex-connectors:"
+	connectorsFile    = "connectors.json"
 	// endpointFile is the compose overlay that publishes the endpoint port. It
 	// exists in the state directory only while an endpoint address is saved.
 	endpointFile = "endpoint.yaml"
@@ -56,6 +59,8 @@ type imageTags struct {
 	// Gateway and Agents are empty in a state saved before M1d.
 	Gateway string `json:"gateway,omitempty"`
 	Agents  string `json:"agents,omitempty"`
+	// Connectors is empty in a pre-M2 installation.
+	Connectors string `json:"connectors,omitempty"`
 }
 
 type savedState struct {
@@ -74,8 +79,8 @@ type savedState struct {
 	Runtime     string `json:"runtime,omitempty"`
 	RuntimePath string `json:"runtimePath,omitempty"`
 	// Engines can identify a release image by its configuration or manifest.
-	ImageConfigs      [5]string `json:"imageConfigs,omitzero"`
-	ImageManifests    [5]string `json:"imageManifests,omitzero"`
+	ImageConfigs      [6]string `json:"imageConfigs,omitzero"`
+	ImageManifests    [6]string `json:"imageManifests,omitzero"`
 	Analysis          bool      `json:"analysis,omitempty"`
 	AnalysisConfigs   [3]string `json:"analysisConfigs,omitzero"`
 	AnalysisManifests [3]string `json:"analysisManifests,omitzero"`
@@ -96,7 +101,7 @@ type installation struct {
 	useRuntime containerRuntime
 	imagePins  *imagePins
 	// roleSecrets holds the passwords of the four service accounts of the ledger (and the key of the gateway),
-	// by file name (db_api, db_collector, db_detect, db_agents, gateway_key). Empty before the first start
+	// by file name, including the connector secrets. Empty before the first start
 	// that has database roles.
 	roleSecrets map[string]string
 	approvalKey string
@@ -245,6 +250,7 @@ func loadInstallation(home string) (installation, error) {
 		}
 		if !validPort(state.Port) || state.CreatedAt.IsZero() || (state.Images.Ledger != ledgerImage && state.Images.Ledger != legacyLedgerImage) ||
 			!hasImage || !validImageTag.MatchString(release) || !validCollectorTag(state.Images.Collector) || !validDetectTag(state.Images.Detect) || !validOptionalTag(state.Images.Gateway, gatewayImage) || !validOptionalTag(state.Images.Agents, agentsImage) ||
+			(state.Images.Connectors != "" && state.Images.Connectors != connectorsImage+release) ||
 			(state.EndpointAddress != "" && !validEndpointAddress(state.EndpointAddress)) || (state.InstallID != "" && !installIDPattern.MatchString(state.InstallID)) {
 			return inst, errors.New("invalid installation state")
 		}
@@ -268,6 +274,11 @@ func loadInstallation(home string) (installation, error) {
 	inst.password = value
 	if inst.roleSecrets, err = loadRoleSecrets(home); err != nil {
 		return inst, err
+	}
+	// A missing encryption or signing key cannot be repaired with random bytes.
+	if inst.state != nil && inst.state.Images.Connectors != "" &&
+		(inst.roleSecrets["broker_key"] == "" || inst.roleSecrets["custody_seed"] == "") {
+		return inst, errors.New("restore the missing broker or custody key before starting Fartex")
 	}
 	if inst.approvalKey, err = readReachApprovalKey(filepath.Join(home, secretsDirName, reachApprovalSecret)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return inst, err
@@ -313,7 +324,7 @@ func saveInstallation(home string, inst installation, port int, release string, 
 		Port:      port,
 		CreatedAt: time.Now().UTC(),
 		Images: imageTags{Ledger: ledgerImage, API: apiImage + release, Collector: collectorImage + release, Detect: detectImage + release,
-			Gateway: gatewayImage + release, Agents: agentsImage + release},
+			Gateway: gatewayImage + release, Agents: agentsImage + release, Connectors: connectorsImage + release},
 	}
 	if inst.state != nil {
 		state = *inst.state
@@ -331,6 +342,9 @@ func saveInstallation(home string, inst installation, port int, release string, 
 		}
 		if state.Images.Agents == "" {
 			state.Images.Agents = agentsImage + release
+		}
+		if state.Images.Connectors == "" {
+			state.Images.Connectors = connectorsImage + release
 		}
 	} else {
 		state.InstallID = recordedStateCreationID(home)
@@ -381,6 +395,9 @@ func saveInstallation(home string, inst installation, port int, release string, 
 		}
 	}
 	if err := ensureSecretFiles(home, &inst, state.Analysis); err != nil {
+		return inst, err
+	}
+	if err := saveConnectorsConfig(home); err != nil {
 		return inst, err
 	}
 	if err := writeStateFile(home, "kit.yaml", []byte(kitText(state.LocalImages)), false); err != nil {
@@ -440,6 +457,45 @@ func saveInstallation(home string, inst installation, port int, release string, 
 	return inst, nil
 }
 
+// Preserve only operator registrations. Rebuild all other fields from the kit
+// so a stale path cannot cross a storage or database boundary on upgrade.
+func saveConnectorsConfig(home string) error {
+	path := filepath.Join(home, connectorsFile)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return writeStateFile(home, connectorsFile, []byte(connectorsConfig), true)
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 || checkStateOwner(path, info, false) != nil {
+		return errors.New("invalid connector configuration file")
+	}
+	file, err := openStateCreationRecord(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !os.SameFile(info, opened) {
+		return errors.New("connector configuration changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 1<<20))
+	if err != nil {
+		return err
+	}
+	var old, current map[string]json.RawMessage
+	if json.Unmarshal(data, &old) != nil || old == nil || json.Unmarshal([]byte(connectorsConfig), &current) != nil {
+		return errors.New("invalid connector configuration")
+	}
+	for _, name := range []string{"ssh_users", "kubernetes"} {
+		if value, ok := old[name]; ok {
+			current[name] = value
+		}
+	}
+	data, err = json.MarshalIndent(current, "", "  ")
+	if err != nil || len(data) >= 1<<20 {
+		return errors.New("invalid connector configuration")
+	}
+	return writeStateFile(home, connectorsFile, append(data, '\n'), true)
+}
+
 // kitText is the kit file. With local images the third-party image lines lose
 // their digest pins: the bundle checksum and the image ID check pin them instead.
 func kitText(local bool) string {
@@ -458,7 +514,11 @@ func writeStateFile(home, name string, data []byte, secret bool) error {
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if secret {
+	if name == connectorsFile {
+		if err := protectReachApprovalKey(file); err != nil {
+			return err
+		}
+	} else if secret {
 		if err := protectSecret(file); err != nil {
 			return err
 		}
