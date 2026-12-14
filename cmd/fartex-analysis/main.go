@@ -70,6 +70,19 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("analysis evidence storage is unavailable")
 	}
 	defer store.Close()
+	var brokered *evidence.Store
+	if path := os.Getenv("FARTEX_BROKERED_EVIDENCE_DIR"); path != "" {
+		old, oldErr := os.Stat(storePath)
+		collected, statErr := os.Stat(path)
+		if !filepath.IsAbs(path) || oldErr != nil || statErr != nil || os.SameFile(old, collected) {
+			return errors.New("analysis requires separate original stores")
+		}
+		brokered, err = evidence.OpenReadOnly(path)
+		if err != nil {
+			return errors.New("analysis ordinary brokered storage is unavailable")
+		}
+		defer brokered.Close()
+	}
 	lakePath := configuredPath("FARTEX_LAKE_DIR", "/data/lake")
 	lake, err := os.OpenRoot(lakePath)
 	if err != nil {
@@ -82,7 +95,7 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("analysis scratch storage is unavailable")
 	}
 	defer os.RemoveAll(private)
-	w := &worker.Worker{DB: db, Store: store, Lake: lake, Scratch: private, ID: ledger.NewID(), Kind: kind,
+	w := &worker.Worker{DB: db, Store: store, Brokered: brokered, Lake: lake, Scratch: private, ID: ledger.NewID(), Kind: kind,
 		LakePressure: measure(lakePath), ScratchPressure: measure(private), Report: func(code string) { log.Print(code) }}
 	if kind == analysis.KindNormalize {
 		w.Dumper = &chainsaw.Dumper{Binary: "/app/chainsaw"}

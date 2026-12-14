@@ -151,8 +151,8 @@ func (f queryFixture) addSource(t *testing.T, c queryCase, label string, granted
 		t.Fatal(err)
 	}
 	f.exec(t, `INSERT INTO evidence(id,case_id,sha256,size_bytes,kind,original_name,source,stored_at,added_by)
-		VALUES ($1,$2,$3,$4,'file','synthetic','{}','fixture','fixture')`, src.evidenceID, src.caseID, digest, size)
-	f.exec(t, "INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2)", src.caseID, src.evidenceID)
+		VALUES ($1,$2,$3,$4,'file','synthetic','{"type":"upload"}','fixture','fixture')`, src.evidenceID, src.caseID, digest, size)
+	ledgertest.GrantUpload(t, f.roles.Owner, src.caseID, src.evidenceID)
 	if granted {
 		f.grant(t, src, src.actorID)
 	}

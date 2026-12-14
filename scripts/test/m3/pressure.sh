@@ -9,7 +9,14 @@ umask 077
 require_private_engine
 work=$(mktemp -d "${TMPDIR:-/tmp}/$FXM3_PRIVATE_ENGINE-pressure.XXXXXX")
 fill=''
+pressure_hook=''
 cleanup() {
+    if [ -n "$pressure_hook" ]; then
+        sql <<'SQL'
+DROP TRIGGER fxbr_pressure_only ON analysis_sources;
+DROP FUNCTION fxbr_pressure_only();
+SQL
+    fi
     [ -z "$fill" ] || rm -f -- "$fill"
     rm -rf -- "$work"
 }
@@ -32,14 +39,28 @@ case_id=$(api /api/v1/cases -H 'Content-Type: application/json' --data '{"title"
 actor_id=$(api /api/v1/session | jq -er .operator.id)
 valid_id "$case_id" && valid_id "$actor_id" || fail 'invalid pressure fixture identity'
 case_path="/api/v1/cases/$case_id"
+approve_fixture_uploads "$case_path" "$actor_id"
 pilot=4
 burst=48
 total=$((pilot + burst))
 
 # Small per-fixture limits preserve independent DB and original evidence capacity.
-sql <<'SQL' >/dev/null
+sql <<SQL >/dev/null
+BEGIN;
 UPDATE analysis_queue_limits SET case_jobs=8, min_free_bytes=8*1024*1024;
+-- Isolate normalization throughput for this case only. Policy still creates
+-- both permissions. Suppress the automatic two-lane dispatch before it races
+-- the batch admission below, and remove this fixture hook on exit.
+CREATE FUNCTION fxbr_pressure_only() RETURNS trigger LANGUAGE plpgsql AS '
+BEGIN
+    NEW.fleet_reconciled_generation := NEW.generation;
+    RETURN NEW;
+END';
+CREATE TRIGGER fxbr_pressure_only BEFORE INSERT ON analysis_sources
+FOR EACH ROW WHEN (NEW.case_id='$case_id') EXECUTE FUNCTION fxbr_pressure_only();
+COMMIT;
 SQL
+pressure_hook=1
 
 python3 "$here/evtx.py" "$work" "$total"
 
@@ -53,22 +74,17 @@ upload() (
     printf '%s %s %s\n' "$id" "$hash" "$bytes" > "$work/result-$n"
 )
 
-grant_inputs() {
-    # Grant the synthetic ordinary log to its case operator. Mark the grant
-    # reconciled so the test measures normalization separately from rule scans.
+admit_inputs() {
     # Use one psql session for the batch. The concurrent producers use HTTP only.
     first=$1 last=$2
     metrics=$({
         for n in $(seq "$first" "$last"); do
             read -r id hash bytes < "$work/result-$n"
             cat <<SQL
-BEGIN;
-INSERT INTO analysis_sources (case_id,evidence_id,fleet_reconciled_generation)
-  SELECT case_id,id,1 FROM evidence WHERE case_id='$case_id' AND id='$id' AND event_log
-  AND sha256='$hash' AND size_bytes=$bytes;
-INSERT INTO analysis_readers (case_id,evidence_id,actor_id) VALUES ('$case_id','$id','$actor_id') ON CONFLICT DO NOTHING;
-SELECT analysis_admit('$case_id','$id','analysis.normalize','m3-fleet-v1',$bytes)->>'state';
-COMMIT;
+SELECT analysis_admit(e.case_id,e.id,'analysis.normalize','m3-fleet-v1',e.size_bytes)->>'state'
+FROM evidence e JOIN analysis_readers r ON r.case_id=e.case_id AND r.evidence_id=e.id
+WHERE e.case_id='$case_id' AND e.id='$id' AND e.event_log AND e.sha256='$hash'
+  AND e.size_bytes=$bytes AND r.actor_id='$actor_id';
 SQL
         done
     } | sql)
@@ -100,7 +116,7 @@ wait_processed() {
 }
 
 for n in $(seq "$pilot"); do upload "$n"; done
-grant_inputs 1 "$pilot"
+admit_inputs 1 "$pilot"
 wait_processed "$pilot"
 # Measure normalization service time from the persisted jobs, separate from
 # upload and one-second controller polling latency.
@@ -136,7 +152,7 @@ for pid in $producers; do
     wait "$pid" || producer_failed=1
 done
 [ "$producer_failed" -eq 0 ] || fail 'synthetic ingress did not complete'
-grant_inputs "$((pilot + 1))" "$total"
+admit_inputs "$((pilot + 1))" "$total"
 burst_ms=$(( $(milliseconds) - start ))
 printf 'ingress_accepted=%s ingress_ms=%s\n' "$burst" "$burst_ms"
 [ "$burst_ms" -gt 0 ] && [ $((burst * pilot_ms)) -gt $((pilot * burst_ms)) ] || fail 'ingress did not exceed measured processing throughput'

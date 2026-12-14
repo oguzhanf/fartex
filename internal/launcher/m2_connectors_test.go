@@ -94,6 +94,7 @@ func TestM2InstalledConnectorPreflight(t *testing.T) {
 func TestM2InstalledConnectorRegistrationSurvivesUpdate(t *testing.T) {
 	f := updatedFixture(t)
 	config := strings.Replace(connectorsConfig, `"ssh_users": {}`, `"ssh_users": {"fixture":"reader"}`, 1)
+	config = strings.Replace(config, `"ssh_ordinary_sha256": {}`, `"ssh_ordinary_sha256": {"endpoint":{"journal":"`+strings.Repeat("a", 64)+`"}}`, 1)
 	config = strings.Replace(config, "/data/collected", "/data/restricted", 1)
 	if err := writeStateFile(f.home, connectorsFile, []byte(config), true); err != nil {
 		t.Fatal(err)
@@ -103,10 +104,12 @@ func TestM2InstalledConnectorRegistrationSurvivesUpdate(t *testing.T) {
 	}
 	data, err := os.ReadFile(filepath.Join(f.home, connectorsFile))
 	var got struct {
-		SSH      map[string]string `json:"ssh_users"`
-		Evidence string            `json:"evidence_dir"`
+		SSH      map[string]string            `json:"ssh_users"`
+		Ordinary map[string]map[string]string `json:"ssh_ordinary_sha256"`
+		Evidence string                       `json:"evidence_dir"`
 	}
-	if err != nil || json.Unmarshal(data, &got) != nil || got.SSH["fixture"] != "reader" || got.Evidence != "/data/collected" {
+	if err != nil || json.Unmarshal(data, &got) != nil || got.SSH["fixture"] != "reader" || got.Evidence != "/data/collected" ||
+		got.Ordinary["endpoint"]["journal"] != strings.Repeat("a", 64) {
 		t.Fatal("update must preserve registrations and rebuild fixed storage paths")
 	}
 }

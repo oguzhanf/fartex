@@ -58,7 +58,7 @@ func (db *DB) QuerySnapshot(ctx context.Context, caseID, actorID string, q analy
 		// membership and live processing grant for each possible generation.
 		rows, err := tx.Query(ctx, `
 			SELECT e.id::text, CASE WHEN jsonb_array_length(g.value->'Segments') <= $3 THEN g.value END
-			FROM evidence e
+			FROM analysis_visible_sources($1,$2) e
 			CROSS JOIN LATERAL (SELECT lake_read_generation(e.case_id,e.id,$2,'') AS value OFFSET 0) g
 			WHERE e.case_id=$1 AND g.value IS NOT NULL
 			ORDER BY e.id LIMIT $4`, caseID, actorID, analysis.MaxQuerySegments, analysis.MaxQuerySegments+1)

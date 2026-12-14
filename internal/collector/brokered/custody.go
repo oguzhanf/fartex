@@ -93,6 +93,9 @@ func (c *Custody) Capture(ctx context.Context, a reach.Attempt, version string, 
 		return err
 	}
 	object.SHA256, object.Verification = staged.Hash, staged.Verification
+	// Classification sees the locally verified digest even for providers
+	// without a checksum. Keep the source's own claim unchanged in custody.
+	item.SHA256 = staged.Hash
 	if profile.Classify != nil && profile.Classify(item) == reach.Ordinary {
 		if c.published == nil {
 			return ErrCollectionFailed

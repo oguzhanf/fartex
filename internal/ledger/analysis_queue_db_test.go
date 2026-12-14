@@ -46,8 +46,8 @@ func queueEvidence(t *testing.T, db *ledger.DB, caseID string, actor string) str
 	t.Helper()
 	id := ledger.NewID()
 	mustExec(t, db, `INSERT INTO evidence(id,case_id,sha256,size_bytes,kind,original_name,source,stored_at,added_by)
-		VALUES ($1,$2,$3,12,'file','fixture','{}','fixture','fixture')`, id, caseID, hashOf(id))
-	mustExec(t, db, `INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2)`, caseID, id)
+		VALUES ($1,$2,$3,12,'file','fixture','{"type":"upload"}','fixture','fixture')`, id, caseID, hashOf(id))
+	ledgertest.GrantUpload(t, db, caseID, id)
 	mustExec(t, db, `INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES ($1,$2,$3)`, caseID, id, actor)
 	return id
 }

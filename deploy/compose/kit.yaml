@@ -577,12 +577,14 @@ x-fartex-analysis:
         FARTEX_DB_URL: postgresql://fartex_normalizer@ledger:5432/fartex?sslmode=disable
         FARTEX_DB_PASSWORD_FILE: /run/secrets/db_normalizer
         FARTEX_EVIDENCE_DIR: /data/evidence
+        FARTEX_BROKERED_EVIDENCE_DIR: /data/collected
         FARTEX_LAKE_DIR: /data/lake
         FARTEX_SCRATCH_DIR: /scratch
       secrets:
         - db_normalizer
       volumes:
         - fartex-evidence:/data/evidence:ro
+        - fartex-collected:/data/collected:ro
         - fartex-lake:/data/lake
       networks:
         - analysis_db
@@ -638,6 +640,7 @@ x-fartex-analysis:
         FARTEX_DB_URL: postgresql://fartex_scanner@ledger:5432/fartex?sslmode=disable
         FARTEX_DB_PASSWORD_FILE: /run/secrets/db_scanner
         FARTEX_EVIDENCE_DIR: /data/evidence
+        FARTEX_BROKERED_EVIDENCE_DIR: /data/collected
         FARTEX_SCRATCH_DIR: /scratch
         FARTEX_YARA_EXECUTABLE: /app/fartex-yara
         FARTEX_LAKE_DIR: /data/lake
@@ -648,6 +651,7 @@ x-fartex-analysis:
         - lake_query_key
       volumes:
         - fartex-evidence:/data/evidence:ro
+        - fartex-collected:/data/collected:ro
         - fartex-lake:/data/lake:ro
         - fartex-lake-ipc:/run/fartex-lake:ro
       networks:

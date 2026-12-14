@@ -484,7 +484,7 @@ func saveConnectorsConfig(home string) error {
 	if json.Unmarshal(data, &old) != nil || old == nil || json.Unmarshal([]byte(connectorsConfig), &current) != nil {
 		return errors.New("invalid connector configuration")
 	}
-	for _, name := range []string{"ssh_users", "kubernetes"} {
+	for _, name := range []string{"ssh_users", "ssh_ordinary_sha256", "kubernetes"} {
 		if value, ok := old[name]; ok {
 			current[name] = value
 		}

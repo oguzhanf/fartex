@@ -775,3 +775,38 @@ Each Go run adds 32 passes over the 0b687cc baseline. Task 11 contributes 25. Th
 Portal npm ci, tsc --noEmit and the production build passed. Vitest includes 12 chronology, 15 pagination and seven hostile-text tests. Initial JavaScript measured 189,421 bytes and the graph chunk 224,021 bytes. No real browser was used. No authorized replay fixture was found. Live was not invoked. Arm64 remains unqualified. Grant provisioning and acceptance of the receipt format remain owner decisions. No new dependency or migration was added.
 
 Cleanup left zero fxm3i Docker objects and all seven development containers healthy. Approval for removing the workspace scratch directory `C:\fartex\.fxm3i` failed.
+
+### Tasks 10 and 11 follow-up — case policy and brokered originals
+
+The owner has NOT decided either question. The orchestrator is taking the recommended option for each as a **provisional default**, because the software is unreleased and both are cheap to reverse.
+
+[Migration 0027](../../internal/ledger/migrations/0027_analysis_bridge.sql) adds `analysis_custody` for identity references, `analysis_policies` for case settings and the private `analysis_originals` projection. Custody triggers apply grants in the committing transaction. Existing manual grants are disabled on upgrade. With no policy, no evidence is automatically processed. The [decision record](../decisions/M2-M3-brokered-analysis-bridge.md) describes the dedicated reader and withdrawal behaviour.
+
+The case creator needs an active investigator session and current case access. GET and PUT `/api/v1/cases/{id}/analysis-policy` read and replace the policy. The source classes are `upload`, `ssh`, `kubernetes` and `import`. Readers are up to 64 eligible operator UUIDs. POST `/api/v1/cases/{id}/analysis-policy/backfill` accepts 1–32 distinct `evidence_ids` for existing eligible originals. Policy changes and approvals are audited. Only API types changed in the portal. No browser review or milestone exit is implied.
+
+#### Ledger objects and regression checks
+
+Migration 0027 adds six triggers. `analysis_evidence_commit` and `analysis_brokered_commit` register custody. The four `analysis_native_*` triggers keep legacy detection runs, findings, links and occurrences tied to ordinary evidence. Source and detection references use the new custody identity. Intent uniqueness includes the grant generation so explicit reapproval can schedule new work without reviving old leases.
+
+The new guarded routines are `analysis_policy_owner`, `analysis_policy_get`, `analysis_policy_set`, `analysis_policy_backfill`, `analysis_apply_policy`, `analysis_commit_source`, `analysis_check_legacy`, `analysis_brokered_manifest` and `analysis_visible_sources`. The API role can execute only the three policy operations and scoped discovery among these additions. The migration updates `analysis_scope_live`, `analysis_admit`, `analysis_reconcile`, `analysis_reconcile_brokered`, `analysis_work_source`, `lake_invalidate_generation`, `lake_publish_segment` and `lake_add_matches`. The last two retain their existing validation bodies with checked substitutions for the original lookup.
+
+All 18 mutations below caused the intended named test to fail in an isolated source copy. Each cell describes one caught change.
+
+| Test | Caught | Caught | Caught |
+|---|---|---|---|
+| `TestAnalysisPolicyAPI` | Return 403 for a hidden case | Drop readers from PUT | Report zero approvals |
+| `TestAnalysisBridgePolicy` | Omit case owner comparison | Retain old readers on upgrade | Change backfill audit action |
+| `TestAnalysisBridgeBrokered` | Omit worker object ID | Classify SSH as import | Ignore matching restricted digest |
+| `TestBrokeredOriginalReader` | Accept another object ID | Accept another case | Ignore manifest change |
+| `TestBrokeredSSHClassification` | Ignore digest pin | Ignore journal filename | Release state object |
+| `TestBrokeredReaderKit` | Allow writable original mount | Substitute restricted volume | Redirect reader to ordinary evidence |
+
+The synthetic pressure drill installs a case-specific, temporary database trigger to reserve dispatch for the normalization pressure test. Its grants come through the owner API. The fixture removes the trigger and function on exit.
+
+#### Bridge verification, 15 December 2026
+
+The final synthetic controller run returned 3, incomplete. Search, detail and chronology reconciled two events, two detections and one custody original. Both times were unknown. Pressure recovered 52 of 52 with eight queued, 40 deferred and zero rejected or failed. Hostile-text browser checks, chronology browser checks, paint timings and arm64 were skipped. The installed OpenSSH and lifecycle results are in the [M2 follow-up](M2-collection-and-credentials.md#task-8-follow-up--brokered-analysis-bridge). No milestone exit is claimed.
+
+The Task 11 query archive matched SHA-256 `bdf6f8c46a99f86eda8eb91208615850f8fd599cebaa2586cfb7b8552c9dd8cf` and its production Go sources were unchanged. The offline YARA-X build used two jobs and 6 GiB. The Go 1.26.12 suites used 2 GiB, two CPUs, GOMAXPROCS=2, GOGC=50, serial package execution, count one and disk-backed PostgreSQL 17.12 with UTF-8 and SCRAM. The first snapshot omitted the build directory and failed two Dockerfile checks. After restoring the inputs the full default rerun passed 2,522/0/27 and the fake-tag suite passed 2,536/0/27, in passed/failed/skipped order. Both recorded 47/0/9 packages. API race passed 207/0/0. Linux vet, the CGO-disabled API build and gofmt on changed files passed. Repository-wide gofmt also listed two untouched launcher files, `custody_recovery.go` and `fakeengine_test.go`.
+
+Portal tsc passed, Vitest passed 1,019 tests and the production entry measured 189,421 bytes. No new dependency was added. Filtered host inventories showed zero remaining `fxbr` containers, images, volumes or networks and seven running healthy development containers.

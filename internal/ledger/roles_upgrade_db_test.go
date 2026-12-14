@@ -51,9 +51,27 @@ func checkAnalysisUpgrade(t *testing.T) {
 		"analysis_reconcile(integer, uuid, uuid)":                                                           {"fartex_api", "fartex_collector", "fartex_normalizer"},
 		"analysis_reconcile_brokered(uuid, uuid, text)":                                                     {"fartex_custody"},
 		"analysis_work_source(uuid, uuid, uuid, text, text, text, bigint)":                                  {"fartex_normalizer", "fartex_scanner"},
+		"analysis_policy_get(uuid, uuid)":                                                                   {"fartex_api"},
+		"analysis_policy_set(uuid, uuid, text[], uuid[])":                                                   {"fartex_api"},
+		"analysis_policy_backfill(uuid, uuid, uuid[])":                                                      {"fartex_api"},
+		"analysis_visible_sources(uuid, uuid)":                                                              {"fartex_api"},
+		"analysis_commit_source()":                                                                          {},
+		"analysis_check_legacy()":                                                                           {},
+		"analysis_apply_policy(uuid, uuid, boolean)":                                                        {},
+		"analysis_policy_owner(uuid, uuid)":                                                                 {},
+		"analysis_brokered_manifest(jsonb)":                                                                 {},
 	}
 	for name, db := range map[string]*ledger.DB{"fresh": fresh, "upgraded": upgraded} {
 		t.Run(name, func(t *testing.T) {
+			for _, relation := range []string{"analysis_custody", "analysis_policies", "analysis_originals"} {
+				for _, role := range slices.Concat(ledger.ServiceRoles, []string{ledger.RoleConnectors, ledger.RoleCustody, ledger.RoleNormalizer, ledger.RoleScanner}) {
+					var access bool
+					if err := db.QueryRow(t.Context(), `SELECT has_any_column_privilege($1::name,$2::text,'SELECT,INSERT,UPDATE,REFERENCES')
+						OR has_table_privilege($1::name,$2::text,'DELETE,TRUNCATE,TRIGGER')`, role, relation).Scan(&access); err != nil || access {
+						t.Errorf("%s direct access to %s = %v, %v", role, relation, access, err)
+					}
+				}
+			}
 			rows, err := db.Query(t.Context(), `SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')',p.prosecdef,
 				p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())],
 				EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
@@ -231,6 +249,32 @@ func TestRolesMigrationCanRunAgain(t *testing.T) {
 	}
 }
 
+// Compare the actual bridge definitions alongside the existing trigger,
+// function and privilege dumps. Normalize only the disposable schema name.
+func bridgeSchemaDump(t *testing.T, db *ledger.DB) string {
+	t.Helper()
+	var ddl string
+	err := db.QueryRow(t.Context(), `WITH relations AS (
+		SELECT oid,relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace
+			AND relname IN ('analysis_custody','analysis_policies','analysis_sources','analysis_intents',
+				'detection_runs','findings','finding_evidence','finding_occurrences','lake_detection_receipts')
+	), definitions AS (
+		SELECT format('column %I %s %I %s notnull=%s default=%s',r.relname,a.attnum,a.attname,
+			format_type(a.atttypid,a.atttypmod),a.attnotnull,pg_get_expr(d.adbin,d.adrelid)) AS entry
+			FROM relations r JOIN pg_attribute a ON a.attrelid=r.oid
+			LEFT JOIN pg_attrdef d ON d.adrelid=r.oid AND d.adnum=a.attnum
+			WHERE a.attnum>0 AND NOT a.attisdropped
+		UNION ALL SELECT format('constraint %I %I %s',r.relname,k.conname,pg_get_constraintdef(k.oid))
+			FROM relations r JOIN pg_constraint k ON k.conrelid=r.oid
+		UNION ALL SELECT pg_get_indexdef(i.indexrelid) FROM relations r JOIN pg_index i ON i.indrelid=r.oid
+		UNION ALL SELECT pg_get_viewdef('analysis_originals'::regclass)
+	) SELECT replace(string_agg(entry,E'\n' ORDER BY entry),current_schema()::text,'<schema>') FROM definitions`).Scan(&ddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ddl
+}
+
 func TestM2RolesAndUpgrade(t *testing.T) {
 	version, err := ledger.LatestSchemaVersion()
 	if err != nil {
@@ -246,6 +290,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 	}
 	dumps := map[string]func(*testing.T, *ledger.DB) string{
 		"privileges": privilegeDump, "triggers and functions": triggerDump, "constraints": constraintDump, "projections and grants": projectionDump,
+		"analysis bridge DDL": bridgeSchemaDump,
 	}
 	freshDumps := make(map[string]string, len(dumps))
 	for name, dump := range dumps {

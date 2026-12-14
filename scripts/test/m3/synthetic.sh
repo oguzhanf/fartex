@@ -1,10 +1,10 @@
 # Sourced only after the lane guard. Pin expectations from the generated
-# original and the upload receipt before granting either processing lane.
+# original and upload receipt independently of the derived results.
 stack_login
-ledger=$(stack_container ledger)
 actor=$(api /api/v1/session | jq -er '.operator.id')
 FXM3_CASE=$(api /api/v1/cases -H 'Content-Type: application/json' --data '{"title":"Synthetic exit qualification"}' | jq -er '.id')
 valid_id "$actor" && valid_id "$FXM3_CASE" || fail 'invalid fixture identities'
+approve_fixture_uploads "/api/v1/cases/$FXM3_CASE" "$actor"
 export FXM3_CASE
 FXM3_SESSION_FILE="$work/session"
 FXM3_INPUT="$work/input"
@@ -62,17 +62,6 @@ receipt = dict(Mode="synthetic", Case=case, Origin=origin, TruthSHA256=hashlib.s
 Path(directory, "receipt.json").write_text(json.dumps(receipt))
 PY
 
-docker exec -i "$ledger" psql -XqtA -v ON_ERROR_STOP=1 -U fartex -d fartex \
-    -v c="$FXM3_CASE" -v e="$id" -v a="$actor" -v sha="$sha" <<'SQL'
-BEGIN;
-INSERT INTO analysis_sources(case_id,evidence_id)
-SELECT e.case_id,e.id FROM evidence e JOIN cases c ON c.id=e.case_id
-WHERE e.case_id=:'c' AND e.id=:'e' AND c.created_by=:'a' AND e.event_log
-    AND e.sha256=:'sha' AND e.size_bytes=69632 AND e.source->>'type'='upload';
-INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES (:'c',:'e',:'a');
-COMMIT;
-SQL
-printf '%s\n' 'mode=synthetic grants=explicit_fixture_processing_and_reader'
 deadline=$(( $(date +%s) + 300 ))
 until api "/api/v1/cases/$FXM3_CASE/analysis-progress" |
     jq -e '.covered >= 2 and .failed == 0 and .pending == 0 and .deferred == 0 and .active == 0' >/dev/null; do

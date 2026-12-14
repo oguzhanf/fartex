@@ -268,6 +268,28 @@ func runFixture(t *testing.T, worker *Worker) error {
 }
 
 func TestM2CustodyPreservesNativeEvidence(t *testing.T) {
+	t.Run("classification_uses_local_digest_without_claiming_source_verification", func(t *testing.T) {
+		w, l, ordinary, _, _ := seed(t, "fixture-source")
+		w.Custody.(*Custody).profiles[0].Classify = func(item reach.Item) reach.Classification {
+			if item.SHA256 == digest(fixture) {
+				return reach.Ordinary
+			}
+			return reach.Uncertain
+		}
+		w.Profiles[0].Connector = fixtureConnector(func(ctx context.Context, _ broker.Connection, scope reach.Scope, sink reach.Sink) error {
+			item := fixtureItem(scope)
+			item.SHA256 = ""
+			return sink.Put(ctx, item, strings.NewReader(fixture))
+		})
+		if err := runFixture(t, w); err != nil {
+			t.Fatal(err)
+		}
+		m, err := l.manifests[0].VerifyManifest(l.key)
+		if err != nil || m.Object == nil || m.Object.SourceSHA256 != "" || m.Object.Verification.SHA256 != evidence.VerificationUnavailable ||
+			m.Object.Restricted != nil || !ordinary.HasBlob(digest(fixture)) || len(l.objects) != 1 {
+			t.Fatal("custody must classify using the computed digest and preserve the source verification result")
+		}
+	})
 	w, l, ordinary, _, _ := seed(t, "fixture-source")
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {

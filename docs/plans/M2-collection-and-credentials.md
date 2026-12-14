@@ -1066,3 +1066,26 @@ Both added 24 passes over baseline. The skipped OpenSSH and kind tests ran separ
 **Owner decision needed for brokered originals.** M2 preserves separate ordinary brokered and restricted stores. M3 requires an eligible ordinary source, an explicit processing grant and live authorization checks. Migration 0024 `analysis_reconcile_brokered` joins an existing ordinary evidence identity by case, digest and size. It neither creates that identity nor supplies the normalizer with a reader for the separate brokered store. A grant alone cannot bridge this gap. Should analysis use a dedicated authorized reader keyed by brokered identity or an explicitly approved linked ordinary record? No bridge or automatic grant policy was added. The installed OpenSSH-to-search pass remains unverified. The EVTX replay exercised ordinary uploads only.
 
 **Final verification.** The named canary rerun recorded 22 passed, 0 failed and 24 unverified after the receipt fix. It repeated the EVTX replay successfully. Each installed controller returned 3 on its final run, indicating incomplete qualification. The Python controller tests passed 25/25. Both whole-module suites used Go 1.26.12, `go test -p 1 -count=1 -json ./...`, two CPUs, 2 GiB, GOMAXPROCS=2, GOGC=50 and private disk-backed PostgreSQL 17.12 with UTF-8 and SCRAM. Default named tests passed/failed/skipped 2,479/0/27 and `-tags fartex_fake` 2,493/0/27. Packages were 47/0/9 in each mode. Skips include external samples, OpenSSH, kind, native and installed integration fixtures and Git index mode. The new upgrade regression added one pass per mode. No OOM kills occurred. All four host Docker inventories for the run prefix were empty after cleanup. The seven development containers remained running and healthy.
+
+### Task 8 follow-up — brokered analysis bridge
+
+The owner has NOT decided either question. The orchestrator is taking the recommended option for each as a **provisional default**, because the software is unreleased and both are cheap to reverse.
+
+The [provisional decision](../decisions/M2-M3-brokered-analysis-bridge.md) keeps one custody record. The dedicated reader binds the brokered object ID to the lease, case, manifest and original digest. Analysis and scanning mount only the ordinary collected store read-only alongside ordinary evidence. Restricted bytes remain unavailable to analysis, ordinary downloads and the model.
+
+The Linux SSH profile accepts a reviewed SHA-256 under the source name and object key in `ssh_ordinary_sha256` in protected `connectors.json`. Only `journal` with `journal.export` and `audit` with `audit.log` qualify. Missing or mismatched pins keep the object sealed. An analysis policy alone cannot release a sealed object. The [installed fixture](../../scripts/test/m2/ssh_search.py) compares HTTP search locators and custody hashes and keeps the state object restricted.
+
+**Disposable Debian amd64 verification, 15 December 2026.** The installed OpenSSH fixture committed two ordinary originals and one sealed state object. Search and detail returned exactly four events with the original custody UUIDs and independently computed SHA-256 values. The 201-byte journal had offsets 0 and 95. The 113-byte audit log had offsets 0 and 56. No sealed event appeared.
+
+The M1 update preserved the old evidence and finding. The first controller attempt mistook activation of the analysis overlay for a warm install. The corrected run verified all three workers after activation, then repeated the warm install and required the original no-op response. The final M2 controller results all returned 3 for incomplete qualification. Unverified counts include checks outside each selected lane.
+
+| Lane | Passed | Failed | Unverified |
+|---|---:|---:|---:|
+| Disposable | 30 | 0 | 16 |
+| Source matrix including OpenSSH and kind | 9 | 0 | 37 |
+| Install and upgrade | 23 | 0 | 24 |
+| Custody restore | 22 | 0 | 24 |
+| Secret canaries and outages | 22 | 0 | 24 |
+| Analyst walkthrough, isolation only | 1 | 0 | 45 |
+
+The separate offline lifecycle cases passed 12 install, 16 backup and restore, 17 update and 16 uninstall checks with no failures, skips or findings. The runs used a private disconnected engine with its own storage. No live source or lab was contacted. This is not an M2 or M3 milestone exit.

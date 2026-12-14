@@ -42,10 +42,29 @@ type serviceConfig struct {
 	EvidenceDir     string                             `json:"evidence_dir"`
 	Worker          string                             `json:"worker"`
 	SSHUsers        map[string]string                  `json:"ssh_users"`
+	SSHOrdinary     map[string]map[string]string       `json:"ssh_ordinary_sha256"`
 	Kubernetes      map[string]kubernetes.Registration `json:"kubernetes"`
 }
 
 var errConfig = errors.New("connector configuration unavailable or invalid")
+
+// Only an explicitly reviewed digest for this verified source and fixed
+// operation may leave restricted custody. A filename alone grants nothing.
+func (cfg serviceConfig) sshCustody() brokered.CustodyProfile {
+	return brokered.CustodyProfile{
+		ID: ssh.LinuxProfileID, Revision: ssh.ProfileRevision,
+		Classify: func(item reach.Item) reach.Classification {
+			if !evidence.ValidHash(item.SHA256) || cfg.SSHOrdinary[item.Source][item.ObjectKey] != item.SHA256 {
+				return reach.Uncertain
+			}
+			if item.ObjectKey == "journal" && item.OriginalName == "journal.export" ||
+				item.ObjectKey == "audit" && item.OriginalName == "audit.log" {
+				return reach.Ordinary
+			}
+			return reach.Uncertain
+		},
+	}
+}
 
 const readyFile = "/run/private/ready"
 
@@ -235,7 +254,7 @@ func serve(ctx, startup context.Context, cfg serviceConfig, b *broker.Broker, co
 	}
 	defer published.Close()
 	worker := brokered.Worker{
-		Ledger: connectorLedger, Broker: b, Custody: brokered.NewCustody(published, restricted, signer, custodyLedger),
+		Ledger: connectorLedger, Broker: b, Custody: brokered.NewCustody(published, restricted, signer, custodyLedger, cfg.sshCustody()),
 		Profiles: []brokered.Profile{
 			{ID: ssh.LinuxProfileID, Revision: ssh.ProfileRevision, Connector: ssh.Linux()},
 			{ID: kubernetes.ProfileID, Revision: kubernetes.ProfileRevision, Connector: kubernetes.Connector{}},

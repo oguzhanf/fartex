@@ -140,7 +140,9 @@ var matrix = map[string]decision{
 
 	// Migration 0021 exposes only guarded functions to the analysis lanes.
 	"analysis_case_queue":        {},
+	"analysis_custody":           {},
 	"analysis_intents":           {},
+	"analysis_policies":          {},
 	"analysis_queue_limits":      {},
 	"analysis_readers":           {},
 	"analysis_revisions":         {},

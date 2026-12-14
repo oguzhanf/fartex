@@ -24,6 +24,7 @@ actor=$(api /api/v1/session | jq -er '.operator.id')
 case_id=$(api /api/v1/cases -H 'Content-Type: application/json' --data '{"title":"Synthetic detection verification"}' | jq -er '.id')
 valid_id "$case_id" && valid_id "$actor" || fail 'invalid synthetic case identity'
 path="/api/v1/cases/$case_id"
+approve_fixture_uploads "$path" "$actor"
 id=$(api "$path/evidence" -F "file=@$file;filename=Synthetic.evtx" |
     jq -er --arg hash "$hash" --argjson bytes "$bytes" --arg c "$case_id" '
         select(.case_id == $c and .sha256 == $hash and .size_bytes == $bytes and .event_log) | .id')
@@ -33,18 +34,6 @@ sql() {
     docker exec -i "$ledger" psql -XqtA -v ON_ERROR_STOP=1 -U fartex -d fartex \
         -v c="$case_id" -v e="$id" -v a="$actor" -v sha="$hash" -v bytes="$bytes"
 }
-
-# The owner grants just this committed upload to its creator. Let the fleet
-# reconcile both lanes. No job, finding or evidence metadata is seeded here.
-sql <<'SQL'
-BEGIN;
-INSERT INTO analysis_sources (case_id,evidence_id)
-SELECT e.case_id,e.id FROM evidence e JOIN cases c ON c.id=e.case_id
-WHERE e.case_id=:'c' AND e.id=:'e' AND c.created_by=:'a' AND e.event_log
-    AND e.sha256=:'sha' AND e.size_bytes=:'bytes' AND e.source->>'type'='upload';
-INSERT INTO analysis_readers (case_id,evidence_id,actor_id) VALUES (:'c',:'e',:'a');
-COMMIT;
-SQL
 
 deadline=$(( $(date +%s) + 300 ))
 while :; do

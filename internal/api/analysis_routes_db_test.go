@@ -21,6 +21,7 @@ import (
 	"github.com/oguzhanf/fartex/internal/analysis/parquet"
 	"github.com/oguzhanf/fartex/internal/lakequery"
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
 )
 
 type m3RouteReader struct {
@@ -85,7 +86,7 @@ func m3RouteSource(t *testing.T, f *dbFixture, caseID, actorID, label string, gr
 	if err != nil {
 		t.Fatal(err)
 	}
-	execReachFixture(t, f, "INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2)", caseID, id)
+	ledgertest.GrantUpload(t, f.db, caseID, id)
 	if grant {
 		m3RouteGrant(t, f, caseID, id, actorID, true)
 	}

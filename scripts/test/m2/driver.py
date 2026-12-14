@@ -122,7 +122,7 @@ def pinned(file, root=None):
     return digest
 
 
-def request(path, code=200, data=None, cookie="", content="application/json", raw=False):
+def request(path, code=200, data=None, cookie="", content="application/json", raw=False, *, method=None):
     headers = {"Origin": "http://127.0.0.1:7780", "X-Fartex-Request": "1",
                "Content-Type": content}
     if cookie:
@@ -131,7 +131,7 @@ def request(path, code=200, data=None, cookie="", content="application/json", ra
         data = json.dumps(data)
     conn = http.client.HTTPConnection("127.0.0.1", 7780, timeout=20)
     try:
-        conn.request("GET" if data is None else "POST", path, data, headers)
+        conn.request(method or ("GET" if data is None else "POST"), path, data, headers)
         response = conn.getresponse()
         require(response.status == code)
         body = response.read(2**20 + 1)
@@ -422,6 +422,17 @@ class Driver:
             from historical import upgrade_m1
             self.details["M1-upgrade"] = upgrade_m1(bundle, digest)
             self.passed()
+            # Update preserves M1's disabled fleet. Apply the requested overlay
+            # separately so the next install must still be a genuine no-op.
+            if os.getenv("FARTEX_ANALYSIS") == "1":
+                self.begin("analysis-after-upgrade")
+                run(*cmd, digest, env=dict(os.environ, FARTEX_ANALYSIS="1"))
+                services = ["analysis", "lake-query", "yara"]
+                for service in services:
+                    state = run("docker", "inspect", "-f", "{{.State.Status}}", service_id(service))
+                    require(state.strip() == b"running")
+                self.details["analysis-after-upgrade"] = services
+                self.passed()
         for check in (("warm",) if upgrade else ("offline-cold", "warm")):
             self.begin(check)
             started = time.monotonic()

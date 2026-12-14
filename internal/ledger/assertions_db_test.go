@@ -28,7 +28,7 @@ func assertionSource(t *testing.T, db *ledger.DB, c ledger.Case) ledger.SupportR
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, db, `INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, c.ID, e.ID)
+	ledgertest.GrantUpload(t, db, c.ID, e.ID)
 	mustExec(t, db, `INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, c.ID, e.ID, c.CreatedBy)
 	return ledger.SupportRef{Kind: "evidence", ObjectID: e.ID, EvidenceID: e.ID, Locator: "sha256:" + e.SHA256}
 }

@@ -5,7 +5,7 @@
 fail() { printf 'm3 stack: %s\n' "$*" >&2; exit 1; }
 
 require_private_engine() {
-    case "${FXM3_PRIVATE_ENGINE:-}" in fxm3f|fxm3g|fxm3i) ;; *) fail 'select a disposable M3 Debian Docker lane';; esac
+    case "${FXM3_PRIVATE_ENGINE:-}" in fxm3f|fxm3g|fxm3i|fxbr) ;; *) fail 'select a disposable M3 Debian Docker lane';; esac
     [ -f /.dockerenv ] && [ -f /usr/local/share/fartex-m1e-test-lane ] || fail 'run inside the Debian lane container'
     [ -z "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ] || fail 'use the lane-local Docker socket'
     [ "$(docker context show)" = default ] || fail 'use the default context inside the lane'
@@ -72,6 +72,13 @@ api() {
     printf 'header = "Cookie: %s"\n' "$cookie" | curl --fail --silent --show-error --max-time 30 -K - \
         -H 'X-Fartex-Request: 1' -H "Origin: $portal" "$@" "$portal$suffix"
 }
+
+approve_fixture_uploads() (
+    policy=$(jq -nc --arg actor "$2" '{sources:["upload"],readers:[$actor]}')
+    api "$1/analysis-policy" -X PUT -H 'Content-Type: application/json' --data "$policy" |
+        jq -e --argjson expected "$policy" '. == $expected' >/dev/null || fail 'fixture policy was not applied'
+    printf '%s\n' 'policy=owner_api M2 milestone exit=false M3 milestone exit=false'
+)
 
 if [ "${0##*/}" = stack.sh ]; then
     for service in ledger api analysis lake-query yara; do

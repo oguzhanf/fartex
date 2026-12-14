@@ -14,7 +14,7 @@ func TestM4IdentityDetectorAliases(t *testing.T) {
 	ctx := context.Background()
 	r := ledgertest.OpenRoles(t)
 	c, item := seedLog(t, r.Owner)
-	mustExec(t, r.Owner, `INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, c.ID, item.ID)
+	ledgertest.GrantUpload(t, r.Owner, c.ID, item.ID)
 	mustExec(t, r.Owner, `INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, c.ID, item.ID, c.CreatedBy)
 	run := begin(t, r.Detect, item.ID)
 	observe := func(record int64, stableID, name string) string {

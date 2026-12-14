@@ -1,5 +1,18 @@
 import type { TextPart } from "./text";
 
+export interface AnalysisPolicy {
+  sources: ("upload" | "ssh" | "kubernetes" | "import")[];
+  readers: string[];
+}
+
+export interface AnalysisBackfillRequest {
+  evidence_ids: string[];
+}
+
+export interface AnalysisBackfillResult {
+  approved: number;
+}
+
 export const EQUALITY_FIELDS = ["source_id", "event_id", "evidence_id", "source_format", "mapping_version", "parser_version", "schema_version"] as const;
 
 export interface EventQuery {

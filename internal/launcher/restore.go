@@ -444,12 +444,18 @@ func (l *Launcher) reconcileRestoredLake(ctx context.Context, home string, inst 
 		UNION
 		SELECT e.sha256, 'evidence/' || e.stored_at FROM evidence e
 		JOIN lake_generations g ON (g.case_id,g.evidence_id)=(e.case_id,e.id) WHERE g.active
+		UNION
+		SELECT a.sha256, 'collected/sha256/' || left(a.sha256,2) || '/' || substr(a.sha256,3,2) || '/' || a.sha256
+		FROM lake_generations g JOIN brokered_objects o ON o.id=g.evidence_id
+		JOIN brokered_artifacts a ON (a.id,a.case_id)=(o.artifact_id,g.case_id)
+		WHERE g.active AND NOT a.restricted AND NOT EXISTS (
+			SELECT FROM brokered_artifacts r WHERE r.case_id=a.case_id AND r.sha256=a.sha256 AND r.restricted)
 	) x LIMIT 10001`
 	result := l.compose(ctx, home, "exec", "-T", "ledger", "psql", "-w", "-U", "fartex", "-d", "fartex", "-At", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-c", query)
 	if !result.ok() {
 		return errors.New("The restored lake manifest could not be reconciled.")
 	}
-	var lake, evidence strings.Builder
+	var lake, evidence, collected strings.Builder
 	for i, line := range strings.Split(strings.TrimSpace(result.stdout), "\n") {
 		if line == "" {
 			continue
@@ -464,6 +470,8 @@ func (l *Launcher) reconcileRestoredLake(ctx context.Context, home string, inst 
 			fmt.Fprintf(&lake, "%s  /data/lake/%s\n", hash, name)
 		case dir == "evidence" && restoredEvidenceKey.MatchString(name) && strings.HasSuffix(name, "/"+hash):
 			fmt.Fprintf(&evidence, "%s  /data/evidence/%s\n", hash, name)
+		case dir == "collected" && name == "sha256/"+hash[:2]+"/"+hash[2:4]+"/"+hash:
+			fmt.Fprintf(&collected, "%s  /data/collected/%s\n", hash, name)
 		default:
 			return errors.New("The restored lake manifest contains an invalid object path.")
 		}
@@ -474,6 +482,7 @@ func (l *Launcher) reconcileRestoredLake(ctx context.Context, home string, inst 
 	}{
 		{&lake, lakeToolArgs(inst, true, "sha256sum", "--check", "--strict", "--quiet", "-")},
 		{&evidence, evidenceToolArgs(inst, true, "sha256sum", "--check", "--strict", "--quiet", "-")},
+		{&collected, custodyStore{name: "collected"}.toolArgs(inst, true, "sha256sum", "--check", "--strict", "--quiet", "-")},
 	} {
 		if check.list.Len() > 0 {
 			if r := l.streamCommand(ctx, strings.NewReader(check.list.String()), io.Discard, check.args...); !r.ok() {
@@ -638,6 +647,11 @@ func allowedDumpObject(object string) bool {
 			"analysis_orphan_guard(text)", "analysis_fleet_ready()", "analysis_fleet_pressure(text, boolean)",
 			"analysis_reconcile_brokered(uuid, uuid, text)":
 			return true
+		case "analysis_policy_get(uuid, uuid)", "analysis_policy_set(uuid, uuid, text[], uuid[])",
+			"analysis_policy_backfill(uuid, uuid, uuid[])", "analysis_visible_sources(uuid, uuid)",
+			"analysis_commit_source()", "analysis_check_legacy()", "analysis_apply_policy(uuid, uuid, boolean)",
+			"analysis_policy_owner(uuid, uuid)", "analysis_brokered_manifest(jsonb)":
+			return true
 		case "lake_publish_segment(uuid, uuid, uuid, text, text, text, bigint, jsonb, jsonb)",
 			"lake_pending_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb)",
 			"lake_activate_generation(uuid, uuid, uuid, text, text, text, bigint, text, jsonb, text)",
@@ -669,6 +683,8 @@ func allowedDumpObject(object string) bool {
 		}
 	case "VIEW":
 		switch name {
+		case "analysis_originals":
+			return true
 		case "agent_model_evidence", "agent_model_findings", "agent_model_occurrences", "agent_model_entities",
 			"agent_model_edges", "agent_model_analyses", "agent_model_collections", "agent_model_cases":
 			return true

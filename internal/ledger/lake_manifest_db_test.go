@@ -55,8 +55,9 @@ func newLakeFixture(t *testing.T) lakeFixture {
 		t.Fatal(err)
 	}
 	evidenceID := ledger.NewID()
-	mustExec(t, roles.Owner, "INSERT INTO evidence(id,case_id,sha256,size_bytes,kind,original_name,source,stored_at,added_by) VALUES ($1,$2,$3,$4,'file','fixture','{}','fixture','fixture')", evidenceID, caseID, sha, size)
-	mustExec(t, roles.Owner, "INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2)", caseID, evidenceID)
+	mustExec(t, roles.Owner, `INSERT INTO evidence(id,case_id,sha256,size_bytes,kind,original_name,source,stored_at,added_by)
+		VALUES ($1,$2,$3,$4,'file','fixture','{"type":"upload"}','fixture','fixture')`, evidenceID, caseID, sha, size)
+	ledgertest.GrantUpload(t, roles.Owner, caseID, evidenceID)
 	mustExec(t, roles.Owner, "INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES ($1,$2,$3)", caseID, evidenceID, actorID)
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {

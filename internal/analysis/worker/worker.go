@@ -40,6 +40,7 @@ const (
 type Worker struct {
 	DB                *ledger.DB
 	Store             *evidence.Store
+	Brokered          *evidence.Store
 	Lake              *os.Root
 	Scratch, ID, Kind string
 	LakePressure      func(context.Context) analysis.Pressure
@@ -178,7 +179,8 @@ func (w *Worker) heartbeat(ctx context.Context, lease analysis.Lease, stop conte
 
 type workSource struct {
 	SHA256, Profile, Format, ResultSource, ManifestSHA256 string
-	SourceID                                              string
+	SourceID, ObjectID                                    string
+	Brokered                                              bool
 	Size                                                  int64
 	ObservedAt, IngestedAt                                time.Time
 	EventLog, NormalizationPending                        bool
@@ -255,8 +257,7 @@ func (w *Worker) normalize(ctx context.Context, lease analysis.Lease, source wor
 			_, err := w.DB.RenewAnalysis(ctx, lease)
 			return err
 		}}
-	ctx = ocsf.WithStagingAuthorization(ctx, input)
-	file, err := ocsf.StageVerified(ctx, w.Store, ref, w.Scratch, maxSourceBytes)
+	ctx, file, err := w.reader(lease, source).stage(ctx, input, w.Scratch)
 	if err != nil {
 		return w.fail(ctx, lease, err)
 	}
@@ -362,7 +363,7 @@ func (w *Worker) scan(ctx context.Context, lease analysis.Lease, source workSour
 		if !hasSpace(w.ScratchPressure(ctx), ref.Size) {
 			return w.finish(ctx, lease, "retry", "storage_pressure")
 		}
-		reader, err := w.Store.OpenRecorded(ctx, ref.SHA256, ref.Size)
+		reader, err := w.reader(lease, source).open(ctx, ref)
 		if err != nil {
 			return w.fail(ctx, lease, err)
 		}

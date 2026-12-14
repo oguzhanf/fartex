@@ -97,11 +97,11 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate an earlier legacy copy of a document that custody later seals.
-	sealedID := ledger.NewID()
+	sealedID, sealedObject := ledger.NewID(), ledger.NewID()
 	mustExec(t, owner, `INSERT INTO brokered_artifacts(id,case_id,sha256,size_bytes,restricted) VALUES ($1,$2,$3,1000,true)`,
 		sealedID, caseID, restricted.SHA256)
-	mustExec(t, owner, `INSERT INTO brokered_objects(collection_id,artifact_id,source,object_key,object_version,receipt)
-		VALUES ($1,$2,$3,$4,'1',jsonb_build_object('secret',$5::text))`, grant.CollectionID, sealedID, hostile+credentials, hostile+evidenceSecret, evidenceSecret)
+	mustExec(t, owner, `INSERT INTO brokered_objects(collection_id,artifact_id,source,object_key,object_version,receipt,id)
+		VALUES ($1,$2,$3,$4,'1',jsonb_build_object('secret',$5::text),$6)`, grant.CollectionID, sealedID, hostile+credentials, hostile+evidenceSecret, evidenceSecret, sealedObject)
 	seedDerived := func(evidenceID, tag string) (findingID, entityID string, occurrenceID int64) {
 		run := begin(t, owner, evidenceID)
 		m := match("rule-"+tag, 1, "projection-host-"+tag)
@@ -144,6 +144,9 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 		if _, _, err := investigator.AgentEvidenceList(ctx, caseID, restricted.ID, 10); !errors.Is(err, ledger.ErrBadCursor) {
 			t.Errorf("restricted evidence is accepted as a cursor: %v", err)
 		}
+		if _, _, err := investigator.AgentEvidenceList(ctx, caseID, sealedObject, 10); !errors.Is(err, ledger.ErrBadCursor) {
+			t.Errorf("sealed brokered object is accepted as a cursor: %v", err)
+		}
 		if _, err := investigator.AgentFinding(ctx, caseID, restrictedFinding); !errors.Is(err, ledger.ErrNotFound) {
 			t.Errorf("restricted finding resolves: %v", err)
 		}
@@ -153,8 +156,8 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 		if _, _, err := investigator.AgentTimeline(ctx, caseID, ledger.AgentTimelineQuery{After: restrictedOccurrence}); !errors.Is(err, ledger.ErrBadCursor) {
 			t.Errorf("restricted occurrence is accepted as a cursor: %v", err)
 		}
-		visible, err := f.roles.API.ReachEvidenceVisible(ctx, caseID, []string{allowed.ID, restricted.ID, sealedID})
-		if err != nil || !visible[allowed.ID] || visible[restricted.ID] || visible[sealedID] {
+		visible, err := f.roles.API.ReachEvidenceVisible(ctx, caseID, []string{allowed.ID, restricted.ID, sealedID, sealedObject})
+		if err != nil || !visible[allowed.ID] || visible[restricted.ID] || visible[sealedID] || visible[sealedObject] {
 			t.Errorf("legacy API evidence eligibility = %v (%v)", visible, err)
 		}
 	})
@@ -210,7 +213,7 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 	assertSafe := func(name string, data []byte) {
 		t.Helper()
 		for _, marker := range []string{credentials, evidenceSecret, derivedSecret, connectorSecret, "fixture-hostile", restricted.ID,
-			restrictedFinding, restrictedEntity, sealedID, grant.CollectionID, f.scope.Target.ID, f.scope.Target.ProfileID} {
+			restrictedFinding, restrictedEntity, sealedID, sealedObject, grant.CollectionID, f.scope.Target.ID, f.scope.Target.ProfileID} {
 			if bytes.Contains(data, []byte(marker)) {
 				t.Errorf("%s contains a forbidden projection marker: %q", name, marker)
 			}
@@ -243,7 +246,7 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 		t.Fatalf("begin citation run: %v (%v)", begun, err)
 	}
 	for _, item := range []ledger.Citation{
-		{Kind: ledger.CiteEvidence, ID: restricted.ID}, {Kind: ledger.CiteEvidence, ID: sealedID},
+		{Kind: ledger.CiteEvidence, ID: restricted.ID}, {Kind: ledger.CiteEvidence, ID: sealedID}, {Kind: ledger.CiteEvidence, ID: sealedObject},
 		{Kind: ledger.CiteFinding, ID: restrictedFinding}, {Kind: ledger.CiteEntity, ID: restrictedEntity},
 		{Kind: ledger.CiteOccurrence, ID: strconv.FormatInt(restrictedOccurrence, 10)},
 	} {

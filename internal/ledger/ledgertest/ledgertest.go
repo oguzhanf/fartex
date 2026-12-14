@@ -34,6 +34,32 @@ func Open(t testing.TB) *ledger.DB { return open(t, true) }
 // that build an older schema and upgrade it.
 func OpenUnmigrated(t testing.TB) *ledger.DB { return open(t, false) }
 
+// GrantUpload authorizes processing without scheduling the default revision.
+// Queue fixtures supply their own revisions, readers and visibility changes.
+func GrantUpload(t testing.TB, owner *ledger.DB, caseID, id string) {
+	t.Helper()
+	ctx := t.Context()
+	version, err := owner.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version < 27 {
+		// The migration 21 -> 22 fixture predates case policies.
+		if _, err := owner.Exec(ctx, "INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2)", caseID, id); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO analysis_policies(case_id,sources,readers)
+		VALUES ($1,'{upload}','{}') ON CONFLICT DO NOTHING`, caseID); err != nil {
+		t.Fatal(err)
+	}
+	var granted bool
+	if err := owner.QueryRow(ctx, "SELECT analysis_apply_policy($1,$2,true)", caseID, id).Scan(&granted); err != nil || !granted {
+		t.Fatalf("fixture processing grant: %v, %v", granted, err)
+	}
+}
+
 func open(t testing.TB, migrate bool) *ledger.DB {
 	t.Helper()
 	url := os.Getenv("FARTEX_TEST_DB_URL")

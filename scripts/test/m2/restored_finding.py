@@ -1,4 +1,4 @@
-"""Synthetic EVTX only. Explicit fixture grants, no production grant policy."""
+"""Synthetic EVTX only. The case owner approves uploads before custody."""
 import hashlib
 import json
 from pathlib import Path
@@ -19,6 +19,9 @@ def sql(case, evidence, actor, statement):
 def analyze(owner, data):
     case = request("/api/v1/cases", 201, {"title": "M2 synthetic EVTX"}, owner)["id"]
     actor = request("/api/v1/session", cookie=owner)["operator"]["id"]
+    policy = dict(sources=["upload"], readers=[actor])
+    require(request("/api/v1/cases/" + case + "/analysis-policy", 200, policy, owner, method="PUT") == policy)
+    print("Synthetic upload policy verified. M2 milestone exit=false M3 milestone exit=false", flush=True)
     body = (b'--fxevtx\r\nContent-Disposition: form-data; name="file"; filename="Synthetic.evtx"\r\n'
             b'Content-Type: application/octet-stream\r\n\r\n' + data + b'\r\n--fxevtx--\r\n')
     row = request("/api/v1/cases/" + case + "/evidence", 201, body, owner,
@@ -27,15 +30,6 @@ def analyze(owner, data):
     require(row["case_id"] == case and row["event_log"] and row["sha256"] == digest
             and row["size_bytes"] == len(data))
     evidence = row["id"]
-    sql(case, evidence, actor, """
-        BEGIN;
-        INSERT INTO analysis_sources(case_id,evidence_id)
-        SELECT e.case_id,e.id FROM evidence e JOIN cases c ON c.id=e.case_id
-        WHERE e.case_id=:'c' AND e.id=:'e' AND c.created_by=:'a'
-        AND e.event_log AND e.source->>'type'='upload';
-        INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES (:'c',:'e',:'a');
-        COMMIT;
-    """)
     deadline = time.monotonic() + 300
     while True:
         state = sql(case, evidence, actor, """

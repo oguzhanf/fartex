@@ -47,6 +47,7 @@ const connectorsConfig = `{
   "evidence_dir": "/data/collected",
   "worker": "connectors-1",
   "ssh_users": {},
+  "ssh_ordinary_sha256": {},
   "kubernetes": {}
 }
 `

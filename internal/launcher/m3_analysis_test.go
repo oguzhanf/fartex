@@ -23,6 +23,47 @@ import (
 	"github.com/oguzhanf/fartex/internal/release"
 )
 
+func TestBrokeredReaderKit(t *testing.T) {
+	enabled := true
+	home := t.TempDir()
+	inst, err := saveInstallation(home, installation{useAnalysis: &enabled}, defaultPort, "dev", endpointRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, analysisFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay := mustParse(t, analysisFile, string(data))
+	for _, service := range []string{"analysis", "yara", "lake-query", "analysis-init"} {
+		node := overlay.get("services", service)
+		want := service == "analysis" || service == "yara"
+		if want {
+			value := node.get("environment", "FARTEX_BROKERED_EVIDENCE_DIR")
+			if value == nil || value.scalar != "/data/collected" {
+				t.Errorf("%s lacks a dedicated original reader", service)
+			}
+		}
+		found := false
+		for _, m := range serviceMounts(t, node) {
+			switch m.volume {
+			case "fartex-collected":
+				if m.path != "/data/collected" || m.mode != "ro" || found {
+					t.Errorf("%s exceeds read-only original access", service)
+				}
+				found = true
+			case "fartex-restricted", "fartex-broker", "fartex-import":
+				t.Errorf("%s has private custody or staging access", service)
+			}
+		}
+		if found != want || node.get("labels", installOwnerLabel).scalar != inst.state.InstallID ||
+			node.get("user").scalar != "65532:65532" || node.get("read_only").scalar != "true" ||
+			node.get("cap_drop").list[0].scalar != "ALL" || node.get("security_opt").list[0].scalar != "no-new-privileges:true" {
+			t.Errorf("%s lacks the expected isolation", service)
+		}
+	}
+}
+
 func TestM3AnalysisOverlayPolicy(t *testing.T) {
 	data, err := analysisOverlay(kit.Kit)
 	if err != nil {
@@ -251,7 +292,49 @@ func TestM3AnalysisInstallIdempotency(t *testing.T) {
 	}
 }
 
+type originalRestoreProbe struct {
+	*fakeEngine
+	mount, input string
+}
+
+func (p *originalRestoreProbe) RunStream(_ context.Context, in io.Reader, _ io.Writer, _ string, args ...string) (string, int, error) {
+	data, err := io.ReadAll(in)
+	p.input = string(data)
+	p.mount = strings.Join(args, " ")
+	return "", 0, err
+}
+
 func TestM3LakeBackupValidation(t *testing.T) {
+	t.Run("brokered_original_verification", func(t *testing.T) {
+		f := dataFixture(t)
+		probe := &originalRestoreProbe{fakeEngine: f.engine}
+		f.app.runner = probe
+		hash := strings.Repeat("ab", 32)
+		path := "collected/sha256/ab/ab/" + hash
+		f.engine.hook = func(args []string) (string, string, int, bool) {
+			if slices.Contains(args, "psql") {
+				if !strings.Contains(args[len(args)-1], "brokered_objects") {
+					t.Error("restore does not reconcile brokered object identity")
+				}
+				return hash + "\t" + path, "", 0, true
+			}
+			return "", "", 0, false
+		}
+		check := func() error {
+			return f.app.reconcileRestoredLake(t.Context(), f.home, mustLoad(t, f.home))
+		}
+		if err := check(); err != nil || probe.input != hash+"  /data/"+path+"\n" ||
+			!strings.Contains(probe.mount, "fartex-collected:/data/collected:ro") ||
+			strings.Contains(probe.mount, "fartex-restricted") || !strings.Contains(probe.mount, "sha256sum") {
+			t.Fatalf("original restore check failed: %v, %q, %q", err, probe.input, probe.mount)
+		}
+		for _, bad := range []string{"restricted/sha256/ab/ab/" + hash, "collected/sha256/aa/bb/" + hash, "collected/../" + hash} {
+			path = bad
+			if check() == nil {
+				t.Errorf("unsafe restored path accepted: %s", path)
+			}
+		}
+	})
 	contents := []byte("synthetic derived file")
 	key := strings.Repeat("a", 64) + "-" + sha256hex(contents) + ".parquet"
 	for _, test := range []struct {
@@ -432,14 +515,23 @@ func testM3InstallAMD64(t *testing.T) {
 		if routes := check("nsenter", "-t", pid, "-n", "ip", "-6", "route", "show", "default"); routes != "" {
 			t.Errorf("%s has an IPv6 default route", service)
 		}
+		hasOrdinary := false
 		for _, mount := range got.Mounts {
+			if mount.Destination == "/data/collected" {
+				hasOrdinary = true
+			}
 			if strings.HasSuffix(mount.Destination, ".sock") || mount.RW &&
-				(mount.Destination == "/data/evidence" || strings.HasPrefix(mount.Destination, "/run/secrets/")) {
+				(mount.Destination == "/data/evidence" || mount.Destination == "/data/collected" ||
+					strings.HasPrefix(mount.Destination, "/run/secrets/")) ||
+				mount.Destination == "/data/restricted" || mount.Destination == "/data/broker" || mount.Destination == "/data/import" {
 				t.Errorf("%s has an unsafe volume or secret ACL", service)
 			}
 			if service == "lake-query" && strings.HasPrefix(mount.Destination, "/data/") {
 				t.Error("lake query has direct evidence or lake access")
 			}
+		}
+		if hasOrdinary != (service == "analysis" || service == "yara") {
+			t.Errorf("%s unexpected access to ordinary brokered originals", service)
 		}
 		if service == "lake-query" && slices.ContainsFunc(got.Config.Env, func(env string) bool { return strings.HasPrefix(env, "FARTEX_DB_") }) {
 			t.Error("lake query has database configuration")

@@ -125,7 +125,7 @@ async function run() {
   const result={mode,case:t.Case,status:'pass',milestone:false,sources,events:Timeline.length,
     unknownTime:Timeline.length-known.length,strictPairs:Timeline.filter(r=>r.AfterPrevious).length,
     bounds:bounded.items.length,detections:found.length,requests:times.length,maxMs:Math.max(...times),
-    upstreamVisits:0,grants:mode==='synthetic'?'explicit fixture processing and reader grants':'pre-provisioned'}
+    upstreamVisits:0,grants:mode==='synthetic'?'synthetic source and reader access verified':'pre-provisioned'}
   writeFileSync(out+'/reconciliation.json',JSON.stringify(result),{flag:'wx',mode:0o600})
   console.log(JSON.stringify(result))
 }

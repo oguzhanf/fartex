@@ -57,9 +57,9 @@ func TestM3FleetRecovery(t *testing.T) {
 	execSQL(`INSERT INTO operators(id,name) VALUES ($1,'fleet-reader')`, actorID)
 	execSQL(`INSERT INTO cases(id,ref,title,created_by) VALUES ($1,$2,'fleet',$3)`, caseID, caseID, actorID)
 	execSQL(`INSERT INTO evidence(id,case_id,sha256,size_bytes,kind,original_name,source,stored_at,added_by)
-		VALUES ($1,$2,$3,$4,'file','audit.log','{"profile":"brokered:linux-ssh","format":"audit.log"}','fixture','fixture')`,
+		VALUES ($1,$2,$3,$4,'file','audit.log','{"type":"upload","profile":"brokered:linux-ssh","format":"audit.log"}','fixture','fixture')`,
 		evidenceID, caseID, sha, size)
-	execSQL(`INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2)`, caseID, evidenceID)
+	ledgertest.GrantUpload(t, roles.Owner, caseID, evidenceID)
 	execSQL(`INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES ($1,$2,$3)`, caseID, evidenceID, actorID)
 	pool, err := pgxpool.NewWithConfig(ctx, roles.RoleConfig(ledger.RoleNormalizer))
 	if err != nil {
