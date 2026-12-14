@@ -1,0 +1,271 @@
+# M3 Analysis and the Event Lake Implementation Plan
+
+> **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and the passing result. Give each task a fresh review. A skipped required test leaves its check open.
+
+**Goal.** Analysts can search and inspect the events from a complete lab run in one case, follow matches back to preserved evidence, and see when sources or processing leave gaps.
+
+**Architecture.** Preserve originals and acquisition receipts in the evidence store. Scoped workers claim PostgreSQL jobs, normalize records and publish immutable Parquet segments through a fenced manifest. The API authorizes every read and gives private DuckDB workers bounded typed requests over eligible segments. Sigma and YARA findings feed the existing ledger and portal, while the existing Chainsaw path stays available for Windows EVTX.
+
+**Tech stack.** Go 1.26.12, PostgreSQL 17, `parquet-go` v0.33.1, DuckDB v2.0.1, OCSF 1.10.0, Chainsaw v2.18.1, Sigma and YARA-X v1.25.0, React and TypeScript. Engine and schema pins are proposed in the decision records. Use the existing Linux container deployment, Compose profiles and installer. Qualify both Linux image architectures.
+
+**Spec.** Apply [owner requirements](../owner-requirements.md) 6 and 7, [design goals](../design-goals.md) DG-13, DG-14, DG-16 and DG-18, then [implementation plan](../implementation-plan.md) M3, Components and Review Focus. Also apply source and processing restrictions from the [M2 plan](M2-collection-and-credentials.md) and installation contracts from the [M1e plan](M1e-install-and-deploy.md). The two private research reports supply context below the governing documents.
+
+## Global Constraints
+
+- Purely defensive. No hack-back, no offensive capability.
+- No commercial-only software in the product. Every dependency gets a licence-register entry before it is added.
+- Runs on Linux, Windows, macOS and Kubernetes, on-prem or in the cloud.
+- One portal. Zero visits to an upstream tool console for any required analyst task (DG-5).
+- Deploy: 15 minutes or less cold, 2 minutes or less warm, 5 wizard questions or fewer, no hand-edited configuration (DG-1, DG-2).
+- Any AI model provider can be brought in. Claude is the default and the reference for testing. Every provider is reached only through the model gateway. Secrets never enter model context.
+- Safety never depends on the model. Policy, approval and the executor apply the same way whichever model is in use.
+- Evidence text is data. It is never treated as an instruction, by a model or by the portal.
+- Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
+- Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
+- Other workloads on the build machine are never touched.
+- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- All builds and tests run in containers. GitHub Actions is not used as a test runner.
+- Each design goal a milestone touches is checked by a test or a measured lab step.
+
+## Review Focus
+
+| Focus | Gate |
+|---|---|
+| 1. Hostile text in evidence, portal portion | Synthetic hostile fields stay text in all existing and new views, accessibility labels, graph renderers, clipboard, downloads, CSV and CLI diagnostics. URLs carried by evidence stay plain text. Evidence navigation uses authorized, server-issued IDs. Tasks 7, 8, 9 and 11. |
+| 5. Clocks disagree | Preserve raw claimed time, offset, precision, clock basis, observed/ingest times and uncertainty separately. Place unknown time in a visible group. Only disjoint uncertainty intervals establish temporal precedence. A pagination key orders display rows and carries no causal meaning. Tasks 1, 3, 5, 9 and 11. |
+| 6. Evidence outpaces processing | Accept bounded work, retain durable originals and deferred intent, expose authorized lag, exercise disk exhaustion, cgroup termination and retry, and reconcile every accepted item or explicit gap. Tasks 2, 4, 8, 10 and 11. |
+
+## Baseline and authority
+
+| Area | Starting point and consequence |
+|---|---|
+| Detection | `internal/detect/engine.go` defines `Engine.Analyse(ctx context.Context, path string, emit func(Match) error) (Stats, error)`. Chainsaw emits matches, so nonmatching EVTX records need their own parser path. `internal/detect/normalize/` projects matched entities and edges. Keep rule attribution, current M1 runs and existing findings. |
+| Collection and custody | `internal/collector/worker.go` preserves enrolled output. `internal/collector/brokered/custody.go`, `internal/evidence/acquisition_manifest.go` and `internal/ledger/brokered.go` implement restricted capture, signed receipts and lease-aware commits. Reuse native acquisition and `(*evidence.Store).OpenRecorded(context.Context, string, int64) (*evidence.Reader, error)` for eligible derived work. Recheck authorization before opening and publishing. Add no acquisition or download rights by indexing. |
+| Ledger | `internal/ledger/jobs.go` has skip-locked claims, attempts, retry and heartbeats. Its ordinary lease writes check owner and state. M3 needs generation and live-expiry checks at write time. `internal/ledger/detection_batch.go` has bounded findings, occurrences, entities and edges. `internal/ledger/detection_read.go` pages the existing findings and occurrence timeline. |
+| API and portal | `internal/api/session.go` registers `/events` as case SSE and `/timeline` as finding occurrences. Both stay compatible. `CaseWorkspace.tsx`, `TimelinePanel.tsx`, `useTimeline.ts`, `text.ts`, `Shown.tsx` and graph helpers provide the base UI and text primitives. Case membership and evidence-processing/disclosure permissions must constrain new results, statistics, negative results, exports and invalidations. |
+
+| Governing conflict or scope difference | Resolution |
+|---|---|
+| First report prefers replay without a live exercise. The follow-up asks for a live exercise. | Owner 19 and the master exit test govern. This research run uses synthetic data. An authorized live exercise is a future exit gate. |
+| First report makes the owner's Claude use conditional on a free grant. The follow-up uses an approved Claude route. | Owner 5, 17 and 26 govern. Claude is the owner's reference, provider access stays behind the gateway, and the software licence gate applies to software. |
+| First report recommends DFIR-IRIS as durable case owner and proposes OpenRelik when worker orchestration grows and Timesketch for a collaborative timeline. | Follow-up and master use a native PostgreSQL case ledger and project portal. M3 keeps the ledger queue and native timeline. IRIS, OpenRelik and Timesketch remain optional future integrations. |
+| Follow-up selects Keycloak for OIDC. The master specifies the API's session boundary, with SSO in Team. | Preserve existing first-party sessions here and qualify Team SSO in its deployment milestone. |
+| First report suggests OCSF and an ECS projection where needed. The M3 row specifies OCSF. | Implement OCSF and defer ECS to a consumer with a demonstrated requirement. |
+| Components specifies embedded DuckDB. Production Go binaries are currently static with CGO off, and the packaged CLI is dynamic. | Propose embedding the engine in a private query-side process, preserve static Go binaries and take placement and packaging to the owner. |
+| Components and M1 preserve pinned SigmaHQ DRL-1.1 content. This spike requires clearly open-source candidates. | Evaluate newly proposed code with only open-source engines and synthetic rules. Preserve M1 attribution and carry the documented conditional baseline to the owner before selecting new rule content. |
+
+The first report's deployment drill timings start at case receipt and include a verified artifact. Measure the design-goal cold/warm installer-to-portal clocks independently. Research allows optional fee-free proprietary sensors under applicable terms. The open-source candidate gate here applies to added M3 candidates. The master assigns shared search and scale deployment profiles to M8 and graph assertion semantics to M4.
+
+## Owner decisions
+
+| Decision | Recommended default | Reversal cost / gate |
+|---|---|---|
+| Event lake writer and DuckDB placement | Pure-Go Parquet writer plus a dedicated DuckDB query executable with prepared bindings; qualify `duckdb-go` confined to that executable. Keep the API and normalizer `CGO_ENABLED=0`. See [lake spike](../decisions/M3-event-lake.md). | Replace writer behind Task 4's contract and check old segments. A SQL engine/process swap requires Task 5 security and performance requalification. Approve isolated embedding and, if needed, a minimal dynamic runtime for that image. The CLI remains a comparator until a safe typed binding path is qualified. |
+| Schema, mappings and scope | Pin the OCSF tag in the [mapping spike](../decisions/M3-ocsf.md). Start with explicit class mappings, a generic fallback, preserved native records and separate mapping, parser and lake schema versions. Treat restricted or unclassified material as ineligible until approved for that use. | Build a new mapping generation from originals, compare counts and mapping losses, atomically activate and keep old references resolvable. Changing scope also requires invalidating projections or rebuilding under the new scope. |
+| Detection engines and rule content | Keep Chainsaw for EVTX and add a small allowlisted Sigma-to-SQL subset for normalized sources and YARA-X scanning of approved stored evidence. Approve exact pack pins, licences and attribution. See [detection spike](../decisions/M3-detection.md). | Recompile and replay rule packs, compare known matches and gaps, and retain old run metadata. Removing live packs or changing attribution requires explicit historical handling. Change YARA engine behind a typed adapter and rerun parity/limit tests. |
+| Queue, limits and disk reserve | PostgreSQL plus generation fencing and transactional intake. Start qualification with 128 queued or active jobs per case, 1,000 globally, two normalizers, one scanner, one query per runner, 45 s lease, 10 s heartbeat and a 10% or 1 GiB free-space floor, whichever is larger. See [worker spike](../decisions/M3-worker-backpressure.md). | Threshold changes are configuration after load and failure tests. An external queue requires moving leases and recovery state while preserving a transactional outbox and reconciliation path. Tune defaults against target provisioned storage and the measured fixture before release. |
+| Hostile outputs and export | Adopt the [text spike](../decisions/M3-hostile-text.md) rules. Enable a bounded safe CSV for authorized filtered results with visible escaping, a safe header, and spreadsheet formula neutralization. Native evidence uses the existing attachment path. | The formatter and export are replaceable. Previously downloaded CSV cannot be recalled. Test legacy fields and preserve custody access for exact bytes. |
+| Qualification envelope | Approve representative sources, concurrency, case sizes, clocks, and the protected run receipt and ground truth. Qualify both architectures and the DG-13 limits at a named hardware and workload envelope. | Raising the envelope requires fresh measurements. Live approval follows the private S1 process; replay remains repeatable evidence. |
+
+## Shared execution rules
+
+- Use a reviewed source snapshot for every image. Keep scope-specific data, logs and credentials in the disposable test environment. `fxm3-testdb:dev` is the future test image built from the `dbtest` stage of `build/api.Dockerfile`. For browser tests use `fxm3-browser:dev` from Task 7. Future Docker commands presume these task-scoped images and `FXM3_NET` are already prepared in the isolated qualification environment. Set `FARTEX_TEST_DB_URL` from that environment and reject skipped required database tests. Current spikes have their own commands and use only transient resources.
+- Use the next free ledger migration number. Task 2 reserves `0019_m3_analysis_queue.sql`, Task 4 reserves `0020_m3_lake_manifest.sql`, Task 6 reserves `0021_m3_detection_provenance.sql` against current head 0018. Reconfirm the head before assigning numbers. Use separate least-privilege logins, additive migrations and fresh/upgrade tests. Keep runtime writers away from existing append-only audit, custody and case events except through authorized operations.
+- Scope a segment to one source evidence grant and one mapping generation. Keep the raw object and SHA-256 in custody and record an exact source locator. A segment is derived, reproducible and disposable. Preserve original retention, holds and access policy for derived copies and indexes. Never mount the restricted originals into the query runner. Encrypt and isolate derived storage consistent with deployment policy. Cleanup must honor readers and legal holds.
+- Give analysts observed source coverage, unknown coverage, parsed, skipped, queued, deferred, failed and complete states with discrete stable reason codes. A zero result is qualified by the selected window and visible coverage. The API never sends raw backend errors. Limit job payloads to opaque IDs and bounded version keys. Keep credentials, raw text and local paths out of queue messages.
+- M3 creates no new model tools. Existing finding and event projections must apply scope, redaction and lineage to M3-derived material. Separate authorization covers local parsing, rule scanning, disclosure in API/UI, download/export and any model use.
+
+| Parallel group | Join condition |
+|---|---|
+| 1 Event/time, 2 Queue, 7 Text | Owner acceptance in 0. Separate file ownership. |
+| 3 Normalization, 4 Parquet, 6 Detection adapters | 3 needs 1. 4 needs 1 and 2. 6 uses a fixture segment while 3 and 4 are underway, then integrates through 5. |
+| 5 Query, 9 Portal construction | 5 uses 4's fixture segment. 9 uses the 8 route contract and 7 text projection. |
+| 8 API, 9 Portal integration, 10 Fleet | 8 consumes 2, 5 and 7, and 9 integrates after 8. 10 needs 2–6. Serialize intersecting route, roles and migration edits at the specified join points. |
+| 11 Exit qualification | Integrate every lane first. Owner and live lab are required for the live result. |
+
+## Tasks
+
+### Task 0. Approve spike decisions and qualification gates
+
+**Serves** DG-13, DG-14, DG-16, DG-18. Owner 6, 7. **Needs owner.** Blocks product work. The live lab is unnecessary for review of the spike measurements.
+
+**Files and interfaces.** Review the five linked decision records and [S4](../decisions/S4-licence-register.md). Create `scripts/test/m3/qualification.json` and `internal/analysis/qualification_test.go` during implementation. No Go service interface is introduced. Pin candidate per architecture, fixture size and digest, engine options, limits, representative query workload, expected coverage and artifact licence status.
+
+- [ ] `TestM3QualificationPins` rejects a missing license or pin, missing architecture, absent tests for RF1/5/6, and a live claim whose receipt is synthetic or absent. Freeze search and portal workload assumptions and record all unmeasured lanes.
+- [ ] Review the embedded-engine placement, processing scope, rule pack terms, retention, pressure limits, and run authorization. Sign off the plan before feature coding.
+
+**Container command.** `docker run --rm fxm3-testdb:dev go test ./internal/analysis -count=1 -run '^TestM3Qualification'`
+
+### Task 1. Define event identity, coverage and time
+
+**Serves** DG-13, DG-18. Owner 6, 7. **After 0.** Parallel with 2 and 7.
+
+**Files and interfaces.** Create `internal/analysis/{event,time,event_test,time_test}.go`. Implement `func EventID(ref RawRef) string`, `func ResolveTime(input TimeInput) EventTime`, and `func ProvenBefore(a, b EventTime) bool`. `RawRef` carries `CaseID, EvidenceID, SHA256, Format, Locator string`, `Size int64`. Locators identify a channel/record ordinal or structured path/record offset within the exact object. `TimeInput` carries `Claimed, Zone, Basis string`, `ObservedAt, IngestedAt time.Time`, `Correction, Precision time.Duration`, `ErrorBound *time.Duration`. `EventTime` has `Claimed, Zone, Basis string`, `BestUTC, EarliestUTC, LatestUTC *time.Time`, `ObservedAt, IngestedAt time.Time`, `Precision time.Duration`. Preserve unknown bounds and reject unverified default zone, ambiguous local timestamp and impossible clock values. Subtract measured source offset, widen by precision and measured error. `Event` carries `Ref RawRef`, `ID, SourceID, ParserVersion, SchemaVersion, MappingVersion string`, `Time EventTime`, `ClassUID int32`, `Fields map[string]string`, and bounded `OCSF json.RawMessage`. `Coverage` carries `Parsed, Fallback, Skipped uint64`, verified ranges, reason codes and unknown coverage. Digest a domain-separated encoding of case, evidence object and locator for identity; keep the mapping generation independent.
+
+- [ ] `TestM3EventIdentity` preserves an ID across retry/remap, separates distinct source evidence and locators even for identical bytes, and confirms rejection of invalid or ambiguous locators at validation.
+- [ ] `TestM3TimeBounds` verifies explicit offsets, DST ambiguity, measured positive/negative drift, equal or overlapping intervals, missing clock basis, skewed arrival order and bounds at filter edges. Only strictly separated bounds return true from `ProvenBefore`.
+
+**Container command.** `docker run --rm fxm3-testdb:dev go test ./internal/analysis -count=1 -run '^TestM3(EventIdentity|TimeBounds)$'`
+
+### Task 2. Fence the queue and bound admission
+
+**Serves** DG-13, DG-14, DG-18. Owner 6, 7. **After 0.** Parallel with 1 and 7. Independent security review of SQL privileges and fencing.
+
+**Files and interfaces.** Create `internal/analysis/work.go`, `internal/ledger/{analysis_queue,analysis_queue_db_test}.go` and `internal/ledger/migrations/0019_m3_analysis_queue.sql`. Update `internal/ledger/{jobs,roles,roles_upgrade_db_test}.go` and `cmd/fartex-api/migrate.go`. Reuse ordinary `ClaimJob` ordering and M2 brokered generation precedents without changing collection authorization or existing callers. Define `WorkSpec{CaseID, EvidenceID, Kind, Revision string; EstimatedBytes int64}`, `Admission{State, JobID, Reason string; RetryAt *time.Time}`, `Lease{JobID, CaseID, EvidenceID, Kind, Worker, Revision string; Generation int64; ExpiresAt time.Time}`, `Pressure{FreeBytes, ReservedBytes int64; Healthy bool}`, `Outcome{State, Reason string; RetryAt *time.Time}` and `Progress` with visible pending, deferred, active, failed and covered counts, oldest pending UTC, last covered UTC, and reason codes. `(*ledger.DB)` produces `AdmitAnalysis(ctx context.Context, spec analysis.WorkSpec) (analysis.Admission, error)`, `ClaimAnalysis(ctx context.Context, kind, worker string, limits analysis.Pressure) (*analysis.Lease, error)`, `RenewAnalysis(ctx context.Context, lease analysis.Lease) (analysis.Lease, error)`, `FinishAnalysis(ctx context.Context, lease analysis.Lease, result analysis.Outcome) error` and `AnalysisProgress(ctx context.Context, caseID, actorID string) (analysis.Progress, error)`.
+
+- [ ] `TestM3AdmissionAtomic` races writers at both quotas, checks one job per intent, fairness across cases, durable deferred intent and separate rejection before upload acceptance. Commit reserve/capacity and intent in one narrow transaction. Persist at most one pending intent per kind and revision per authorized evidence. Limit versions per case and total evidence admission separately, so deferred work has a bound. Dispatch deferred items without polling scans of the entire evidence list.
+- [ ] `TestM3LeaseFence` stops an attempt, lets it expire before and after replacement, reuses the worker name and rejects both stale renew and stale terminal writes. PostgreSQL supplies current time and a monotonic generation. Lease retry delay is bounded, includes jitter, and expiry/exhaustion includes both queued and running states. A serialized commit must verify generation, kind, worker, scope and live expiry before committing.
+- [ ] `TestM3QueueRoleAndLag` verifies role-restricted claims, evidence and actor filtering for counts, bounded lease attempts, debounced case invalidations on progress state changes and idempotent redispatch. DB unavailability stops admission and claim. Existing readers keep the last known status visibly marked stale.
+
+**Container command.** `docker run --rm --network "$FXM3_NET" -e FARTEX_TEST_DB_URL fxm3-testdb:dev go test ./internal/ledger ./cmd/fartex-api -count=1 -p 1 -run '^TestM3(AdmissionAtomic|LeaseFence|QueueRoleAndLag)$'`
+
+### Task 3. Parse and normalize authorized source records
+
+**Serves** DG-13, DG-14, DG-18. Owner 6, 7. **After 1.** Parallel with 2, 4 and 7 once their direct dependencies pass. No live access for implementation tests.
+
+**Files and interfaces.** Create `internal/analysis/ocsf/{normalize,evtx,linux,kubernetes,imported,normalize_test,fixtures_test}.go`, `deploy/analysis/ocsf-pin.json` and `deploy/analysis/mappings.json`. Consume `analysis.RawRef`, `analysis.TimeInput` and `OpenRecorded`. `func Normalize(ctx context.Context, input Input, src io.ReaderAt, size int64, emit func(analysis.Event) error) (analysis.Coverage, error)` returns coverage even when parsing is partial. `Input` holds `Ref analysis.RawRef`, validated source identity, format, mapping pin, and clock metadata. Use existing bounded EVTX framing in `internal/detect/evtx/evtx.go` where the interface fits. Keep true detection and provenance distinct. Don't use a match emitter as an all-event parser. Treat fixed Linux state snapshots as observations, Kubernetes control-plane audit as distinct from pod logs, and unknown imports as explicit fallback or unsupported according to the pinned crosswalk. Avoid archive extraction in the query runner and honor M2's staging bounds and restricted classification before parsing.
+
+- [ ] `TestM3NormalizeSourceMatrix` feeds Windows Security/System/Sysmon and collector exports, Linux journal/audit/state, Kubernetes events and pod log records, and recognized native export fixtures. Verify class and field semantics, loss accounting, all eligible records including nonmatches, stable locators that resolve to exact originals, and manifest/parser/mapping pin provenance. Count unsupported and malformed rows with reasons.
+- [ ] `TestM3NormalizeBounds` aborts on cancellation and decompression limits, never emits partial invalid rows, and covers unknown class, access denial and uncertain time. Verify archived restricted bytes never reach this ordinary parser. Versioned mapping replay produces a new derived generation with stable raw references.
+
+**Container commands.** `docker run --rm fxm3-testdb:dev go test ./internal/analysis/ocsf -count=1 -run '^TestM3Normalize'` and `docker run --rm fxm3-detect-test:dev go test ./internal/detect/chainsaw -count=1 -run '^TestM3EVTXDumpCoverage$'`. Build the latter from the new `m3-testenv` stage of `build/detect.Dockerfile` using `testsrc` and the existing pinned binary from `fetch`. Use generated EVTX only in this lane.
+
+Use `internal/detect/chainsaw/{dump,dump_test}.go` for an all-record `(*Dumper).Dump(ctx context.Context, path string, emit func(json.RawMessage) error) (DumpCoverage, error)` adapter. The candidate invokes pinned Chainsaw `dump --jsonl` on one generated input path. Run structural checks first and maintain a separate gap for each reported or structurally unreadable chunk. Count eligible records against the framing report, and fail or record a gap when a locator cannot be reconciled. `TestM3EVTXDumpCoverage` requires exact positive and nonmatching record counts and detects missing or repeated ordinals and malformed JSONL. [Pinned Chainsaw source](https://raw.githubusercontent.com/WithSecureOpenSource/chainsaw/v2.18.1/src/main.rs)
+
+`evidence.Reader` is streaming. For a parser that needs `io.ReaderAt`, create `internal/analysis/ocsf/input.go` with `func StageVerified(ctx context.Context, store *evidence.Store, ref analysis.RawRef, scratchDir string, maxBytes int64) (*os.File, error)`. It uses `(*evidence.Store).CopyToExpect(ctx context.Context, hash, dest string, maxBytes, recordedSize int64) (int64, error)` into a generated private path, opens one read-only descriptor and leaves unlinking to the attempt's scratch cleanup. Validate recorded size and current authority before staging. Extend `TestM3NormalizeBounds` to exercise integrity and size failure before decoding.
+
+### Task 4. Publish immutable Parquet segments and manifests
+
+**Serves** DG-13, DG-14, DG-18. Owner 6, 7. **After 1 and 2.** Parallel with 3 and 7. Independent review of file and publication boundaries.
+
+**Files and interfaces.** Create `internal/analysis/segment.go`, `internal/analysis/parquet/{writer,writer_test}.go`, `internal/ledger/{lake_manifest,lake_manifest_db_test}.go` and `internal/ledger/migrations/0020_m3_lake_manifest.sql`. `Segment` carries `ID, CaseID, EvidenceID, GenerationID, ScopeRevision, SHA256, StorageKey, SchemaVersion, MappingVersion string`, `Rows, Bytes int64` and bounded clock statistics. `func OpenWriter(ctx context.Context, root *os.Root, spec BuildSpec) (*Writer, error)`, `(*Writer).Append(ctx context.Context, batch []analysis.Event) error`, `(*Writer).Seal(ctx context.Context) (analysis.Segment, error)`, `(*Writer).Abort() error`, and `(*ledger.DB).PublishSegment(ctx context.Context, lease analysis.Lease, segment analysis.Segment, coverage analysis.Coverage) error`. `BuildSpec` binds lease scope, deterministic segment ordinal, version, maximum rows and bytes. Use bounded row groups and Zstd according to spike results. Keep segment paths generated and validate checksum, rows and size. Use file `fsync`, atomic rename and parent directory `fsync` before fenced manifest publication. No discovery by scanning user paths or opening unpublished files. An expired worker may leave an orphan only. Recover via deterministic identity, hash/version check and bounded orphan sweep after grace/reader protection. Final activation makes one fully accounted generation visible per evidence, with explicit partial status where appropriate. Prior generation stays readable to authorized links/cursors while retained.
+
+- [ ] `TestM3ParquetReadback` compares schema, values, max row groups, time bounds and digest across new and prior generation samples. Cross-check on the query image in Task 5. Reject mixed case, evidence and scope before file publication.
+- [ ] `TestM3ManifestCrashAndDiskFull` forces ENOSPC during write, sync and rename, lost lease after rename, ambiguous database commit and incomplete generation. Assert zero orphan visibility, correct restart totals, old generation readability and originals unchanged. Distinguish query scratch limits from evidence disk exhaustion.
+
+**Container command.** `docker run --rm --network "$FXM3_NET" -e FARTEX_TEST_DB_URL fxm3-testdb:dev go test ./internal/analysis/parquet ./internal/ledger -count=1 -p 1 -run '^TestM3(ParquetReadback|ManifestCrashAndDiskFull)$'`
+
+`(*ledger.DB).ActivateLakeGeneration(ctx context.Context, lease analysis.Lease, generationID string, coverage analysis.Coverage) error` validates the ordered segment set and its durable checksums and makes it visible in the same transaction as normalization completion and the authorized invalidation record. Keep a retryable intent until the activation commits. Verify ambiguous outcomes by generation ID. Evidence or scope retirement invalidates matching manifests before background cleanup.
+
+### Task 5. Run bounded, authorized event queries
+
+**Serves** DG-13, DG-14, DG-18. Owner 6, 7. **Contract after 1, implementation after 4.** Parallel with 3, 6 and 7 using the fixture segment contract. Independent query isolation review.
+
+**Files and interfaces.** Create `internal/analysis/query.go`, `internal/lakequery/{client,broker,runner,sql,runner_test,integration_test}.go`, `cmd/fartex-lake-query/main.go` and `build/lake-query.Dockerfile`. `Query` has `From, To *time.Time`, `IncludeUnknown bool`, `EqualField, EqualValue, Contains string`, `Limit int`, `Cursor string`. `QueryPage` provides `Events []Event`, `NextCursor string`, `Coverage Coverage`, `SnapshotID string`. `Snapshot` binds actor, case, scope revision and bounded authorized manifest IDs. Implement `(*ledger.DB).QuerySnapshot(ctx context.Context, caseID, actorID string, q analysis.Query) (analysis.Snapshot, error)` and `(*ledger.DB).RecheckQuerySnapshot(ctx context.Context, snap analysis.Snapshot) error` in `internal/ledger/lake_query.go`. `(*lakequery.Client).Search(ctx context.Context, snap analysis.Snapshot, q analysis.Query) (analysis.QueryPage, error)` dispatches an authenticated private request, and `(*lakequery.Client).GetEvent(ctx context.Context, snap analysis.Snapshot, eventID string) (analysis.Event, error)` uses authorized files and the exact ID. A short-lived opaque keyset binds filter, snapshot and actor, sorts known rows by UTC estimate and stable event ID, and puts uncertain/unknown time in a distinct display state. Bound snapshot cardinality, time window, scanned bytes, parallel queries, response bytes and deadline. Recheck authority/snapshot on every page and before response publication. Surface a stale cursor explicitly. Return incomplete coverage at the limit or require a narrower query. Bind every scalar parameter; a substring is literal, including `%` and `_`. Use approved fields, fixed SQL templates and an enumerated manifest path resolver. No analyst SQL.
+
+- [ ] `TestM3QueryIsolation` validates cross-case, cross-source and post-revocation denial in returns, cursors, counts, coverage, caches and read cancellation. Test crafted scalar values, paths, traversal, symlinks, loads and network accesses against the hardened process. Verify the allowed Parquet scan as a positive control. Remove external extensions and autoload/install, lock settings, block unrestricted file reads at the engine and mount boundary, and deny child egress. Stage only authorized files for a query in the engine's private view. Keep the broker's request channel separate from the runner's network namespace.
+- [ ] `TestM3QueryCommonWorkload` compares interval overlap, equality and literal substring, and checks stable pagination across equal stamps, concurrent append and scope change. `IncludeUnknown` adds a separate unknown-time group, including records with no justified bounds. The portal requests it by default. On seeded 1M/10M data record cold/warm time-range, equality and substring distributions, rows, memory peak and engine behavior at cgroup limit. Reject any named DG-13 common query exceeding 1 s within the approved qualification workload. Record other workloads separately.
+
+For the local profile use an authenticated broker and an engine worker on a private Unix socket with filesystem access limited to its request scope. Use separate engine and broker service identities. Open an isolated engine context for each scope. Supply exact staged Parquet paths and disable external access, extension auto-install and autoload, community and unsigned extensions and persistent secrets. Lock settings with no analyst-controlled exceptions. Test a normal local Parquet scan as the positive control and reject unregistered file, extension and configuration operations. Verify a pinned minimal runtime for any native libc dependencies. [DuckDB configuration](https://www.duckdb.org/docs/2.0/configuration/overview)
+
+**Container command.** `docker run --rm --network "$FXM3_NET" -e FARTEX_TEST_DB_URL -e FXM3_QUERY_URL fxm3-testdb:dev go test ./internal/lakequery -count=1 -run '^TestM3Query'` Use the prepared `fxm3-lake-query:dev` candidate with `FXM3_QUERY_URL` set to its private test endpoint.
+
+### Task 6. Evaluate Sigma and YARA and preserve detection provenance
+
+**Serves** DG-13, DG-14, DG-18. Owner 6, 7. **After 1 and 2.** Compiler and scanner adapters run in parallel with 3 and 4. End-to-end uses 5. Independent rule and worker security review.
+
+**Files and interfaces.** Create `internal/analysis/detection.go`, `internal/detect/lakesigma/{compile,engine,compile_test,engine_test}.go`, `internal/detect/yara/{runner,runner_test}.go`, `internal/ledger/{lake_detection,lake_detection_db_test}.go`, `internal/ledger/migrations/0021_m3_detection_provenance.sql`, `cmd/fartex-yara/main.go`, `build/yara.Dockerfile`, `deploy/analysis/rule-packs.json` and first-party licensed synthetic `deploy/analysis/qualification-rules/{sigma.yml,yara.yar}`. Define `FindingMatch` with `RuleID, RuleDigest, RuleVersion, EngineVersion, MappingVersion, CanonicalDetectorID, EventID string`, `Authors []string`, `Ref RawRef`, and optional typed file-match byte offsets. `func Compile(pack RulePack, fields FieldMap) (Program, CompileReport, error)` accepts vetted YAML and compiles a bounded typed predicate plan, identifying unsupported rules and modifiers. `(*lakesigma.Engine).Evaluate(ctx context.Context, snap analysis.Snapshot, program Program, emit func(analysis.FindingMatch) error) (analysis.Coverage, error)` delegates approved predicates to Task 5's runner via `(*lakequery.Client).Evaluate(ctx context.Context, snap analysis.Snapshot, plan analysis.RulePlan, emit func(analysis.FindingMatch) error) (analysis.Coverage, error)`. Define `RulePlan` in `internal/analysis/detection.go`, and add its adapter in `internal/lakequery/rules.go` in this task. `(*yara.Runner).Scan(ctx context.Context, ref analysis.RawRef, src io.Reader, emit func(analysis.FindingMatch) error) (analysis.Coverage, error)` accepts verified, eligible bytes and pinned rule IDs, using generated filenames in private scratch. `(*ledger.DB).AddLakeMatches(ctx context.Context, lease analysis.Lease, matches []analysis.FindingMatch) error` verifies evidence, versions and live lease and projects to the existing findings and occurrences. Preserve M1 attribution and entity/edge semantics. Merge engines on a reviewed canonical detector-equivalence ID and exact locator only. Where equivalence is unknown, show both with independent provenance and avoid calling them independent corroboration.
+
+- [ ] `TestM3SigmaSemantics` compares equality, wildcard escaping, absent/null, case folding, numeric width, boolean combinations and allowed modifiers with a fixture oracle. Reject unsupported correlation or regex and show explicit coverage by rule and source. Verify rule metadata and bound match output; count truncated matches visibly.
+- [ ] `TestM3YaraSandbox` checks correct positive and negative controls, timeout, malformed input, output cap and memory failure. Run as non-root with read-only input, no network, no container socket and no credentials. Use a private request channel, supervisor deadline and bounded scratch and outputs. A timeout or failure produces a partial or failed receipt.
+- [ ] `TestM3DetectionLineage` replays overlapping Chainsaw and lake results and rejects stale writes. Prove one equivalent occurrence with separate engine receipts, correct evidence links and author credits, and existing finding/timeline/graph reads. Compare rule-set seconds and count parity on synthetic 1M/10M events and approved synthetic file samples.
+
+**Container command.** `docker run --rm --network "$FXM3_NET" -e FARTEX_TEST_DB_URL -e FXM3_QUERY_URL -e FXM3_YARA_URL fxm3-testdb:dev go test ./internal/detect/lakesigma ./internal/detect/yara ./internal/ledger -count=1 -p 1 -run '^TestM3(Sigma|Yara|DetectionLineage)'`
+
+Compile vetted YAML with the existing `go.yaml.in/yaml/v4` pin during pack preparation. Reject duplicate keys, aliases, unknown fields and unbounded inputs. Use a typed, versioned compiled form at runtime. Keep generated first-party pack fixtures under the project licence. Reuse the S4 review for selected content and preserve rule authorship in every match and export.
+
+### Task 7. Harden existing text surfaces and CSV primitives
+
+**Serves** DG-13, DG-16, DG-18. Owner 6, 7. **After 0.** Parallel with 1–6 where their dependencies permit. Independent review of browser sinks.
+
+**Files and interfaces.** Create `internal/safetext/{projection,projection_test}.go`, `internal/analysis/export/{csv,csv_test}.go`, `internal/api/hostile_text_test.go`, `internal/launcher/hostile_text_test.go`, `web/portal/src/hostileText.test.tsx`, `scripts/test/m3/{browser.Dockerfile,hostile.browser.mjs}`. Update `internal/safetext/safetext.go`, `internal/api/{cases,collections,evidence,brokered_download,entities,events,findings,graph,investigations,reach}.go`, `internal/launcher/up.go`, `web/portal/src/{text.ts,Shown.tsx,ui.tsx,detect.ts,evidence-text.test.ts,text.test.ts}`, `web/portal/src/workspace/{FindingInspector,Inspector,tables,TimelinePanel}.tsx` and `web/portal/src/graph/{GraphView,HostsMap,Cards}.tsx`. Review all other sites in the [sink inventory](../decisions/M3-hostile-text.md) with the same fixture suite. `func Project(s string, maxRunes, maxBytes int) (Text, error)` returns bounded typed plain runs, visible escape codepoints and truncation flag. `func Terminal(s string, maxBytes int) string` escapes terminal controls. `func WriteCSV(ctx context.Context, w io.Writer, header []string, next func(context.Context) ([]string, error), maxRows int) error` uses fixed server-owned headings and safe spreadsheet cells with explicit caps. Use `encoding/csv` for delimiter, quote and newline correctness, and visibly prefix every untrusted text cell with `Text: ` before quoting. Keep project-owned evidence links separate from displayed text. Retain the original attachment bytes and set safe names, `attachment` and `nosniff`. [OWASP browser output controls](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) · [OWASP CSV injection](https://community.owasp.org/attacks/CSV_Injection)
+
+- [ ] `TestM3HostileAPIFrames` passes HTML, URL schemes, bidi marks, byte expansion, controls and malicious keys through JSON/SSE, downloads, nested fields, errors and authorization-sensitive routes. Assert bounded output and stable identity, no raw active control bytes, no header injection, invisible or literal escape-lookalike distinction in typed fields, safe attachment, and byte-exact custody reads. Keep compatibility for authorized legacy response shapes.
+- [ ] `TestM3CSVFormulaAndTerminal` checks cell quoting and formula prefix handling after leading whitespace or controls, visible ESC/CSI/OSC/C1 in logs, coherent UTF-8 and byte caps. Preserve a separately authorized exact-byte route to originals.
+- [ ] `hostile.browser.mjs` opens each view in the sink inventory and asserts zero script execution, remote image/navigation fetches or attacker-controlled anchors. Check display, tooltip, accessibility names, Canvas labels, clipboard, downloads, keyboard focus and truncation on mixed RTL and LTR fixtures.
+
+**Container commands.** `docker run --rm fxm3-testdb:dev go test ./internal/safetext ./internal/analysis/export ./internal/api ./internal/launcher -count=1 -run '^TestM3(Hostile|CSVFormulaAndTerminal)'` and `docker run --rm --network "$FXM3_NET" -e FXM3_PORTAL_URL fxm3-browser:dev node /tests/hostile.browser.mjs`. Pin and register the exact browser runner and browser distribution before addition.
+
+### Task 8. Expose search, chronology, progress and export through the API
+
+**Serves** DG-13, DG-14, DG-16, DG-18. Owner 6, 7. **After 2, 5 and 7.** Parallel with 6 and UI construction under the route contract. Independent authorization review.
+
+**Files and interfaces.** Create `internal/api/{analysis_routes,analysis_views,analysis_routes_db_test}.go`. Update `internal/api/{session,server,events,evidence}.go`. Consume Task 2 progress, Task 5 query and Task 7 output contracts. `type EventReader interface { Search(context.Context, analysis.Snapshot, analysis.Query) (analysis.QueryPage, error); GetEvent(context.Context, analysis.Snapshot, string) (analysis.Event, error) }`. Register `GET /api/v1/cases/{id}/event-records`, `GET /api/v1/cases/{id}/event-records/{event}`, `GET /api/v1/cases/{id}/event-records.csv` and `GET /api/v1/cases/{id}/analysis-progress`. Search accepts `from`, `to`, `equal_field`, `equal_value`, `contains`, `include_unknown`, `limit`, and `cursor`. Default to 100 rows and cap at 200. Return `{items, next_cursor, coverage, snapshot_id}` with time bounds and authorized raw locators. Detail returns one event with its evidence reference. Progress returns `{state, pending, deferred, active, failed, covered, oldest_pending_at, last_covered_at, reason}`. Use the same query for the event timeline and retain the existing finding occurrence route. Materialize at most 10,000 export rows within a 16 MiB bound. Recheck authorization before sending the buffer and return a filter-too-wide response if either cap would be exceeded. Return bounded client-safe errors and `Retry-After` for saturation. Invalidate progress and event queries by case SSE with no raw content. Distinguish pending, partial, unavailable and complete/empty.
+
+- [ ] `TestM3AnalysisRouteScope` checks anonymous and cross-case denial, hidden source leakage via counts/timing-independent response shape, poisoned IDs, forged cursor, revocation before serialization/export and authorized evidence pivots. Verify cache behavior, attachment headers and stale cursor status.
+- [ ] `TestM3ProgressAndTimelineAPI` checks admitted, deferred, blocked disk, failed, retried, unknown time, partial and completed states, read-only stale visibility during worker outage, valid UTC offset display data, correct limit and retry status, and unchanged existing finding timeline and SSE framing.
+
+**Container command.** `docker run --rm --network "$FXM3_NET" -e FARTEX_TEST_DB_URL fxm3-testdb:dev go test ./internal/api -count=1 -run '^TestM3(AnalysisRouteScope|ProgressAndTimelineAPI)$'`
+
+### Task 9. Show events, clock uncertainty and processing lag in the case
+
+**Serves** DG-13, DG-14, DG-16, DG-18. Owner 6, 7. **After 1 and 7.** Parallel with 6 and 8 using the route contract. Integration after 8.
+
+**Files and interfaces.** Create `web/portal/src/analysisApi.ts`, `web/portal/src/workspace/{EventSearch,EventInspector,AnalysisProgress}.tsx`, `web/portal/src/workspace/{useEventSearch,eventChronology,analysisPagination.test,analysisChronology.test}.ts` and `scripts/test/m3/analysis.browser.mjs`. Update `web/portal/src/workspace/{CaseWorkspace,TimelinePanel,tables}.tsx`, `web/portal/src/{events.ts,styles/app.css}`. Consume the Task 8 API. Produce `fetchEvents(caseId: string, query: EventQuery, signal: AbortSignal): Promise<EventPage>` and `fetchAnalysisProgress(caseId: string, signal: AbortSignal): Promise<AnalysisProgressView>` in `analysisApi.ts`. Reuse `DataTable`, current case selection, evidence inspector routing, and authorized SSE invalidation. Show a dense result table, visible timezone, elapsed time plus UTC watermark for lag, reusable filters and no modal wait. Preserve last successful data during a recoverable query with stale status. On case switch or revocation, cancel reads and clear scoped cached content. In a timeline, show estimate and range together when known, unknown time separately, and group overlapping visible entries as order uncertain. Carry overlap across page boundaries and never infer causal ordering from sort order. Use known, targeted, authenticated and compromised only for their distinct meanings.
+
+- [ ] `analysisPagination.test.ts` verifies stale filter/case replies cannot overwrite current rows, cursor cancellation restores focus, and committed SSE invalidation refreshes only affected state.
+- [ ] `analysisChronology.test.ts` verifies explicit zone, overlap across cursor pages, unknown time, DST fixtures and out-of-order arrivals. Use accessible text cues and semantic severity/state color, no decorative motion.
+- [ ] `analysis.browser.mjs` times user input to responsive paint (100 ms), common request to presented result (1 s) and committed finding to paint (2 s), checks state changes, density at 13-inch viewport, and evidence pivot, and confirms a stalled search leaves case and portal controls usable. Log individual timings along with p50/p95 and the worst observed value in the tested workload.
+
+**Container commands.** `docker run --rm fxm3-portal:dev npm test -- analysisPagination analysisChronology` and `docker run --rm --network "$FXM3_NET" -e FXM3_PORTAL_URL fxm3-browser:dev node /tests/analysis.browser.mjs`. Build `fxm3-portal:dev` from the `portal` stage of `build/api.Dockerfile` using the reviewed future implementation snapshot.
+
+### Task 10. Wire the fleet into deployment and exercise pressure recovery
+
+**Serves** DG-13, DG-14, DG-18. Owner 6, 7. **After 2–6.** Parallel with 8 and 9. No live targets. Independent install, isolation and recovery review.
+
+**Files and interfaces.** Create `internal/analysis/worker/{worker,worker_test}.go`, `cmd/fartex-analysis/main.go`, `build/analysis.Dockerfile`, `internal/launcher/m3_analysis_test.go` and `scripts/test/m3/{pressure.sh,stack.sh}`. Update `deploy/compose/{kit,podman}.yaml`, `internal/launcher/{compose,install,up,backup,restore}.go`, `cmd/fartex-api/migrate.go` and `scripts/release/build.sh`. A `(*Worker).Run(ctx context.Context) error` orchestrates claim, bounded read/parse batches, renew, stage, fenced publish, rules and terminal outcome. Define `func (w *Worker) RunOne(ctx context.Context) (bool, error)` for integration tests. Wire enrolled, imported and brokered eligibility after custody commit using `internal/ledger/{evidence,collections,brokered}.go` and a reconciliation pass. Add no restricted-category auto-processing. Start with fair service-level concurrency and separate pressure budgets for intake, normalization, rule scanning and query. Use dedicated network and storage permissions, read-only roots, non-root UIDs, no worker socket, capped scratch and memory per lane. Start and stop analysis independently of existing case/custody access. Gate startup via the coordinated migration. Reconcile manifest and evidence after offline restore; include exact digests, licence obligations and rebuild instructions in release artefacts.
+
+- [ ] `TestM3FleetRecovery` kills a writer before and after publish, kills query under cgroup cap, restarts PostgreSQL and forces stale lease contention. Require one complete or explicitly partial visible generation and no duplicate findings. Query and old committed results stay available where their own resources survive. Reconcile every input with accepted, processed, deferred, failed or rejected totals.
+- [ ] `TestM3InstallIntegration` verifies amd64 and arm64 digests, UID, mount ACL, egress denial, image licence artefacts, migration, install rollback and offline release/backup restore on disposable engines. The release script currently calls out an arm64 Chainsaw packaging gap. Qualify an arm64 build from the pinned source with matching-source obligations in this task before claiming an arm64 full stack.
+- [ ] `pressure.sh` drives sustained ingress above measured processing throughput, fills only a private bounded mount, applies a container memory limit, checks resume, and compares evidence hashes, queue bounds, retry checkpoints and portal/API progress. Keep DB state and app scratch on independently reserved capacity so disk pause can still be recorded.
+
+**Container commands.** `docker run --rm --network "$FXM3_NET" -e FARTEX_TEST_DB_URL fxm3-testdb:dev go test ./internal/analysis/worker ./internal/launcher -count=1 -p 1 -run '^TestM3(FleetRecovery|InstallIntegration)$'` and `sh scripts/test/m3/pressure.sh` from the disposable test controller, running product checks inside its test containers.
+
+### Task 11. Qualify the complete defender path
+
+**Serves** DG-13, DG-14, DG-16, DG-18. Owner 6, 7, 19. **After 3, 6, 8, 9 and 10.** Synthetic and recorded replay first. Live lane needs owner approval and the lab.
+
+**Files and interfaces.** Create `scripts/test/{m3-exit.sh,m3/Dockerfile,m3/reconcile.mjs,m3/receipt.mjs}`, `internal/analysis/m3exit/exit_test.go` and `scripts/test/m3/ground-truth.schema.json`. No production Go signature. The runner consumes authorized API/portal routes, a protected ground-truth manifest, run receipt, isolation receipt and case ID. It exports scope-safe timings, per-source reconciliation, clock cases, hostile sink results, pressure evidence and a machine-readable exit status. A protected raw evidence record is linked via its authorized server identifier.
+
+- [ ] `TestM3ExitReconciliation` requires an independent ground-truth record for each required source and matches parser outcomes, Lake presence, search and chronological display, source locators and hashes. Catch unexplained missing sensors/events, duplicates and mislabeled temporal precedence.
+- [ ] `TestM3ExitRejectsReplayAsLive` fails if the receipt is missing, names a different case or fixture mode, lacks valid scope attestation or has stale isolation. Keep isolated qualification reports and distinguish an exercise stimulus receipt from any detector assertion.
+
+**Container commands.** `docker run --rm fxm3-testdb:dev go test ./internal/analysis/m3exit -count=1 -run '^TestM3Exit'` and `sh scripts/test/m3-exit.sh synthetic` in the disposable test controller before attempting the owner-authorized `live` lane.
+
+## What can be verified without the lab
+
+| Inputs | Check and remaining dependency |
+|---|---|
+| Deterministic synthetic Windows-style 1M/10M corpus, generated EVTX, Linux journal/audit, Kubernetes event/log and bounded imported-export fixtures | Normalization, raw locators, type and time bounds, SQL semantics, Parquet parity and size, process isolation, rule coverage, backpressure, crash balance and browser rendering. Can qualify the full synthetic workflow and packaging without access to the Windows lab. |
+| Timestamp-preserving, authorized recorded defender-side evidence with a frozen checksum manifest | Replay original sequencing and offsets, test delayed visibility, establish parser/engine parity on recorded schema variants and verify repeatable evidence-linked results. Retain collection gaps and mark fixture coverage honestly. Use a read-authorized fixture store during future qualification. |
+| Authorized full live lab run | Real collection transport and source availability, offsets and retention, event-to-ingest and ingest-to-finding with independently observed ground truth, the live portal handoff, and the M3 milestone exit. Review Focus 1 and pressure failure drills can run in disposable containers; record their results alongside the live case. |
+| Disposable Linux and kind targets, macOS hardware, native arm64 runner | Source-specific transport or architecture qualification under separately authorized lanes. A Windows lab exercise cannot confirm them. Unsupported source or architecture remains explicitly unqualified. |
+
+## M3 exit test
+
+> A full lab run is parsed, searchable and on the timeline. Review Focus 1 (portal), 5 and 6 pass.
+
+Deploy fartex via its installer into the isolated qualification environment. The operator supplies S1 approval and a fresh isolation receipt and records the expected model spend if the exercise uses a model. The private lab process supplies the authorized stimulus and independent ground truth. The following outline drives the defender verification only. Task 11 supplies the named scripts and Task 10 supplies the disposable pressure environment. Configure `FXM3_INPUT` as a directory holding `receipt.json` and `ground-truth.json`, `FXM3_RESULTS` as a writable result directory, `FXM3_PORTAL_URL` as the authorized test endpoint and `FXM3_SESSION_FILE` as the protected short-lived test session file. Set `FXM3_NET` to the disposable test network and load the reviewed `fxm3-exit:dev` image. Provide only opaque case IDs and ISO times in portable reports.
+
+```sh
+#!/bin/sh
+set -eu
+mode=${1:?pass synthetic, replay or live}
+case "$mode" in synthetic|replay|live) ;; *) exit 2 ;; esac
+: "${FXM3_NET:?}" "${FXM3_INPUT:?}" "${FXM3_RESULTS:?}"
+: "${FXM3_PORTAL_URL:?}" "${FXM3_SESSION_FILE:?}"
+exit_check() {
+  docker run --rm --network "$FXM3_NET" --read-only --tmpfs /tmp:size=256m \
+    -e FXM3_PORTAL_URL \
+    -v "$FXM3_INPUT:/input:ro" -v "$FXM3_RESULTS:/results" \
+    -v "$FXM3_SESSION_FILE:/session:ro" fxm3-exit:dev node "$@"
+}
+exit_check /tests/receipt.mjs "$mode" /input/receipt.json /input/ground-truth.json
+exit_check /tests/reconcile.mjs "$mode" /input/ground-truth.json /results
+exit_check /tests/hostile.browser.mjs /results/focus-1.json
+exit_check /tests/analysis.browser.mjs /results/focus-5-and-dg13.json
+sh scripts/test/m3/pressure.sh "$FXM3_RESULTS"
+exit_check /tests/receipt.mjs verify-results /results "$mode"
+```
+
+Require independent expected observations to match the preserved, derived and shown counts or recorded accountable gaps. Check retained hashes after replay and pressure, expected rule matches with attribution and evidence, search and timeline visibility of nonmatches, late and uncertain clocks, portal sinks and exact query bounds. Require zero upstream-console visits for analyst work, and fail any missing test result, unrestricted disclosure or invalid live receipt. Record the lane and coverage in each result.
