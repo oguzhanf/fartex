@@ -72,6 +72,11 @@ type GraphEdge struct {
 	Count     *int64     `json:"count,omitempty"`
 	FirstSeen *time.Time `json:"first_seen,omitempty"`
 	LastSeen  *time.Time `json:"last_seen,omitempty"`
+	// Count is the occurrence count. Independent assertions may cite the
+	// same original, so support has its own distinct-family count.
+	SupportCount int         `json:"support_count,omitempty"`
+	AssertionIDs []string    `json:"assertion_ids,omitempty"`
+	Review       ReviewState `json:"review,omitempty"`
 }
 
 // GraphDocument is the whole graph of a case at one version.
@@ -91,6 +96,61 @@ type GraphDocument struct {
 const GraphEdgeLimit = 50000
 
 func nodeID(kind, id string) string { return kind + ":" + id }
+
+// projectEdges adds only grounded activity. The old edges table aggregates
+// events across evidence families and cannot establish visibility or review.
+func (s *GraphSnapshot) projectEdges() {
+	visible := make(map[string]bool, len(s.Nodes))
+	for _, n := range s.Nodes {
+		visible[n.ID] = true
+	}
+	kept := s.Assertions[:0]
+	type relationship struct {
+		source, target, predicate string
+		certainty                 Certainty
+		review                    ReviewState
+	}
+	indices := make(map[relationship]int)
+	type family struct {
+		index             int
+		evidence, locator string
+	}
+	seen := make(map[family]bool)
+	for _, a := range s.Assertions {
+		if !visible[a.SourceID] || !visible[a.TargetID] {
+			continue
+		}
+		kept = append(kept, a)
+		if a.Review == "rejected" || a.Review == "superseded" {
+			continue
+		}
+		key := relationship{a.SourceID, a.TargetID, a.Predicate, a.Certainty, a.Review}
+		i, ok := indices[key]
+		if !ok {
+			i = len(s.Edges)
+			indices[key] = i
+			id := "activity:" + a.SourceID + ">" + a.TargetID + ":" + a.Predicate + ":" + string(a.Certainty) + ":" + string(a.Review)
+			s.Edges = append(s.Edges, GraphEdge{ID: id, Kind: a.Predicate, Source: a.SourceID,
+				Target: a.TargetID, Certainty: string(a.Certainty), Review: a.Review})
+		}
+		edge := &s.Edges[i]
+		edge.AssertionIDs = append(edge.AssertionIDs, a.ID)
+		count := func(refs []SupportRef) {
+			for _, ref := range refs {
+				f := family{i, ref.EvidenceID, ref.Locator}
+				if !seen[f] {
+					seen[f] = true
+					edge.SupportCount++
+				}
+			}
+		}
+		count(a.Evidence)
+		if a.Reason != nil {
+			count(a.Reason.Premises)
+		}
+	}
+	s.Assertions = kept
+}
 
 // GraphVersion returns the version and the number of endpoints in the fleet that
 // this case does not use. The API makes its ETag from both.

@@ -90,6 +90,30 @@ type EndpointInput struct {
 // seen time, for ever.
 func (db *DB) UpsertEndpoints(ctx context.Context, items []EndpointInput) error {
 	return db.inTx(ctx, func(tx pgx.Tx) error {
+		// Lock existing identities in a stable order and remember only cases
+		// whose durable endpoint metadata may change. Heartbeats stay live.
+		var clients, names, systems []string
+		for _, item := range items {
+			clients = append(clients, item.ClientID)
+			names = append(names, cleanText(item.Hostname))
+			systems = append(systems, cleanText(item.OS))
+		}
+		rows, err := tx.Query(ctx, `WITH previous AS MATERIALIZED (
+			SELECT id,collector_client_id,hostname,os FROM endpoints
+			WHERE collector_client_id=ANY($1::text[]) ORDER BY id FOR NO KEY UPDATE
+		)
+		SELECT DISTINCT c.case_id::text FROM previous e
+		JOIN unnest($1::text[],$2::text[],$3::text[]) incoming(client,name,system_name)
+			ON incoming.client=e.collector_client_id
+		JOIN collections c ON c.endpoint_id=e.id
+		WHERE (e.hostname,e.os) IS DISTINCT FROM (incoming.name,incoming.system_name) ORDER BY 1`, clients, names, systems)
+		if err != nil {
+			return err
+		}
+		affected, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
 		for _, item := range items {
 			raw := item.Raw
 			if len(raw) == 0 || !json.Valid(raw) {
@@ -105,6 +129,11 @@ func (db *DB) UpsertEndpoints(ctx context.Context, items []EndpointInput) error 
 				 SET hostname = EXCLUDED.hostname, os = EXCLUDED.os, raw = EXCLUDED.raw,
 				     last_seen_at = GREATEST(endpoints.last_seen_at, EXCLUDED.last_seen_at)`,
 				NewID(), item.ClientID, cleanText(item.Hostname), cleanText(item.OS), seen, []byte(rawText)); err != nil {
+				return err
+			}
+		}
+		for _, caseID := range affected {
+			if _, err := appendGraphRevision(ctx, tx, caseID, "collector", now(), GraphMutation{}); err != nil {
 				return err
 			}
 		}
@@ -270,7 +299,11 @@ func (db *DB) CreateCollection(ctx context.Context, n NewCollection) (Collection
 			return err
 		}
 		created = true
-		return writeCollectionEvent(ctx, tx, out, at)
+		if err := writeCollectionEvent(ctx, tx, out, at); err != nil {
+			return err
+		}
+		_, err = appendGraphRevision(ctx, tx, n.CaseID, n.Actor, at, GraphMutation{})
+		return err
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -432,6 +465,11 @@ func updateCollectionTx(ctx context.Context, tx pgx.Tx, id string, ch Collection
 	if err := writeCollectionEvent(ctx, tx, next, at); err != nil {
 		return Collection{}, false, err
 	}
+	if next.Status != current.Status || next.Message != current.Message {
+		if _, err := appendGraphRevision(ctx, tx, next.CaseID, actor, at, GraphMutation{}); err != nil {
+			return Collection{}, false, err
+		}
+	}
 	if ch.CancelFlow && !isActive(next.Status) && next.FlowID != nil {
 		if err := enqueueCancelTx(ctx, tx, next); err != nil {
 			return Collection{}, false, err
@@ -576,7 +614,14 @@ func (db *DB) AddCollectedFile(ctx context.Context, collectionID, key string, me
 		if err != nil {
 			return err
 		}
-		return writeCollectionEvent(ctx, tx, updated, now())
+		at := now()
+		if err := writeCollectionEvent(ctx, tx, updated, at); err != nil {
+			return err
+		}
+		// Capture the file and its collection link together, also when another
+		// collection already supplied the same bytes.
+		_, err = appendGraphRevision(ctx, tx, col.CaseID, meta.Actor, at, GraphMutation{})
+		return err
 	})
 	if err != nil {
 		return EvidenceItem{}, false, err

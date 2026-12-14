@@ -125,6 +125,14 @@ func runEvent(run DetectionRun) map[string]any {
 		"matched_events": run.MatchedEvents, "message": run.Message, "ruleset_version": run.RulesetVersion}
 }
 
+func writeRunTransition(ctx context.Context, tx pgx.Tx, run DetectionRun, at time.Time) error {
+	if err := writeCaseEvent(ctx, tx, run.CaseID, at, "detection.updated", runEvent(run)); err != nil {
+		return err
+	}
+	_, err := appendGraphRevision(ctx, tx, run.CaseID, "detect", at, GraphMutation{})
+	return err
+}
+
 // BeginDetection starts, or resumes, the run for this evidence and these
 // versions. finished is true when that run already ended as done or partial:
 // there is nothing to do. A run that failed is started again, so an analyst who
@@ -170,7 +178,7 @@ func (db *DB) BeginDetection(ctx context.Context, evidenceID, engine, engineVers
 			if err != nil {
 				return err
 			}
-			return writeCaseEvent(ctx, tx, caseID, at, "detection.updated", runEvent(run))
+			return writeRunTransition(ctx, tx, run, at)
 		case err != nil:
 			return err
 		}
@@ -191,7 +199,7 @@ func (db *DB) BeginDetection(ctx context.Context, evidenceID, engine, engineVers
 		if err != nil {
 			return err
 		}
-		return writeCaseEvent(ctx, tx, caseID, at, "detection.updated", runEvent(run))
+		return writeRunTransition(ctx, tx, run, at)
 	})
 	return run, finished, err
 }
@@ -234,7 +242,7 @@ func (db *DB) FinishDetection(ctx context.Context, runID, status, message string
 			map[string]any{"case_id": caseID, "run_id": runID, "matched_events": run.MatchedEvents, "ruleset_version": run.RulesetVersion}); err != nil {
 			return err
 		}
-		return writeCaseEvent(ctx, tx, caseID, at, "detection.updated", runEvent(run))
+		return writeRunTransition(ctx, tx, run, at)
 	})
 }
 
@@ -276,6 +284,9 @@ func (db *DB) AnalyseEvidence(ctx context.Context, evidenceID, actor string) (An
 				return ErrNotEventLog
 			}
 			if _, err := tx.Exec(ctx, `UPDATE evidence SET event_log = true WHERE id = $1`, item.ID); err != nil {
+				return err
+			}
+			if _, err := appendGraphRevision(ctx, tx, item.CaseID, actor, at, GraphMutation{}); err != nil {
 				return err
 			}
 		}
@@ -411,7 +422,10 @@ func failRunOfJobTx(ctx context.Context, tx pgx.Tx, payload []byte, message stri
 			return err
 		}
 	}
-	return nil
+	if len(failed) > 0 {
+		_, err = appendGraphRevision(ctx, tx, caseID, "detect", at, GraphMutation{})
+	}
+	return err
 }
 
 // scrub makes text safe to store: valid UTF-8, no NUL (PostgreSQL text and jsonb

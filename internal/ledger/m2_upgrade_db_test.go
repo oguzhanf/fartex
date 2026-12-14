@@ -58,6 +58,9 @@ func TestM2UpgradePreservesEnrolledFindingAndCustody(t *testing.T) {
 	if receipt() != before {
 		t.Fatal("original receipt changed")
 	}
+	if n := count(t, db, `SELECT count(*) FROM graph_revisions WHERE case_id=$1 AND revision=1`, c.ID); n != 1 {
+		t.Fatalf("upgrade checkpoints = %d, want 1", n)
+	}
 	if n := count(t, db, `SELECT count(*) FROM collections c
 		JOIN collection_files cf ON cf.collection_id=c.id
 		JOIN evidence e ON e.id=cf.evidence_id AND e.case_id=c.case_id

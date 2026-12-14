@@ -190,8 +190,9 @@ func TestAddEvidenceIsOneTransaction(t *testing.T) {
 				t.Fatal(err, created)
 			}
 			if count(t, db, `SELECT count(*) FROM evidence`) != 1 || count(t, db, `SELECT count(*) FROM custody_events`) != 1 ||
-				count(t, db, `SELECT count(*) FROM audit_log`) != auditBefore+1 || count(t, db, `SELECT count(*) FROM case_events`) != eventsBefore+1 {
-				t.Error("after a successful add all four rows must be present")
+				count(t, db, `SELECT count(*) FROM audit_log`) != auditBefore+1 || count(t, db, `SELECT count(*) FROM case_events`) != eventsBefore+2 ||
+				count(t, db, `SELECT count(*) FROM case_events WHERE type='evidence.added'`) != 1 {
+				t.Error("the successful add must include the evidence event and graph invalidation")
 			}
 		})
 	}
@@ -345,8 +346,8 @@ func TestCaseEventsAreNeverSkipped(t *testing.T) {
 		}
 		all = append(all, id)
 	}
-	if len(all) != 25 { // case.created plus 24 evidence.added
-		t.Fatalf("%d events stored, want 25", len(all))
+	if len(all) != 50 || count(t, db, `SELECT count(*) FROM case_events WHERE case_id=$1 AND type='graph.changed'`, c.ID) != 25 {
+		t.Fatalf("%d events stored, want case.created and 24 evidence.added, each with one graph invalidation", len(all))
 	}
 	if fmt.Sprint(ids) != fmt.Sprint(all) {
 		t.Fatalf("the poller saw %v, the table holds %v", ids, all)

@@ -571,6 +571,9 @@ func allowedDumpObject(object string) bool {
 		return true
 	}
 	switch object {
+	case "ROW SECURITY public graph_assertions fartex", "ROW SECURITY public graph_revisions fartex",
+		"ROW SECURITY public graph_current fartex":
+		return true
 	case "ROW SECURITY public detection_runs fartex", "ROW SECURITY public findings fartex",
 		"ROW SECURITY public finding_evidence fartex", "ROW SECURITY public finding_occurrences fartex",
 		"POLICY public detection_runs lake_legacy_scope fartex", "POLICY public findings lake_legacy_scope fartex",
@@ -596,6 +599,12 @@ func allowedDumpObject(object string) bool {
 		// PostgreSQL lists the input types in each function's TOC identity.
 		// Match those types as well as the name to exclude other overloads.
 		switch name {
+		case "graph_capture(uuid, text, timestamp with time zone, jsonb)", "graph_capture_source()",
+			"graph_history(uuid, uuid, bigint)", "graph_head(uuid)", "graph_visible(uuid, uuid, uuid)",
+			"graph_node_kind(uuid, text)", "graph_direction(text, text, text)", "graph_assertion_direction()", "graph_refs(jsonb)",
+			"graph_reference(uuid, jsonb)", "graph_assertion_visible(uuid, uuid, jsonb)", "graph_retry(uuid, uuid, jsonb)",
+			"graph_store_assertion(uuid, bigint, text, jsonb)", "graph_read_assertions(uuid, uuid, bigint)":
+			return true
 		case "fartex_refuse_change()", "fartex_protect_evidence()", "fartex_protect_findings()", "fartex_agents_event_types()",
 			"fartex_collector_job_deletes()", "fartex_agents_job_updates()", "fartex_agent_runs_guard()", "fartex_agent_notes_citations()",
 			"fartex_agent_notes_model()", "fartex_service_health_writes()":

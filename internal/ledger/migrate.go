@@ -70,6 +70,10 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, maxVersion int) (applied i
 				return err
 			}
 			_, err = tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", migration.version)
+			if err == nil && migration.version == 25 {
+				// An upgrade is visible only once every existing case has a baseline.
+				return checkpointGraphs(ctx, tx)
+			}
 			return err
 		})
 		if err != nil {

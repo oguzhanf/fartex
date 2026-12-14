@@ -87,6 +87,9 @@ func (db *DB) AddEvidence(ctx context.Context, caseID string, meta EvidenceMeta,
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		item, created, err = addEvidenceTx(ctx, tx, db, caseID, meta, sha256, size)
+		if err == nil && created {
+			_, err = appendGraphRevision(ctx, tx, caseID, meta.Actor, item.AddedAt, GraphMutation{})
+		}
 		return err
 	})
 	if err != nil {

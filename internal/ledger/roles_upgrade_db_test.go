@@ -252,6 +252,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 		freshDumps[name] = dump(t, fresh)
 	}
 	t.Run("fresh", func(t *testing.T) {
+		checkGraphPrivileges(t, fresh)
 		checkReachSearchPaths(t, fresh)
 		checkKitRegistryPrivileges(t, fresh)
 		checkBrokeredPrivileges(t, fresh)
@@ -279,11 +280,70 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 					t.Errorf("%s differ between fresh and upgraded ledger:\n%s", name, firstDifference(want, got))
 				}
 			}
+			checkGraphPrivileges(t, old)
 			checkReachSearchPaths(t, old)
 			checkKitRegistryPrivileges(t, old)
 			checkBrokeredPrivileges(t, old)
 			checkReachRoles(t, ledgertest.RolesFor(t, old))
 		})
+	}
+}
+
+func checkGraphPrivileges(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	type grant struct {
+		definer bool
+		roles   []string
+	}
+	api := grant{true, []string{ledger.RoleAPI}}
+	want := map[string]grant{
+		"graph_visible(uuid, uuid, uuid)":                            api,
+		"graph_node_kind(uuid, text)":                                {},
+		"graph_direction(text, text, text)":                          {},
+		"graph_assertion_direction()":                                {},
+		"graph_refs(jsonb)":                                          {},
+		"graph_reference(uuid, jsonb)":                               {},
+		"graph_assertion_visible(uuid, uuid, jsonb)":                 {},
+		"graph_retry(uuid, uuid, jsonb)":                             api,
+		"graph_read_assertions(uuid, uuid, bigint)":                  api,
+		"graph_head(uuid)":                                           api,
+		"graph_history(uuid, uuid, bigint)":                          api,
+		"graph_capture_source()":                                     {definer: true},
+		"graph_store_assertion(uuid, bigint, text, jsonb)":           {true, []string{ledger.RoleAPI, ledger.RoleDetect}},
+		"graph_capture(uuid, text, timestamp with time zone, jsonb)": {true, []string{ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect}},
+	}
+	rows, err := db.Query(t.Context(), `SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')',p.prosecdef,
+		coalesce(p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())],false),
+		EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+			WHERE a.grantee=0 AND a.privilege_type='EXECUTE'),
+		ARRAY(SELECT r.rolname::text FROM pg_roles r
+			WHERE r.rolname LIKE 'fartex\_%' AND has_function_privilege(r.oid,p.oid,'EXECUTE') ORDER BY r.rolname)
+		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.proname LIKE 'graph\_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		var definer, pinned, public bool
+		var roles []string
+		if err := rows.Scan(&name, &definer, &pinned, &public, &roles); err != nil {
+			t.Fatal(err)
+		}
+		if allowed, ok := want[name]; !ok || definer != allowed.definer || !pinned || public || !slices.Equal(allowed.roles, roles) {
+			t.Errorf("%s has definer=%t pinned=%t public=%t executors=%v", name, definer, pinned, public, roles)
+		}
+		delete(want, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for name := range want {
+		t.Errorf("required graph function missing: %s", name)
+	}
+	if n := count(t, db, `SELECT count(*) FROM pg_class WHERE relnamespace=current_schema()::regnamespace
+		AND relname IN ('graph_assertions','graph_revisions','graph_current') AND relrowsecurity`); n != 3 {
+		t.Errorf("%d graph tables have row security, want 3", n)
 	}
 }
 

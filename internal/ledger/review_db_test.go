@@ -187,8 +187,8 @@ func TestFailCollectJobEndsTheCollectionInOneTransaction(t *testing.T) {
 	if n := count(t, db, `SELECT count(*) FROM jobs WHERE id = $1 AND status = 'failed'`, job.ID); n != 1 {
 		t.Errorf("the job is not failed")
 	}
-	if n := count(t, db, `SELECT count(*) FROM case_events WHERE case_id = $1`, c.ID); n != events+1 {
-		t.Errorf("case events %d -> %d, want one more", events, n)
+	if n := count(t, db, `SELECT count(*) FROM case_events WHERE case_id = $1`, c.ID); n != events+2 {
+		t.Errorf("case events %d -> %d, want collection update and graph invalidation", events, n)
 	}
 	if n := count(t, db, `SELECT count(*) FROM audit_log WHERE action = 'collection.failed'`); n != audits+1 {
 		t.Errorf("audit rows %d -> %d, want one more", audits, n)

@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// EventGraphChanged is an invalidation only. Revision numbers and all graph
+// content come from the scoped graph read, never the shared case stream.
+const EventGraphChanged = "graph.changed"
+
 // CaseEvent is a row of case_events.
 type CaseEvent struct {
 	ID      int64           `json:"id"`
@@ -34,6 +38,9 @@ func (db *DB) CaseEventsAfter(ctx context.Context, caseID string, after int64, l
 			return nil, err
 		}
 		e.At = e.At.UTC()
+		if e.Type == EventGraphChanged {
+			payload = []byte("{}")
+		}
 		e.Payload = json.RawMessage(payload)
 		events = append(events, e)
 	}

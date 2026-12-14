@@ -45,6 +45,34 @@ func newCollection(t *testing.T, db *ledger.DB, caseID, endpointID string) ledge
 	return c
 }
 
+func TestM4GraphHistoryCompletenessEndpointMetadata(t *testing.T) {
+	r := ledgertest.OpenRoles(t)
+	c, _ := seedCase(t, r.Owner)
+	e := seedEndpoint(t, r.Collector, "C.0123456789abcdef", "web-01")
+	newCollection(t, r.API, c.ID, e.ID)
+	check := func(rev ledger.GraphRevision, hostname string) {
+		t.Helper()
+		view, err := r.API.GraphAt(t.Context(), c.ID, c.CreatedBy, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range view.Nodes {
+			if n.ID == "endpoint:"+e.ID && n.Label == hostname && n.LastSeen == nil {
+				return
+			}
+		}
+		t.Fatalf("revision %d missing endpoint %q: %+v", rev, hostname, view.Nodes)
+	}
+	before := ledger.GraphRevision(count(t, r.Owner, `SELECT count(*) FROM graph_revisions WHERE case_id=$1`, c.ID))
+	seedEndpoint(t, r.Collector, e.ClientID, "web-01")
+	seedEndpoint(t, r.Collector, e.ClientID, "renamed")
+	check(before, "web-01")
+	check(before+1, "renamed")
+	if n := count(t, r.Owner, `SELECT count(*) FROM graph_revisions WHERE case_id=$1`, c.ID); n != int(before)+1 {
+		t.Fatalf("heartbeat and rename committed %d revisions, want one", n-int(before))
+	}
+}
+
 func TestUpsertEndpointsKeepsIdentityAndStoresHostileTextAsData(t *testing.T) {
 	db := ledgertest.Open(t)
 	ctx := context.Background()

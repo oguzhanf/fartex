@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sort"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/oguzhanf/fartex/internal/analysis"
 )
 
 // AddMatchesResult says what one batch changed.
@@ -128,9 +131,9 @@ func (db *DB) AddDetectionMatches(ctx context.Context, runID string, matches []D
 		var status string
 		var matchedEvents int
 		if err := tx.QueryRow(ctx,
-			`SELECT evidence_id::text, status, matched_events, ruleset_version, engine_version, new_entities, new_edges, finding_count
+			`SELECT evidence_id::text, status, matched_events, ruleset_version, engine, engine_version, new_entities, new_edges, finding_count
 			 FROM detection_runs WHERE id = $1`, runID).
-			Scan(&b.evidenceID, &status, &matchedEvents, &b.rulesetVersion, &b.engineVersion, &b.runEntities, &b.runEdges, &b.runFindings); err != nil {
+			Scan(&b.evidenceID, &status, &matchedEvents, &b.rulesetVersion, &b.engine, &b.engineVersion, &b.runEntities, &b.runEdges, &b.runFindings); err != nil {
 			return err
 		}
 		if status != RunRunning {
@@ -148,8 +151,11 @@ type batch struct {
 	evidenceID     string
 	runID          string
 	rulesetVersion string
+	engine         string
 	engineVersion  string
 	at             time.Time
+	support        map[matchKey]SupportRef
+	change         GraphMutation
 	// What the run has made so far, for its limits.
 	runEntities, runEdges, runFindings int
 }
@@ -323,13 +329,11 @@ func (b *batch) write(input []DetectionMatch, matchedEvents, maxEvents int, resu
 	// 4. The events whose entities and edges are not in the graph yet.
 	var eventChannels []string
 	var eventRecords []uint64
-	firstOfEvent := map[eventKey]DetectionMatch{}
-	var eventOrder []eventKey
+	firstOfEvent := map[eventKey]string{}
 	for _, m := range fresh {
 		k := eventKey{m.Channel, m.RecordID}
 		if _, ok := firstOfEvent[k]; !ok {
-			firstOfEvent[k] = m
-			eventOrder = append(eventOrder, k)
+			firstOfEvent[k] = m.RuleID
 			eventChannels, eventRecords = append(eventChannels, k.channel), append(eventRecords, k.record)
 		}
 	}
@@ -432,8 +436,8 @@ func (b *batch) write(input []DetectionMatch, matchedEvents, maxEvents int, resu
 		return err
 	}
 
-	// 8. Edges, for the events that are new to the graph.
-	changed, createdEdges, edgeLimited, err := b.writeEdges(eventOrder, firstOfEvent, graphNew, entityIDs)
+	// 8. Keep a citation per rule and version, but count legacy events only once.
+	changed, createdEdges, edgeLimited, err := b.writeEdges(fresh, firstOfEvent, graphNew, entityIDs)
 	if err != nil {
 		return err
 	}
@@ -490,7 +494,13 @@ func (b *batch) write(input []DetectionMatch, matchedEvents, maxEvents int, resu
 			return err
 		}
 	}
-	return nil
+	if result.GraphLimited {
+		b.change.Coverage = append(b.change.Coverage, GraphCoverage{
+			SourceID: "evidence:" + b.evidenceID, State: "partial", ReasonCode: "graph_limit",
+		})
+	}
+	_, err = appendGraphRevision(ctx, tx, b.caseID, "detect", b.at, b.change)
+	return err
 }
 
 // resolveFindings finds the finding of each group or creates it, and adds the
@@ -608,15 +618,23 @@ func sendBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch) error {
 // writeOccurrences keeps a bounded sample of the events of each finding. A finding
 // that already holds MaxOccurrencesPerFinding gets no more; its count still rises.
 func (b *batch) writeOccurrences(groups []*findingGroup) error {
+	b.support = make(map[matchKey]SupportRef)
+	rules := make(map[string]string, len(groups))
 	var findingIDs, channels, fields, claimed []string
 	var eventIDs []int32
 	var records []uint64
 	var times []*time.Time
 	for _, g := range groups {
+		rules[g.id] = g.rule
 		room := int64(MaxOccurrencesPerFinding) - g.before
 		for _, m := range g.matches {
+			// A retained match key still identifies the native record when the
+			// occurrence sample is full. Never invent an occurrence ID.
+			if len(m.Edges) != 0 {
+				b.support[keyOf(m)] = SupportRef{Kind: "match", ObjectID: b.runID + ":" + m.RuleID, EvidenceID: b.evidenceID, Locator: m.Channel + ":" + recordText(m.RecordID)}
+			}
 			if room <= 0 {
-				break
+				continue
 			}
 			room--
 			findingIDs, channels, eventIDs, records = append(findingIDs, g.id), append(channels, m.Channel), append(eventIDs, int32(m.EventID)), append(records, m.RecordID)
@@ -628,14 +646,33 @@ func (b *batch) writeOccurrences(groups []*findingGroup) error {
 	if len(findingIDs) == 0 {
 		return nil
 	}
-	_, err := b.tx.Exec(b.ctx,
+	rows, err := b.tx.Query(b.ctx,
 		`INSERT INTO finding_occurrences (finding_id, case_id, evidence_id, channel, event_id, record_id, happened_at, fields, time_as_claimed)
 		 SELECT t.finding_id::uuid, $1, $2, t.channel, t.event_id, t.record_id::numeric, t.happened_at, t.fields::jsonb, NULLIF(t.claimed, '')
 		 FROM unnest($3::text[], $4::text[], $5::int[], $6::text[], $7::timestamptz[], $8::text[], $9::text[])
 		      AS t(finding_id, channel, event_id, record_id, happened_at, fields, claimed)
-		 ON CONFLICT DO NOTHING`,
+		 ON CONFLICT DO NOTHING RETURNING id::text, finding_id::text, channel, record_id::text`,
 		b.caseID, b.evidenceID, findingIDs, channels, eventIDs, recordTexts(records), times, fields, claimed)
-	return err
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, finding, channel, text string
+		if err := rows.Scan(&id, &finding, &channel, &text); err != nil {
+			return err
+		}
+		record, err := parseRecord(text)
+		if err != nil {
+			return err
+		}
+		key := matchKey{rules[finding], eventKey{channel, record}}
+		if source, ok := b.support[key]; ok {
+			source.Kind, source.ObjectID = "occurrence", id
+			b.support[key] = source
+		}
+	}
+	return rows.Err()
 }
 
 func (b *batch) writeFindingEntities(fresh []DetectionMatch, groupOf []*findingGroup, entityIDs map[EntityRef]string, hostRef func(DetectionMatch) (EntityRef, bool)) error {
@@ -694,16 +731,36 @@ type edgeAgg struct {
 	first, last *time.Time
 	sources     []edgeSource
 	certainty   string
+	assertions  []AssertionInput
 }
 
-// edgeCertainty maps the certainty of an input to what the table holds. An empty
-// or unknown value means observed.
-func edgeCertainty(c string) string {
-	switch c {
-	case "inferred", "possible":
-		return c
+func (b *batch) edgeAssertion(m DetectionMatch, key edgeKey, certainty string) AssertionInput {
+	source := b.support[keyOf(m)]
+	// Source identity deliberately excludes the run and occurrence IDs.
+	digest := sha256.Sum256(mustJSON([]string{b.evidenceID, source.Locator, key.src, key.dst, key.kind, certainty,
+		b.engine, b.engineVersion, m.RuleID, b.rulesetVersion}))
+	id := fmt.Sprintf("detection:%x", digest)
+	clock := m.EventTime
+	if clock == (analysis.EventTime{}) {
+		clock = analysis.EventTime{Claimed: m.TimeAsClaimed, Basis: "evtx", IngestedAt: b.at}
+		if !m.HappenedAt.IsZero() {
+			utc := m.HappenedAt.UTC()
+			clock.BestUTC = &utc
+			if clock.Claimed == "" {
+				clock.Claimed = m.HappenedAt.Format(time.RFC3339Nano)
+			}
+		}
 	}
-	return "observed"
+	explanation := "The cited event records this relationship."
+	if certainty != "observed" {
+		explanation = "The detector linked the two entities using fields in the cited event. Verify their identities against the original record."
+	}
+	return AssertionInput{
+		ID: id, IdempotencyKey: id, SourceID: "entity:" + key.src, TargetID: "entity:" + key.dst,
+		Predicate: key.kind, Certainty: Certainty(certainty), Review: "unreviewed",
+		EventTime: clock, Evidence: []SupportRef{source},
+		Reason: &Reasoning{RuleID: m.RuleID, Version: b.rulesetVersion, Explanation: explanation},
+	}
 }
 
 func certaintyRank(c string) int {
@@ -720,30 +777,45 @@ func certaintyRank(c string) int {
 // returns how many edges it created or raised, how many it created, and whether
 // the limit of new edges of the run stopped some. An edge that exists is raised
 // even at the limit. Within a certainty, observed wins over inferred.
-func (b *batch) writeEdges(order []eventKey, firstOfEvent map[eventKey]DetectionMatch, graphNew map[eventKey]bool, entityIDs map[EntityRef]string) (changed, created int, limited bool, err error) {
+func (b *batch) writeEdges(matches []DetectionMatch, firstOfEvent map[eventKey]string, graphNew map[eventKey]bool, entityIDs map[EntityRef]string) (changed, created int, limited bool, err error) {
 	aggs := map[edgeKey]*edgeAgg{}
 	var keys []edgeKey
-	for _, k := range order {
-		if !graphNew[k] {
-			continue
-		}
-		m := firstOfEvent[k]
+	for _, m := range matches {
+		k := eventKey{m.Channel, m.RecordID}
 		at := timePtr(m.HappenedAt)
+		seen := make(map[string]bool)
 		for _, e := range m.Edges {
+			c := e.Certainty
+			switch c {
+			case "":
+				c = "observed"
+			case "observed", "inferred", "possible":
+			default:
+				return 0, 0, false, errors.New("unknown detection edge certainty")
+			}
 			src, ok1 := entityIDs[EntityRef{Kind: e.Src.Kind, Key: scrub(e.Src.Key, maxKeyBytes)}]
 			dst, ok2 := entityIDs[EntityRef{Kind: e.Dst.Kind, Key: scrub(e.Dst.Key, maxKeyBytes)}]
 			if !ok1 || !ok2 || src == dst {
 				continue
 			}
 			ek := edgeKey{src, dst, e.Kind}
-			c := edgeCertainty(e.Certainty)
 			a, ok := aggs[ek]
 			if !ok {
-				a = &edgeAgg{certainty: c}
+				a = &edgeAgg{}
 				aggs[ek] = a
 				keys = append(keys, ek)
 			}
-			if certaintyRank(c) > certaintyRank(a.certainty) {
+			// Keep each source's own certainty, before the legacy display
+			// combines multiple events and truncates its source sample.
+			assertion := b.edgeAssertion(m, ek, c)
+			if !seen[assertion.ID] {
+				a.assertions = append(a.assertions, assertion)
+				seen[assertion.ID] = true
+			}
+			if !graphNew[k] || firstOfEvent[k] != m.RuleID {
+				continue
+			}
+			if a.count == 0 || certaintyRank(c) > certaintyRank(a.certainty) {
 				a.certainty = c
 			}
 			a.count++
@@ -796,21 +868,26 @@ func (b *batch) writeEdges(order []eventKey, firstOfEvent map[eventKey]Detection
 		room := limits.NewEdgesPerRun - b.runEdges
 		var kept []edgeKey
 		for _, k := range keys {
-			switch {
-			case exists[k]:
-				kept = append(kept, k)
-			case room > 0:
+			a := aggs[k]
+			// A secondary rule or rescan can supply citations without an
+			// aggregate write. Only new rows in edges spend this budget.
+			if a.count > 0 && !exists[k] {
+				if room <= 0 {
+					limited = true
+					continue
+				}
 				room--
 				created++
+			}
+			b.change.Assertions = append(b.change.Assertions, a.assertions...)
+			if a.count > 0 {
 				kept = append(kept, k)
-			default:
-				limited = true
 			}
 		}
 		keys = kept
 	}
 	if len(keys) == 0 {
-		return 0, 0, limited, nil
+		return 0, created, limited, nil
 	}
 	var ids, srcs, dsts, kinds, certainties []string
 	var counts []int64

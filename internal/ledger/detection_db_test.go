@@ -311,6 +311,134 @@ func TestFinishAndTheSecondRunWithTheSameVersions(t *testing.T) {
 	}
 }
 
+func TestM4AssertionDetectionRules(t *testing.T) {
+	r := ledgertest.OpenRoles(t)
+	c, item := seedLog(t, r.Owner)
+	run := begin(t, r.Detect, item.ID)
+	first := match("first", 7, "FS01")
+	first.Links = []ledger.EntityLink{{Entity: account("alice"), Role: "account"}}
+	first.Edges = []ledger.EdgeInput{{Src: ledger.EntityRef{Kind: ledger.EntityAccount, Key: "alice"},
+		Dst: ledger.EntityRef{Kind: ledger.EntityHost, Key: "fs01"}, Kind: ledger.EdgeLoggedOnTo}}
+	second := first
+	second.RuleID = "second"
+	second.Links = append(second.Links, ledger.EntityLink{Entity: account("bob"), Role: "account"})
+	another := first.Edges[0]
+	another.Src.Key = "bob"
+	second.Edges = append(second.Edges, another)
+	add(t, r.Detect, run.ID, first, second)
+	if err := r.Detect.FinishDetection(t.Context(), run.ID, "done", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := r.Detect.BeginDetection(t.Context(), item.ID, testEngine, testEngineV, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, r.Detect, next.ID, first)
+	add(t, r.Detect, next.ID, first)
+	for _, check := range []struct {
+		rule, version string
+		want          int
+	}{{"first", testRules, 1}, {"second", testRules, 2}, {"first", "new", 1}} {
+		if got := count(t, r.Owner, `SELECT count(*) FROM graph_assertions WHERE case_id=$1
+			AND body#>>'{Reason,RuleID}'=$2 AND body#>>'{Reason,Version}'=$3 AND body#>>'{Evidence,0,Locator}'='Security:7'`,
+			c.ID, check.rule, check.version); got != check.want {
+			t.Errorf("%s at %s has %d assertions, want %d", check.rule, check.version, got, check.want)
+		}
+	}
+	if n := count(t, r.Owner, `SELECT count(*) FROM graph_events WHERE evidence_id=$1`, item.ID); n != 1 {
+		t.Errorf("legacy event count = %d, want 1", n)
+	}
+	first.RecordID++
+	first.Edges[0].Certainty = "unsupported"
+	if _, err := r.Detect.AddDetectionMatches(t.Context(), next.ID, []ledger.DetectionMatch{first}, 50000); err == nil {
+		t.Fatal("invalid certainty accepted")
+	}
+}
+
+func TestM4AssertionOnlyEdgesPreserveRunBudget(t *testing.T) {
+	db := ledgertest.Open(t)
+	c, item := seedLog(t, db)
+	run := begin(t, db, item.ID)
+	lowerLimits(t, ledger.Limits{NewEntitiesPerRun: 100, NewEdgesPerRun: 1, EntitiesPerCase: 100, FindingsPerRun: 100})
+	logon := func(rule string, record int64, user string) ledger.DetectionMatch {
+		m := match(rule, record, "FS01")
+		m.Links = []ledger.EntityLink{{Entity: account(user), Role: "account"}}
+		m.Edges = []ledger.EdgeInput{{Src: ledger.EntityRef{Kind: ledger.EntityAccount, Key: user},
+			Dst: ledger.EntityRef{Kind: ledger.EntityHost, Key: "fs01"}, Kind: ledger.EdgeLoggedOnTo}}
+		return m
+	}
+	// The first rule names no relation. Later rules cite the same native
+	// record without adding another event to the legacy aggregate.
+	add(t, db, run.ID, match("first", 7, "FS01"), logon("second", 7, "alice"))
+	if n := count(t, db, `SELECT new_edges FROM detection_runs WHERE id=$1`, run.ID); n != 0 {
+		t.Errorf("assertion alone charged %d legacy edges", n)
+	}
+	if res := add(t, db, run.ID, logon("new", 8, "bob")); res.GraphLimited || res.ChangedEdges != 1 {
+		t.Errorf("first aggregate edge should fit: %+v", res)
+	}
+	if res := add(t, db, run.ID, logon("third", 7, "alice")); res.GraphLimited || res.ChangedEdges != 0 {
+		t.Errorf("another citation at the limit should fit: %+v", res)
+	}
+	if n := count(t, db, `SELECT count(*) FROM graph_assertions WHERE case_id=$1`, c.ID); n != 3 {
+		t.Errorf("got %d assertions, want 3", n)
+	}
+	if n := count(t, db, `SELECT count(*) FROM edges WHERE case_id=$1`, c.ID); n != 1 {
+		t.Errorf("got %d legacy edges, want 1", n)
+	}
+}
+
+func TestM4AssertionDetectionSources(t *testing.T) {
+	roles := ledgertest.OpenRoles(t)
+	c, item := seedLog(t, roles.Owner)
+	run := begin(t, roles.Detect, item.ID)
+	const total = ledger.MaxOccurrencesPerFinding + 1
+	var matches []ledger.DetectionMatch
+	for i := 1; i <= total; i++ {
+		m := match("rule", int64(i), "FS01")
+		m.Links = []ledger.EntityLink{{Entity: account("alice"), Role: "account"}}
+		m.Edges = []ledger.EdgeInput{{
+			Src: ledger.EntityRef{Kind: ledger.EntityAccount, Key: "alice"},
+			Dst: ledger.EntityRef{Kind: ledger.EntityHost, Key: "fs01"}, Kind: ledger.EdgeLoggedOnTo,
+		}}
+		if i == total {
+			m.Edges[0].Certainty = "inferred"
+		}
+		matches = append(matches, m)
+	}
+	add(t, roles.Detect, run.ID, matches...)
+	add(t, roles.Detect, run.ID, matches...)
+	if n := count(t, roles.Owner, `SELECT count(*) FROM graph_assertions WHERE case_id=$1`, c.ID); n != total {
+		t.Fatalf("stored %d source assertions, want %d", n, total)
+	}
+	var id string
+	if err := roles.Owner.QueryRow(t.Context(), `SELECT assertion_id FROM graph_assertions WHERE case_id=$1 AND body->>'Certainty'='inferred'`, c.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := roles.API.ReadAssertion(t.Context(), c.ID, c.CreatedBy, id, 0)
+	if err != nil || got.Certainty != "inferred" || got.Reason == nil || got.Reason.Version != testRules ||
+		len(got.Evidence) != 1 || got.Evidence[0].EvidenceID != item.ID || got.Evidence[0].Locator != fmt.Sprintf("Security:%d", total) {
+		t.Fatalf("last source = %+v, %v", got, err)
+	}
+	if err := roles.Detect.FinishDetection(t.Context(), run.ID, "done", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for rev, status := range map[ledger.GraphRevision]string{got.Revision - 1: "running", got.Revision: "running", got.Revision + 1: "done"} {
+		view, err := roles.API.GraphAt(t.Context(), c.ID, c.CreatedBy, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var actual string
+		for _, node := range view.Nodes {
+			if node.ID == "evidence:"+item.ID {
+				actual = node.Status
+			}
+		}
+		if actual != status {
+			t.Errorf("revision %d detection state = %q, want %q", rev, actual, status)
+		}
+	}
+}
+
 func TestEntitiesAndEdgesAreSharedAcrossMatches(t *testing.T) {
 	db := ledgertest.Open(t)
 	ctx := context.Background()

@@ -107,7 +107,8 @@ func TestEventStreamResume(t *testing.T) {
 		}
 	}
 	var all []int64
-	rows, err := f.db.Query(context.Background(), `SELECT id FROM case_events WHERE case_id = $1 ORDER BY id`, caseID)
+	// Graph revision invalidations remain ledger-only until the graph stream is exposed.
+	rows, err := f.db.Query(context.Background(), `SELECT id FROM case_events WHERE case_id = $1 AND type <> 'graph.changed' ORDER BY id`, caseID)
 	if err != nil {
 		t.Fatal(err)
 	}

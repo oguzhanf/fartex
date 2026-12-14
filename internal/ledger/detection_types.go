@@ -1,6 +1,10 @@
 package ledger
 
-import "time"
+import (
+	"time"
+
+	"github.com/oguzhanf/fartex/internal/analysis"
+)
 
 // Job kind of the detection service.
 const JobDetect = "detect.evtx"
@@ -80,6 +84,9 @@ type DetectionMatch struct {
 	EventID    int
 	RecordID   uint64
 	HappenedAt time.Time
+	// EventTime retains native clock metadata and uncertainty when supplied.
+	// A legacy EVTX time alone does not establish a clock error bound.
+	EventTime analysis.EventTime
 	// TimeAsClaimed is the event time as the log wrote it, set only when the time
 	// is outside the range that is believed (HappenedAt is then the zero time).
 	TimeAsClaimed string

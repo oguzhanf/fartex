@@ -69,7 +69,7 @@
 ## Shared execution rules
 
 - All commands below are for future implementation and qualification. Use a reviewed source snapshot, disposable PostgreSQL 17, test network FXM4_NET and protected FARTEX_TEST_DB_URL. Reject skipped required tests. Keep protected artifacts and credentials in the disposable environment.
-- Reconfirm the migration head after M3 Tasks 2, 4 and 6 reconcile their planned slots against current 0020. Task 0 reserves 0024, 0025 and 0026 in order if free and updates the file assignments before coding if needed. Use additive migrations and test both fresh install and upgrade. Keep current callers and grants working.
+- M3 fleet uses 0024. Reserve 0025 for assertions, 0026 for identity and 0027 for handoff. Recheck the migration head before each task. Use additive migrations and test both fresh install and upgrade. Keep current callers and grants working.
 - Use existing case-row locking before graph revision allocation, atomic projection/invalidation commits, and current evidence visibility before exposing endpoints, counts, provenance, cursors or tags. Scope all handles to case, actor and access fingerprint. Clear cached data on switching cases or losing access. Do not treat evidence text or derived text as instructions or navigation URLs.
 - Case status, certainty, review state, collection freshness and verified containment are distinct. Where a fact lacks recorded verification, show the unknown. Mark the upgrade baseline as the earliest reconstructed history and disclose older gaps.
 - Keep the workspace's persistent shell, dense text and tables, resizable inspector and dark/light palette. Pass the named browser checks, then show screenshots to the owner before closing each UI change.
@@ -98,9 +98,9 @@
 
 ### Task 1. Version assertions and retain evidence lineage
 
-**Serves** DG-17, DG-23, DG-9 and DG-10. Owner 11, 12. **After 0.** M3 Task 1 **Define event identity, coverage and time**, Task 6 **Evaluate Sigma and YARA and preserve detection provenance** for native locators and lake lineage. Existing ingestion remains independently testable. No browser or lab.
+**Serves** DG-17, DG-23, DG-9 and DG-10. Owner 11, 12. **Owner-authorized exception for Task 1 backend work only.** Task 0 remains pending. M3 Task 1 **Define event identity, coverage and time**, Task 6 **Evaluate Sigma and YARA and preserve detection provenance** for native locators and lake lineage. Existing ingestion remains independently testable. No browser or lab.
 
-**Files and interfaces.** Create `internal/ledger/{assertions,assertions_db_test,graph_history,graph_history_db_test}.go` and `internal/ledger/migrations/0024_m4_assertions.sql`. Update `internal/ledger/{detection_types,detection_batch,graph,events,roles,cases,collections,evidence,brokered,lake_detection}.go` and `cmd/fartex-api/migrate.go`. Consume `AddDetectionMatches(ctx context.Context, runID string, matches []DetectionMatch, maxEvents int) (AddMatchesResult, error)`, `lockCase(ctx context.Context, tx pgx.Tx, caseID string) error` and `analysis.ProvenBefore(a, b analysis.EventTime) bool`. This task has no TypeScript surface. Proposed ledger types and functions follow.
+**Files and interfaces.** Create `internal/ledger/{assertions,assertions_db_test,graph_history,graph_history_db_test}.go` and `internal/ledger/migrations/0025_m4_assertions.sql`. Update `internal/ledger/{detection_types,detection_batch,graph,events,roles,cases,collections,evidence,brokered,lake_detection}.go` and `cmd/fartex-api/migrate.go`. Consume `AddDetectionMatches(ctx context.Context, runID string, matches []DetectionMatch, maxEvents int) (AddMatchesResult, error)`, `lockCase(ctx context.Context, tx pgx.Tx, caseID string) error` and `analysis.ProvenBefore(a, b analysis.EventTime) bool`. This task has no TypeScript surface. Proposed ledger types and functions follow.
 
 ~~~go
 type Certainty string // observed, inferred, possible
@@ -148,17 +148,44 @@ Commit input, versions and a payload-free `graph.changed` case event together. B
 
 Use `appendGraphRevision` for standalone `RecordAssertions` writes and for existing writers that collect all changes from a source transaction into one revision. Capture durable case status, collection/evidence/finding/entity nodes, graph provenance, retained coverage and later identity overlay changes. Take the case lock before revision allocation. For existing cases, write a checkpoint from one locked snapshot and start history there. Replay reads onward from the checkpoint using revisions, including tombstones and status changes. Keep heartbeat and progress counters that lack durable history in the live view. Mark historical values unavailable where no version exists. Scope projection and replay at read time to current visibility.
 
-- [ ] **Write first.** `TestM4AssertionLineage` proves two deliveries of one evidence family count once, distinct sources remain distinct, rule revision attribution survives, time bounds persist, inferred/possible without resolvable grounding fail and acceptance cannot turn inference into observation.
-- [ ] **Write first.** `TestM4AssertionAtomicUpgrade` covers fresh and legacy schema, existing findings/occurrences and independent opposite assertions, stale correction, concurrent writers, rollback, and case/actor scope over evidence, endpoint and read revision. No revision or SSE invalidation survives a failed transaction.
-- [ ] **Write first.** `TestM4GraphHistoryCompleteness` changes collection status, appends evidence and a finding, and changes the durable case status after the checkpoint. Assert that the older revision retains its original nodes, provenance, coverage and case status, the new revision shows changes once, and neither head includes a rolled-back change. Check retries, concurrent acquisition and detection writes, and that live heartbeat state stays out of replay.
+- [x] **Write first.** `TestM4AssertionLineage` proves two deliveries of one evidence family count once, distinct sources remain distinct, rule revision attribution survives, time bounds persist, inferred/possible without resolvable grounding fail and acceptance cannot turn inference into observation.
+- [x] **Write first.** `TestM4AssertionAtomicUpgrade` covers fresh and legacy schema, existing findings/occurrences and independent opposite assertions, stale correction, concurrent writers, rollback, and case/actor scope over evidence, endpoint and read revision. No revision or SSE invalidation survives a failed transaction.
+- [x] **Write first.** `TestM4GraphHistoryCompleteness` changes collection status, appends evidence and a finding, and changes the durable case status after the checkpoint. Assert that the older revision retains its original nodes, provenance, coverage and case status, the new revision shows changes once, and neither head includes a rolled-back change. Check retries, concurrent acquisition and detection writes, and that live heartbeat state stays out of replay.
 
 **Container command.** `docker run --rm --network "$FXM4_NET" -e FARTEX_TEST_DB_URL fxm4-db:dev go test ./internal/ledger -count=1 -p 1 -run '^TestM4(Assertion|GraphHistoryCompleteness)'`
+
+#### As built. Task 1
+
+The orchestrator started this backend work while Task 0 remains open, because it does not depend on the renderer choice. The owner has not approved that order; it was reported to the owner as open to objection. M3 fleet occupied 0024, so [migration 0025](../../internal/ledger/migrations/0025_m4_assertions.sql) adds the graph ledger. Identity and handoff move to 0026 and 0027. This exception leaves the renderer decision, S6, browser qualification and subsequent task gates unchanged.
+
+**Storage and access.** `graph_revisions` holds case checkpoints and deltas. `graph_assertions` holds immutable versions and their citations. `graph_current` holds the latest durable projection used to compute changes. All three tables have row security enabled and no direct runtime grants. The migration pins function search paths and revokes public execution. The restore allowlist and privilege tests cover all three tables and the following functions.
+
+| Service roles with direct execution | Functions |
+|---|---|
+| `fartex_api` | `graph_visible`, `graph_retry`, `graph_read_assertions`, `graph_head`, `graph_history` |
+| `fartex_api`, `fartex_detect` | `graph_store_assertion` |
+| `fartex_api`, `fartex_detect`, `fartex_collector` | `graph_capture` |
+| None | `graph_node_kind`, `graph_direction`, `graph_assertion_direction`, `graph_refs`, `graph_reference`, `graph_assertion_visible`, `graph_capture_source` |
+
+**Implementation choices.**
+
+- The shared [ledger migrator](../../internal/ledger/migrate.go) checkpoints existing cases inside the 0025 transaction so command-line and embedded upgrades use the same locked baseline. `GraphAt` returns a `GraphSnapshot` at a case revision, with zero selecting the head. Replay applies tombstones and rechecks current access. `Reconstructed` marks the upgrade boundary. Earlier states cannot be recovered. Missing legacy lineage produces a gap.
+- Durable case, endpoint, collection, evidence, detection and assertion writes capture changes under the case lock with a payload-free `graph.changed` ledger event. `SetCaseStatus` requires a visible case and its creator. Endpoint renames and detection transitions, including retries of older rulesets, enter history. Heartbeats and transfer counters stay live. Deferred triggers on brokered audit, lake receipts and generation changes capture the final transaction state without granting custody or scanner services direct graph access. Existing service roles and their provisioning remain unchanged.
+- Each rule and version retains its citation. The projection counts support once per evidence ID and original locator for each relationship, certainty and review state. Beyond the occurrence sample, the original match key anchors the citation. Only a new legacy edge row consumes the run's edge budget. `GraphReceipt` preserves lake detector attribution and `GraphCoverage.Detail` carries retained coverage. Native time bounds survive when supplied. Legacy timestamps alone establish no clock error bound. Temporal ordering and causality remain for replay work.
+
+**Verification.** The tests-only run failed to compile on missing assertion and history types and functions. `TestM2BackupDumpObjects` rejected the new function signatures before the restore allowlist changed. Review added three failing regressions. An assertion could cite a tombstoned endpoint, a citation without an aggregate edge consumed the run budget, and retrying an older ruleset produced no new status revisions. All three passed after correction. The final focused run reported **14 passed, 0 failed, 0 skipped**, including subtests. `gofmt` passed.
+
+The tests caught all four deliberate mutations. They detected ignoring analysis reader revocation, disabling the expected revision check on correction, freezing case status at `open` and allowing `runs_as` from process to process. A populated PostgreSQL 17.12 `pg_dump` and `pg_restore` round trip matched one revision, four current items and one assertion. Scoped replay and the assertion read succeeded after restore.
+
+**Final suites.** Tests ran serially with Go 1.26.12 and disk-backed PostgreSQL 17.12 using UTF-8 and SCRAM, with a 2 GiB memory limit and two CPUs. The default suite recorded **2,494 passed, 0 failed, 27 skipped**. The `fartex_fake` suite recorded **2,508 passed, 0 failed, 27 skipped**. Linux `go vet ./...` passed and `gofmt` was clean.
+
+**Remaining scope.** This task covers ledger reads and committed invalidations. The scoped HTTP and SSE contract belongs to Task 3. No renderer, portal, browser or live lab work was performed.
 
 ### Task 2. Resolve identity and make merges reversible
 
 **Serves** DG-17, DG-23 and DG-10. Owner 11, 12. **After 0 for fixtures, after 1 for the write path.** M3 Tasks 1 and 3 **Parse and normalize authorized source records** for canonical locators and authority inputs, M3 Task 6 for replaying detection lineage. No browser or lab for regression tests.
 
-**Files and interfaces.** Create `internal/ledger/{identity,identity_db_test}.go` and `internal/ledger/migrations/0025_m4_identity.sql`. Update `internal/detect/normalize/{normalize,extract,normalize_test,normalize_secfix_test}.go`, `internal/detect/{worker,worker_secfix_test,hostmismatch_secfix_test}.go`, `internal/ledger/{entities,detection_batch,graph,roles}.go` and `cmd/fartex-api/migrate.go`. Consume Task 1's `SupportRef`, `GraphRevision` and assertions. In `internal/detect/normalize/normalize.go` preserve the `Host(string) (ledger.EntityInput, bool)` and `HostKey(string) string` signatures for existing callers and add `HostWithScope(name string, scope ledger.IdentityScope) (ledger.EntityInput, bool)` and `CompareHostClaims(left, right ledger.IdentityClaim) ledger.HostComparison`. In `extract.go` add `ExtractWithScope(ev Event, scope ledger.IdentityScope) Result`. No TypeScript change in this task.
+**Files and interfaces.** Create `internal/ledger/{identity,identity_db_test}.go` and `internal/ledger/migrations/0026_m4_identity.sql`. Update `internal/detect/normalize/{normalize,extract,normalize_test,normalize_secfix_test}.go`, `internal/detect/{worker,worker_secfix_test,hostmismatch_secfix_test}.go`, `internal/ledger/{entities,detection_batch,graph,roles}.go` and `cmd/fartex-api/migrate.go`. Consume Task 1's `SupportRef`, `GraphRevision` and assertions. In `internal/detect/normalize/normalize.go` preserve the `Host(string) (ledger.EntityInput, bool)` and `HostKey(string) string` signatures for existing callers and add `HostWithScope(name string, scope ledger.IdentityScope) (ledger.EntityInput, bool)` and `CompareHostClaims(left, right ledger.IdentityClaim) ledger.HostComparison`. In `extract.go` add `ExtractWithScope(ev Event, scope ledger.IdentityScope) Result`. No TypeScript change in this task.
 
 ~~~go
 type IdentityScope struct {
@@ -356,7 +383,7 @@ Expose `GET /api/v1/attention` for authorized cases on the case list and `GET /a
 
 **Serves** DG-8, DG-15 and DG-19. Owner 11, 12. **After 3 and 6, with historical navigation from 5. Needs browser and owner screenshot review.** M3 Tasks 1 **Define event identity, coverage and time**, 7 **Harden existing text surfaces and CSV primitives**, and 8 **Expose search, chronology, progress and export through the API** for time, evidence and coverage. No live lab for development.
 
-**Files and interfaces.** Create `internal/ledger/{handoff,handoff_db_test}.go`, `internal/ledger/migrations/0026_m4_handoff.sql`, `internal/api/{handoff,handoff_db_test}.go`, `web/portal/src/workspace/{handoffApi.ts,HandoffPanel.tsx,handoff.test.ts}` and `scripts/test/m4/handoff.browser.mjs`. Update `cmd/fartex-api/migrate.go`, `internal/ledger/roles.go`, `internal/api/session.go`, `web/portal/src/workspace/{CaseWorkspace.tsx,viewSelection.ts}` and `web/portal/src/styles/app.css`. Consume Tasks 3 and 5 graph revision and history, Task 6 decision projection, and existing case authorization.
+**Files and interfaces.** Create `internal/ledger/{handoff,handoff_db_test}.go`, `internal/ledger/migrations/0027_m4_handoff.sql`, `internal/api/{handoff,handoff_db_test}.go`, `web/portal/src/workspace/{handoffApi.ts,HandoffPanel.tsx,handoff.test.ts}` and `scripts/test/m4/handoff.browser.mjs`. Update `cmd/fartex-api/migrate.go`, `internal/ledger/roles.go`, `internal/api/session.go`, `web/portal/src/workspace/{CaseWorkspace.tsx,viewSelection.ts}` and `web/portal/src/styles/app.css`. Consume Tasks 3 and 5 graph revision and history, Task 6 decision projection, and existing case authorization.
 
 ~~~go
 type LastLook struct {

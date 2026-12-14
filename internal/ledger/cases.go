@@ -54,9 +54,56 @@ func (db *DB) CreateCase(ctx context.Context, operatorID, actor, title string) (
 		if err := writeAudit(ctx, tx, at, actor, "case.created", "case", id, map[string]any{"ref": ref}); err != nil {
 			return err
 		}
-		return writeCaseEvent(ctx, tx, id, at, "case.created", map[string]any{"case_id": id, "ref": ref, "title": title})
+		if err := writeCaseEvent(ctx, tx, id, at, "case.created", map[string]any{"case_id": id, "ref": ref, "title": title}); err != nil {
+			return err
+		}
+		_, err = appendGraphRevision(ctx, tx, id, operatorID, at, GraphMutation{})
+		return err
 	})
 	return created, err
+}
+
+// SetCaseStatus records an actual status transition and its history atomically.
+func (db *DB) SetCaseStatus(ctx context.Context, caseID, actorID, status string) error {
+	if !ValidID(caseID) || !ValidID(actorID) {
+		return ErrNotFound
+	}
+	switch status {
+	case "open", "contained", "closed":
+	default:
+		return errors.New("unknown case status")
+	}
+	return db.inTx(ctx, func(tx pgx.Tx) error {
+		if err := lockCase(ctx, tx, caseID); err != nil {
+			return err
+		}
+		visible, err := graphVisible(ctx, tx, caseID, actorID, "")
+		if err != nil {
+			return err
+		}
+		if !visible {
+			return ErrNotFound
+		}
+		var previous string
+		if err := tx.QueryRow(ctx, `SELECT status FROM cases WHERE id=$1 AND created_by=$2`, caseID, actorID).Scan(&previous); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if status == previous {
+			return nil
+		}
+		at := now()
+		if _, err := tx.Exec(ctx, `UPDATE cases SET status=$2, updated_at=$3 WHERE id=$1`, caseID, status, at); err != nil {
+			return err
+		}
+		if err := writeAudit(ctx, tx, at, actorID, "case.status", "case", caseID, map[string]string{"from": previous, "to": status}); err != nil {
+			return err
+		}
+		_, err = appendGraphRevision(ctx, tx, caseID, actorID, at, GraphMutation{CaseStatus: &status})
+		return err
+	})
 }
 
 func (db *DB) ListCases(ctx context.Context) ([]Case, error) {
