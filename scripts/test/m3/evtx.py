@@ -6,7 +6,8 @@ from pathlib import Path
 from zlib import crc32
 
 directory = Path(sys.argv[1])
-positive = sys.argv[2] == "positive"
+mixed = sys.argv[2] == "mixed"
+positive = mixed or sys.argv[2] == "positive"
 total = 1 if positive else int(sys.argv[2])
 channel = "fartex_m3_fixture_marker" if positive else "Security"
 
@@ -22,7 +23,7 @@ def element(xml, base, name, content):
     struct.pack_into('<I', xml, start + 1, len(xml) - start - 5)
 
 for number in range(1, total + 1):
-    records = 1 if positive else 128
+    records = 2 if mixed else (1 if positive else 128)
     first = records * (number - 1) + 1
     last = first + records - 1
     header = bytearray(4096)
@@ -33,6 +34,8 @@ for number in range(1, total + 1):
     struct.pack_into('<QQQQI', chunk, 8, first, last, first, last, 128)
     offset = 512
     for record in range(first, last + 1):
+        if mixed and record == 2:
+            channel = "Security"
         base = offset + 24
         xml = bytearray(b'\x0f\x01\x01\0')
 

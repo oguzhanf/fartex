@@ -716,3 +716,62 @@ The worker now uses one bound RE2 match per string predicate against a complete 
 | 10,000,000 | 1 | 88,496 | 1 | 88,495 | 7.025 s |
 
 The focused `^TestM3SigmaSemantics$` run with both sizes passed 18 tests and subtests with zero failures, skips or OOM kills. Timings include authenticated IPC with the Linux amd64 DuckDB worker under a two-CPU, 2 GiB container limit and exclude fixture construction. The run retained filesystem cache and used disk-backed UTF-8 PostgreSQL 17.12. This sample establishes parity for the seeded rule and data only.
+
+### Task 11
+
+**The deployed amd64 synthetic API and pressure checks passed twice. M3 remains open.** The controller reported incomplete with exit code 3 because the real browser gates were skipped. Neither synthetic nor replay results can close M3.
+
+The [controller](../../scripts/test/m3-exit.sh) runs inside a disposable Debian lane. Build [the checker image](../../scripts/test/m3/Dockerfile) as `fxm3i-exit:dev` from the repository root in that engine. Select `FXM3_PRIVATE_ENGINE=fxm3i`, the API service network in `FXM3_NET`, `FXM3_PORTAL_URL=http://127.0.0.1:7780` inside the verified API network namespace and an absolute controller directory in `FXM3_RESULTS`. Each attempt creates a fresh mode-specific result directory. An incomplete run exits nonzero. The pressure drill changes queue limits only in the disposable installation and creates its own synthetic case.
+
+With no `FXM3_INPUT`, synthetic mode generates two EVTX records in one original, one matching and one nonmatching channel, and a YARA marker in unused space. It computes expected offsets and identities independently before creating explicit processing and actor reader grants. Neither provisioning option was implemented. Both records lack justified time bounds. The checker requires strict separation for precedence. The tests reject precedence for touching and unknown intervals. The route checks compare evidence-filtered search, individual lake-backed detail reads and the paged chronology API against [ground truth](../../scripts/test/m3/ground-truth.schema.json). They also check the original hash and custody, parser balance, a point query, and attributed detection receipts. This observes the API side of chronology. The browser gates remain skipped and final verification returns 3 after otherwise successful checks.
+
+For supplied inputs, set `FXM3_CASE`, `FXM3_INPUT` and `FXM3_SESSION_FILE` (a protected cookie file). The controller reads `ground-truth.json` and `receipt.json`. The receipt combines scope and isolation using Mode, Case, Origin, TruthSHA256 (lowercase SHA-256 over exact manifest bytes), Scope (`isolated-defender`), Kind (`stimulus`), Approval (`fixture`, `recorded` or `S1` respectively), IsolationAt and Expires (RFC 3339). Recorded and live inputs require a detached raw Ed25519 signature in `receipt.sig` over the exact receipt bytes and an independently provisioned raw owner public key at `/etc/fxm3/owner.pub`. The provisional freshness window is 30 minutes and maximum receipt lifetime is one hour. Owner review of this format and the live process remains open. No key or authorization was provisioned.
+
+The tests-first run failed to compile on missing contracts. The final Go 1.26.12 selector passed 25 tests and subtests with zero failures or skips. Each of the following isolated guard removals was caught.
+
+| Test | Mutations caught |
+| --- | --- |
+| TestM3ExitReconciliation | Parser count, gap reason, result cardinality, duplicate row, unknown-time ordering, full reference and clock equality, strict precedence |
+| TestM3ExitRejectsReplayAsLive | Case, mode, scope, approval, expiry, freshness, future isolation, origin, manifest digest, signature, stimulus kind |
+
+Freshness initially survived because the lifetime limit also rejected the stale sample. A 31-minute-old sample within the permitted lifetime now fails when the freshness guard is removed. The restored selector passed.
+
+The retained Task 10b OCI archive matched its recorded SHA-256. The SQL Git blob changed from `502569e292639b9215e888638ca9098dc41d15fa` at 0b687cc to `6e675feb3118b5b5cc99ba190e3f6297a16e3396`, and the runner and IPC also changed. The old image was excluded. The first offline attempt lacked Go and npm dependencies. The following results supersede that attempt.
+
+#### Deployed synthetic qualification on Linux amd64
+
+The current DuckDB v2.0.1 build completed 351/351 steps with two jobs and a 6 GiB cap. The audited static link produced worker SHA-256 `ebeb8cc6fc8b16f7e7c67c541dbb18e82c3924f4363fd5152ca02a9441ea66d5`. The OCI manifest digest is `sha256:cc12bdec5a6c5d65be2a81195090f97fe8c37d358bf084af07a55d87b40fe021`. The retained `%TEMP%\fxm3i-task11\query.oci.tar` matched SHA-256 `bdf6f8c46a99f86eda8eb91208615850f8fd599cebaa2586cfb7b8552c9dd8cf` after copying. YARA-X 1.25.0 passed the archive, lockfile, licence tree and rule checks and compiled offline in 8 minutes 17 seconds under the same limits. Both builds recorded zero OOM kills.
+
+The unsigned staged kit passed 10/10 checksums. The stock launcher installed it with analysis enabled in an independent Debian engine with private storage, no host socket and no published host ports. Seven base services were healthy, three workers ran and the portal shell loaded. The first checker request used the Compose hostname, which the API host policy rejected. The controller now verifies the selected network and runs the reader in the API container’s network namespace using its loopback origin. The host policy and the private-engine guard remain intact.
+
+Each of the two completed synthetic runs used a fresh case and explicit fixture processing and reader grants. Counts below are per run, including nonmatches. The application reported unknown source coverage.
+
+| Deployed check | Pass/fail/skip | Observation |
+| --- | --- | --- |
+| Receipt and scope | 1/0/0 | Mode, case, origin, isolation and ground-truth digest matched |
+| Custody | 1/0/0 | Valid chain and verified SHA-256 for the 69,632-byte original |
+| Parser balance | 1/0/0 | 0 mapped, 2 fallback, 0 skipped at offsets 4608 and 4888 |
+| Search and lake detail | 2/0/0 each | Two distinct identities matched their original references |
+| Detection receipts | 2/0/0 | One attributed Sigma event and one YARA-X file range |
+| Chronology API | 2/0/0 | Two one-row pages, both unknown time, zero strict pairs |
+| Review Focus 5 point filter | 1/0/0 | Excluding unknown time returned zero records. No deployed known-time or drift sample |
+| Review Focus 6 pressure | 1/0/0 | 4 pilot and 48 burst inputs, 8 queued and 40 deferred during pause, zero retries while paused. All 52 processed, visible and custody-verified, zero failed or rejected |
+| Browser gates | 0/0/3 | Hostile sinks, visual chronology and paint latency remain open |
+
+The first completed run measured 3,796 ms for the pilot and 3,456 ms for burst ingress. The repeat measured 2,642 ms and 2,997 ms respectively. Each reconciliation made 10 requests with zero upstream-console visits. The slowest requests took 140 ms and 143 ms respectively. These timings exclude browser paint.
+
+#### Whole-module and portal results
+
+Both module suites ran on a328e9a plus Task 11 using verified dependencies, Go 1.26.12 with CGO disabled, two CPUs, 2 GiB, GOMAXPROCS=2, GOGC=50, `go test -p 1 -count=1` and disposable disk-backed PostgreSQL 17.12 with UTF-8 and SCRAM. Both exited zero with no OOM kills.
+
+| Suite | Tests pass/fail/skip | Packages or files pass/fail/skip |
+| --- | --- | --- |
+| Default | 2,454/0/27 | 46/0/9 |
+| fartex_fake | 2,468/0/27 | 46/0/9 |
+| Vitest | 1,019/0/0 | 74/0/0 |
+
+Each Go run adds 32 passes over the 0b687cc baseline. Task 11 contributes 25. The other seven are the detections scope subtest, pinned export and search totals, pinned coverage, coverage list caps, analysis detections, export snapshot and query detail pinning. The checker command adds a package without tests. Review Focus 5 time bounds passed 18/0/0 in each build. Review Focus 6 admission, lease, lag, manifest and fleet recovery tests recorded 43/0/2 in each build. PostgreSQL restart and native query cgroup recovery required separate harnesses. The other skips cover optional kind, SSH, EVTX, Chainsaw, native worker and architecture fixtures and Git index access.
+
+Portal npm ci, tsc --noEmit and the production build passed. Vitest includes 12 chronology, 15 pagination and seven hostile-text tests. Initial JavaScript measured 189,421 bytes and the graph chunk 224,021 bytes. No real browser was used. No authorized replay fixture was found. Live was not invoked. Arm64 remains unqualified. Grant provisioning and acceptance of the receipt format remain owner decisions. No new dependency or migration was added.
+
+Cleanup left zero fxm3i Docker objects and all seven development containers healthy. Approval for removing the workspace scratch directory `C:\fartex\.fxm3i` failed.

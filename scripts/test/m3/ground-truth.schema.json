@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "Mode",
+    "Case",
+    "Required",
+    "Sources",
+    "Detections"
+  ],
+  "properties": {
+    "Mode": {
+      "enum": [
+        "synthetic",
+        "replay",
+        "live"
+      ]
+    },
+    "Case": { "$ref": "#/$defs/uuid" },
+    "Required": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "Sources": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/source" },
+      "minItems": 1
+    },
+    "Detections": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/detection" }
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Source",
+        "Evidence",
+        "Hash",
+        "Size",
+        "Format",
+        "Parsed",
+        "Fallback",
+        "Skipped",
+        "Rows"
+      ],
+      "properties": {
+        "Source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Evidence": { "$ref": "#/$defs/uuid" },
+        "Hash": { "$ref": "#/$defs/digest" },
+        "Size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "Format": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Parsed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Fallback": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Gap": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Rows": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/row" }
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ID",
+        "Source",
+        "Ref",
+        "Best",
+        "First",
+        "Last",
+        "Unknown"
+      ],
+      "properties": {
+        "ID": { "$ref": "#/$defs/digest" },
+        "Source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Ref": { "$ref": "#/$defs/reference" },
+        "Best": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date-time"
+        },
+        "First": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date-time"
+        },
+        "Last": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date-time"
+        },
+        "Unknown": { "type": "boolean" }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "CaseID",
+        "EvidenceID",
+        "SHA256",
+        "Size",
+        "Format",
+        "Locator"
+      ],
+      "properties": {
+        "CaseID": { "$ref": "#/$defs/uuid" },
+        "EvidenceID": { "$ref": "#/$defs/uuid" },
+        "SHA256": { "$ref": "#/$defs/digest" },
+        "Size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "Format": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Locator": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "detection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Evidence",
+        "Engine",
+        "Version",
+        "Rule",
+        "Revision",
+        "Digest",
+        "Authors",
+        "Event",
+        "Locator",
+        "Offsets"
+      ],
+      "properties": {
+        "Evidence": { "$ref": "#/$defs/uuid" },
+        "Engine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Rule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Digest": { "$ref": "#/$defs/digest" },
+        "Authors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "Event": {
+          "type": "string",
+          "pattern": "^([a-f0-9]{64})?$"
+        },
+        "Locator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Offsets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "offset",
+              "length"
+            ],
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
