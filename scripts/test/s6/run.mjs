@@ -19,7 +19,7 @@ const base = fileURLToPath(new URL('.', import.meta.url))
 const out = opts.out, all = opts.candidates.split(','), reps = Number(opts.reps)
 const modes = opts.mode === 'all' ? ['parity','timing','memory'] : [opts.mode]
 assert(all.length && all.every(x => ['sigma3','sigma4','cytoscape'].includes(x)))
-assert(modes.every(m => ['native','parity','timing','memory'].includes(m)))
+assert(modes.every(m => ['native','parity','timing','memory','detail'].includes(m)))
 assert(Number.isInteger(reps) && reps > 0)
 assert(process.platform === 'linux' && process.arch === 'x64')
 assert(Object.keys(networkInterfaces()).every(k => k === 'lo') && readdirSync('/sys/class/net').join() === 'lo',
@@ -27,11 +27,13 @@ assert(Object.keys(networkInterfaces()).every(k => k === 'lo') && readdirSync('/
 const save = (name,data) => writeFileSync(out+'/'+name,JSON.stringify(data,null,2)+'\n')
 const fixture = canonical()
 const digest = x => createHash('sha256').update(x).digest('hex')
-if (!existsSync(out+'/fixture.jsonl')) writeFileSync(out+'/fixture.jsonl',fixture)
-assert.equal(digest(readFileSync(out+'/fixture.jsonl')),digest(fixture))
-writeFileSync(out+'/fixture.sha256',digest(fixture)+'  fixture.jsonl\n')
 const builds = JSON.parse(readFileSync(base+'builds.json'))
-save('builds.json',builds)
+if (opts.mode !== 'detail') {
+  if (!existsSync(out+'/fixture.jsonl')) writeFileSync(out+'/fixture.jsonl',fixture)
+  assert.equal(digest(readFileSync(out+'/fixture.jsonl')),digest(fixture))
+  writeFileSync(out+'/fixture.sha256',digest(fixture)+'  fixture.jsonl\n')
+  save('builds.json',builds)
+}
 const args = ['--enable-automation','--disable-component-update','--disable-background-networking']
 const env = {
   image:process.env.FXS6_PLAYWRIGHT_IMAGE ?? 'digest unavailable', arch:process.arch,
@@ -64,13 +66,14 @@ async function trial(row) {
   const monitor = row.mode === 'memory' ? memoryMonitor() : null
   let browser, timer
   const diagnostic = row.stage === 'diagnostic'
+  const detail = row.mode === 'detail'
   const proof = row.mode === 'parity' || row.mode === 'native'
   try {
     root = base + row.candidate + '/' + (diagnostic ? 'dist' : 'probe')
     assert(existsSync(root+'/index.html'), 'missing build')
     browser = await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args})
     timer = setTimeout(() => browser.close().catch(() => {}),90000)
-    const viewport = proof ? {width:1440,height:900} : {width:1280,height:800}
+    const viewport = proof || detail ? {width:1440,height:900} : {width:1280,height:800}
     const page = await browser.newPage({viewport,deviceScaleFactor:1,colorScheme:row.theme,reducedMotion:'reduce',serviceWorkers:'block'})
     page.setDefaultTimeout(15000)
     const errors = row.errors = []
@@ -79,7 +82,7 @@ async function trial(row) {
       if (new URL(r.url()).origin !== origin) row.failures.push('non-loopback request')
     })
     await monitor?.start(page)
-    if (!env.chromium) {
+    if (!detail && !env.chromium) {
       const session = await browser.newBrowserCDPSession()
       env.chromium = browser.version()
       env.actualArgs = (await session.send('Browser.getBrowserCommandLine')).arguments
@@ -117,7 +120,7 @@ async function trial(row) {
     }
     try {
       await navigate()
-      if (!proof) {
+      if (!proof && !detail) {
         await page.evaluate(() => window.s6.close())
         await monitor?.baseline()
         await navigate()
@@ -129,7 +132,11 @@ async function trial(row) {
       }
       throw error
     }
-    if (proof) await parity(browser,page,row,out)
+    if (detail) {
+      const file = `s6-${row.candidate}-detail-${row.theme}.png`
+      await page.screenshot({path:out+'/'+file})
+      row.shots = [file]
+    } else if (proof) await parity(browser,page,row,out)
     else await timed(page,row,monitor)
     await monitor?.retained(page)
     if (errors.length) row.failures.push('page exception')
@@ -170,7 +177,7 @@ function* plan(mode) {
 
 const summaries = []
 let failed = builds.some(build => !build.ok)
-try {
+async function runBenchmarks() {
   for (const mode of modes) {
     const path = out+'/'+mode+'.jsonl'
     const items = [...plan(mode)]
@@ -224,6 +231,17 @@ try {
   save('summary.json',{failed:failed || snapshots.some(s => s.failed || s.completed !== s.expected),summaries:snapshots})
   writeFileSync(out+'/samples.jsonl','')
   for (const m of available) appendFileSync(out+'/samples.jsonl',readFileSync(out+'/'+m+'.jsonl'))
+}
+
+try {
+  if (opts.mode === 'detail') {
+    for (const candidate of all) for (const theme of ['dark','light']) {
+      const row = {candidate,theme,mode:'detail',view:'detail',size:5000,labels:'on',failures:[]}
+      await trial(row)
+      if (row.failures.length) failed = true
+      console.log(candidate,theme,row.failures.length ? row.failures.join(',') : row.shots[0])
+    }
+  } else await runBenchmarks()
 } finally {
   server.close()
 }

@@ -43,19 +43,35 @@ Implement `scripts/test/s6/generate.mjs` as a pure generator. Start with 10 grou
 | Responsiveness | Local interactions including selection respond within 100 ms. Common queries take at most 1 second and a committed finding appears within 2 seconds. The browser fixture checks the local component of these limits. Qualify the full query and commitment intervals in M4 against the real API and ledger. [DG-13](../design-goals.md#speed) | Local failures for both Sigma probes. API and ledger open. |
 | Workspace performance | Warm case first render within 1 second. The 5,000-node synthetic case pans and zooms without visible stutter. Give the owner the motion recording alongside the frame-time data. [Workspace budgets](../design/portal-workspace.md#8-budgets) | See warm startup and gaps below. Hardware open. |
 | Package size | Initial JavaScript at most 190,000 bytes under the existing build gate, including its headroom beneath the workspace's 200 kB ceiling. Graph JavaScript lazy and at most 260,000 bytes. [Current size gate](../../web/portal/scripts/check-size.mjs) · [Workspace budgets](../design/portal-workspace.md#8-budgets) | Current build passes. Both alternatives fail GraphView. |
-| Semantics, relationship toggle and access | With labels on, every drawn line has its own readable relationship label. With labels off, line captions are hidden and the evidence/reasoning navigation and relationship text remain available in the graph inspector and equivalent table and outline. Verify distinct certainty patterns and words, dark/light WCAG 2.2 AA contrast, and keyboard access. Frequent actions take no more than two steps from the case screen. Show screenshots to the owner before closing UI work. [DG-9, DG-10, DG-15, DG-19 and DG-23](../design-goals.md) · [Workspace graph and colours](../design/portal-workspace.md#3-visual-language) | Probe ID checks only. Native low zoom fails. |
+| Semantics, relationship toggle and access | With labels on, every drawn line has its own readable relationship label. With labels off, line captions are hidden and the evidence/reasoning navigation and relationship text remain available in the graph inspector and equivalent table and outline. Verify distinct certainty patterns and words, dark/light WCAG 2.2 AA contrast, and keyboard access. Frequent actions take no more than two steps from the case screen. Show screenshots to the owner before closing UI work. [DG-9, DG-10, DG-15, DG-19 and DG-23](../design-goals.md) · [Workspace graph and colours](../design/portal-workspace.md#3-visual-language) | Sigma 4 fails visual parity with unlabelled native lines. The untouched portal fails at low zoom. |
 
 The sources specify no numeric p95 frame-time, memory ceiling or label-cost limit. The owner decides any such limits and the representative CPU, memory, GPU and display envelope. Publish comparative distributions and the visible-stutter assessment while those limits are open. Prefer the current adapter if it meets the gates and the alternatives offer no meaningful analyst benefit. An alternative that fails a governing gate needs a fix and rerun before selection.
 
 | Candidate, SwiftShader | Fixed-slot layout | Local feedback, 5,000 focused | Warm startup, 5,000 focused | Size | Semantics and access |
 |---|---|---|---|---|---|
 | Current portal / Sigma 3 | Pass | Fail | Pass in probe | Pass | Native low zoom fails. Probe partial |
-| Sigma 4 | Pass | Fail, also late synthetic findings | Fail | Fail | Probe partial |
+| Sigma 4 | Pass | Fail, also late synthetic findings | Fail | Fail | **Fail** — unlabelled native lines |
 | Cytoscape | Pass | Pass on tested selection, wheel and button | Pass in probe | Fail | Probe partial |
 
 ## Evidence, 2026-12-15
 
 This is a synthetic comparison. No renderer or benchmark envelope has been selected. The [S4 register](S4-licence-register.md) covers all three MIT pins. The [spike](../../scripts/test/s6/) uses the portal lock for Sigma 3, independent locks for the alternatives, and the browser harness lock for Playwright Core 1.66.0. The build receipts include versions, licence files, integrity values and asset hashes. No dependency or hook enters the shipped portal.
+
+### Still audit, 2026-12-16
+
+All 36 original focused PNGs matched the SHA-256 manifest. There were 24 unique hashes and exactly 12 byte-identical pairs, each pairing 2,500 with 5,000 nodes for one candidate, theme and label setting. No duplicates crossed candidates. With light theme and labels on at 5,000 nodes, Sigma 3 and Cytoscape differed at 6,644 of 1,296,000 decoded pixels.
+
+The [S6 workload](#synthetic-workload) fixes layout slots, camera and line admission to make the same relationships comparable across candidates (steps 4–5). Later groups fall outside the fixed focused view at 0.42 CSS pixels per world unit. At both sizes the probe counts 130 nodes in view and admits 88 shared lines. Source references below are relative to [the probe](../../scripts/test/s6/).
+
+- Sigma 3 and Sigma 4 draw WebGL dots and apply their native cameras. The adapter sets `hidden: true` on Graphology edges and requests both native label types off (`sigma3.js:1–4`, `sigma4.js:1–4`, `sigma.js:8–36`).
+- Cytoscape draws Canvas dots and applies native pan and zoom. Its preset graph hides edges and supplies no node labels (`cytoscape.js:4–30`).
+- The shared Canvas 2D layer checks projections, admits lines, draws strokes, arrowheads and the selection ring, and paints relationship captions when enabled. The original focused dots have no names. The shared layer draws names on parity cards and compact shapes (`adapter.js:72–171,232–236`).
+
+The six supplementary untimed 5,000-node stills use labels on in light and dark themes. Run `--mode detail` with a separate `--out` directory and keep the PNGs in `.private/status-page/shots/s6-<candidate>-detail-<theme>.png` (`run.mjs:135–138,237–243`). At centre (2320, 144) and 2.6 CSS pixels per world unit, the dots remain native and the shared canvas reserves space for synthetic fixture names beneath them (`generate.mjs:12–20`, `adapter.js:11–14,48–70,101,163`). These views are outside the original receipt and timed workload.
+
+**Sigma 4 fails visual parity.** The original `s6-sigma4-5000-labels-on-light.png` shows faint extra unlabelled native lines and tiny dots. In Sigma 4.0.6, `baseEdgeStyle` reads the `isHidden` state for visibility. The Graphology `hidden: true` attribute does not set that state. The wrapper supplies settings only (`locks/sigma4/package-lock.json:1396–1398`, `sigma4.js:4`, `sigma.js:23`).
+
+All three renderers ran, so renderer absence invalidates no rows. No timings were rerun. The shared checks cannot establish native edge or label parity. All original coverage and qualification limits remain.
 
 ### Build evidence
 
@@ -73,7 +89,7 @@ Typechecking and Vite succeeded for all variants. The production builds keep the
 
 Debian main Chromium 156.0.8078.149-1~deb12u1, Linux amd64, Node 22.16.0, Core i9-13900K, two CPUs, 2 GiB, 512 MiB shared memory, DPR 1. The runner asserted loopback only. **SwiftShader** in every browser table means software graphics through ANGLE Vulkan SwiftShader Subzero for Sigma WebGL, or Cytoscape Canvas in that same software browser. No hardware GPU result can be inferred. The timed view is dark 1280 × 800 with reduced motion. Owner stills are 1440 × 900. No wall profile was specified.
 
-Fixture SHA-256 `6b3190b627d7c45fe06ca62ea205b82336318483b2802f3ed148651a1289a818`. The probes use the real renderer for nodes, native camera projection, the portal camera functions and relationship button. A shared Canvas layer draws admitted connections and glyphs. Cards, shell, search, finding, inspector and text equivalents are synthetic. These timings isolate the fixed-slot probe. They cannot qualify a production case navigation, product layout, API query or ledger commit. Startup brackets a paint opportunity with two animation callbacks after the matching render. Each epoch also records renderer and overlay completion. A callback is not proof of physical presentation.
+Fixture SHA-256 `6b3190b627d7c45fe06ca62ea205b82336318483b2802f3ed148651a1289a818`. The probes use the real renderer for nodes, native camera projection, the portal camera functions and relationship button. A shared Canvas layer draws admitted connections and glyphs. **Exclude Sigma 4 from like-for-like timing and memory comparisons throughout**, including growth, stationary stages and paired differences. Its recorded observations include extra native rendering work. Cards, shell, search, finding, inspector and text equivalents are synthetic. These timings isolate the fixed-slot probe. They cannot qualify a production case navigation, product layout, API query or ledger commit. Startup brackets a paint opportunity with two animation callbacks after the matching render. Each epoch also records renderer and overlay completion. A callback is not proof of physical presentation.
 
 ### Focused view at 5,000 nodes
 
@@ -90,7 +106,7 @@ Pooled callback intervals and input timings in milliseconds. Warm case startup u
 | Cytoscape on | 5 | 833.6 / 898.3 | 16.7 / 43.7 / 50.1 / 61.8 | 53.7 / 36.0 / 73.0 / 85.7 |
 | Cytoscape off | 5 | 855.7 / 866.9 | 16.7 / 43.3 / 48.8 / 54.5 | 50.5 / 36.0 / 71.1 / 84.5 |
 
-| Renderer · SwiftShader | Motion p50 lines / labels / omitted | Admission / glyph / total p95 ms | Peak heap / backing / container MiB |
+| Renderer · SwiftShader | Motion p50 shared lines / labels / omitted | Admission / glyph / total p95 ms | Peak heap / backing / container MiB |
 | --- | --- | --- | --- |
 | Sigma 3 on | 74 / 74 / 6625 | 2.20 / 0.40 / 2.40 | 16.3 / 1.9 / 515.5 |
 | Sigma 3 off | 74 / 0 / 6625 | 1.60 / 0.00 / 1.60 | 16.8 / 1.9 / 512.3 |
@@ -123,7 +139,7 @@ The fixed-slot world and screen positions stayed unchanged in every comparison. 
 
 ### Paired differences
 
-Labels on minus off, repetitions 1 through 5. Neither Sigma version delivered identical ordered line counts across the focused motion pairs. Those differences include different completed input sequences and cannot isolate the cost of captions. Cytoscape matched ordered counts in five focused pairs. Timed counts alone do not prove ID equality.
+Labels on minus off, repetitions 1 through 5. Neither Sigma version delivered identical ordered shared line counts across the focused motion pairs. Those differences include different completed input sequences and cannot isolate the cost of captions. Cytoscape matched ordered counts in five focused pairs. Timed counts alone do not prove ID equality.
 
 | SwiftShader | Focused motion p95 Δ ms | Worst append Δ ms | Focused peak container Δ bytes |
 |---|---|---|---|
@@ -133,24 +149,24 @@ Labels on minus off, repetitions 1 through 5. Neither Sigma version delivered id
 
 ### Label and access evidence
 
-All three probes had the following initial counts in the 1440 × 900 stills, in both themes. Grouped count was zero throughout. At 1280 × 800 the focused 5,000-node starting view admitted 74 lines. On every captured probe drawing epoch, the line and nonblank glyph ID sets matched with labels on, and no captions were drawn with labels off. Of 24 paired parity sequences, 23 had identical ordered admission masks. The Sigma 3 dark focused 5,000-node motion pair differed. Motion checks cannot cover undelivered inputs.
+**All line counts, omissions, caption ID checks and admission masks cover only the shared canvas.** They exclude Sigma 4’s extra native strokes, so matching IDs do not establish visual parity. The table gives initial counts for all three probes at 1440 × 900 in both themes. Grouped count was zero throughout. At 1280 × 800 the focused 5,000-node starting view admitted 74 lines. On every captured probe drawing epoch, the line and nonblank glyph ID sets matched with labels on, and no captions were drawn with labels off. Of 24 paired parity sequences, 23 had identical ordered admission masks. The Sigma 3 dark focused 5,000-node motion pair differed. Motion checks cannot cover undelivered inputs.
 
-| SwiftShader, all candidates | Nodes in view | Stored relationships | Drawn lines | Captions on / off | Omitted |
+| SwiftShader, all candidates | Nodes in view | Stored relationships | Shared lines | Captions on / off | Omitted by shared layer |
 |---|---:|---:|---:|---:|---:|
 | 500 | 101 | 669 | 70 | 70 / 0 | 599 |
 | 2,500 | 130 | 3349 | 88 | 88 / 0 | 3261 |
 | 5,000 focused | 130 | 6699 | 88 | 88 / 0 | 6611 |
 | 5,000 whole | 5000 | 6699 | 0 | 0 / 0 | 6699 |
 
-The whole view has no visible relationship path. Expansion exposed the path across epochs. An empty mask gives no legibility evidence. In reviewed focused stills the 12 px text is distinguishable against its backing, but lines converge and cross under other captions. The attribution of a caption to a particular stroke can be ambiguous. Cards, compact views, hover, concurrent relationships and inert text were exercised in the small parity case. Scripted bracket and Enter handling, DOM accessible names for the path, inspector text, table and outline checks passed across 16 cases per candidate. These checks exercise the probe's synthetic equivalents. Full keyboard traversal, screen-reader output, WCAG contrast, clipping on every frame and action counts remain unverified.
+The shared canvas drew no path in the whole view. Zero admitted lines says nothing about the number of native Sigma 4 strokes. Expansion exposed the path across epochs. An empty mask gives no legibility evidence. In reviewed focused stills the 12 px text is distinguishable against its backing, but lines converge and cross under other captions. The attribution of a caption to a particular stroke can be ambiguous. Cards, compact views, hover, concurrent relationships and inert text were exercised in the small parity case. Scripted bracket and Enter handling, DOM accessible names for the path, inspector text, table and outline checks passed across 16 cases per candidate. These checks exercise the probe's synthetic equivalents. Full keyboard traversal, screen-reader output, WCAG contrast, clipping on every frame and action counts remain unverified.
 
 The untouched portal diagnostic used a synthetic Activity projection and native Fit. At 500 nodes its on/off/on state changed and the low-zoom hint remained active. Visible lines lacked relationship captions with the control on. The native 2,500 and 5,000 checks timed out. Their toggle parity is **not measured**.
 
-The six dark 5,000-node traces include screenshot sequences. On/off screenshot counts in the SwiftShader traces were 13/12 for Sigma 3, 11/11 for Sigma 4 and 22/22 for Cytoscape. Chromium emitted at most one FramePresented event per trace and no usable dropped-frame series. Presented and missed frame totals and exact mark-to-composite correspondence are **not measured**. Drawing calls and callback gaps are separate evidence. The long Sigma stalls are consistent with visible stutter. Cytoscape has shorter gaps, but perceived smoothness remains open for owner review.
+The six dark 5,000-node traces include screenshot sequences. On/off screenshot counts in the SwiftShader traces were 13/12 for Sigma 3, 11/11 for Sigma 4 and 22/22 for Cytoscape. Chromium emitted at most one FramePresented event per trace and no usable dropped-frame series. Presented and missed frame totals and exact mark-to-composite correspondence are **not measured**. Drawing calls and callback gaps are separate evidence. The long Sigma stalls are consistent with visible stutter. Perceived smoothness remains open for owner review.
 
 ### Other stationary stages
 
-Partial observations under the 120-minute limit. The 5,000-node whole-frame startup is time to the graph with zero admitted lines. Time to a labelled whole-frame view is **not measured** because no caption fits. Both Sigma versions missed the 1 s search and startup thresholds in that view. All three missed inputs there.
+Partial observations under the 120-minute limit. The 5,000-node whole-frame startup is time to the graph with zero lines admitted by the shared canvas. Time to a labelled whole-frame view is **not measured** because no caption fits. Both Sigma versions missed the 1 s search and startup thresholds in that view. All three missed inputs there.
 
 | SwiftShader probe | Stage | Attempts | Warm p50 ms | Motion p50 / p95 / p99 / worst ms | Worst search ms |
 |---|---|---:|---:|---|---:|

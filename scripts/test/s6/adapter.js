@@ -9,6 +9,8 @@ import { createRenderer } from "./renderer.js";
 const now = () => performance.now();
 const sentinel = "n-55";
 const focused = { cx: 1250, cy: 650, s: .42 };
+// Process 55, File 70 and Peer 90 across the top, with four rows below.
+const detail = { cx: 2320, cy: 144, s: 2.6 };
 const whole = { cx: 7200, cy: 7800, s: Math.min(1248 / 14400, 768 / 15600) };
 const patterns = { observed: [], inferred: [8, 5], possible: [2, 4] };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -43,6 +45,30 @@ function occupancy({ w, h }) {
   };
 }
 
+function reserveNames(ctx, visible, points, radius, reserve, theme) {
+  const names = [];
+  ctx.save();
+  ctx.font = "14px Arial";
+  for (const n of visible) {
+    const p = points.get(n.id);
+    const x = Math.round(p.x), y = Math.round(p.y + radius + 20);
+    const half = Math.ceil(ctx.measureText(n.label).width / 2) + 5;
+    if (reserve(x, y, half, 11)) names.push({ label: n.label, x, y, half });
+  }
+  ctx.restore();
+  return () => {
+    ctx.save();
+    ctx.font = "14px Arial";
+    for (const { label, x, y, half } of names) {
+      ctx.fillStyle = theme.bg;
+      ctx.fillRect(x-half, y-11, half*2, 22);
+      ctx.fillStyle = theme.text;
+      ctx.fillText(label, x, y);
+    }
+    ctx.restore();
+  };
+}
+
 function paint(ctx, state) {
   const { size, view, nodes, edges, renderer, theme, mode, selected, active, labelsOn } = state;
   const { w, h } = size;
@@ -72,6 +98,7 @@ function paint(ctx, state) {
   }
   // Keep captions out from behind the fixture controls.
   for (const rect of state.obstacles) reserve(rect.x + rect.width/2, rect.y + rect.height/2, rect.width/2, rect.height/2, true);
+  const drawNames = view === detail && reserveNames(ctx, visible, points, radius, reserve, theme);
   const accepted = [], widths = new Map();
   for (const e of edges) {
     let a = points.get(e.source), b = points.get(e.target);
@@ -133,6 +160,7 @@ function paint(ctx, state) {
       ctx.stroke();
     }
   }
+  if (drawNames) drawNames();
   const glyphStart = now();
   if (labelsOn) for (const { e, x, y, width } of accepted) {
     ctx.fillStyle = theme.bg;
@@ -190,7 +218,7 @@ export async function mount(root) {
     if (!response.ok) throw Error("Fixture " + response.status);
     const rows = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
     const size = { w: innerWidth, h: innerHeight };
-    const saved = params.get("view") === "whole" ? whole : focused;
+    const saved = params.get("view") === "detail" ? detail : params.get("view") === "whole" ? whole : focused;
     const theme = params.get("theme") === "light"
       ? { bg:"#ffffff", text:"#131b29", node:"#115ca6", accent:"#8c3700", edge:"#526881" }
       : { bg:"#101720", text:"#e8f1ff", node:"#7ac4ff", accent:"#ffbf65", edge:"#8fa8bf" };

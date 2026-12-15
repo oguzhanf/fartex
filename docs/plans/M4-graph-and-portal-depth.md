@@ -98,6 +98,8 @@
 
 **As-built, 2026-12-15 — evidence only.** The [S6 browser evidence](../decisions/S6-graph-renderer.md#evidence-2026-12-15) uses the Debian harness, disposable portal builds and synthetic fixed-slot probes under `scripts/test/s6`. The migration head observed was `0038_brief_review_fixes.sql`. Recheck numbering before any future migration. [Qualification](../../scripts/test/m4/qualification.json) records the observed envelope separately from owner choices. All choices remain null. The [gate](../../scripts/test/m4/qualification.test.mjs) must fail while choices remain unresolved. The synthetic comparison is incomplete. No product changes, live exercise, wall-display qualification or downstream implementation are included. Task 0 remains open.
 
+**As-built, 2026-12-16 — evidence only.** The [S6 still audit](../decisions/S6-graph-renderer.md#still-audit-2026-12-16) verified all 36 originals. The six untimed detail views show native dots with shared fixture names. **Sigma 4 fails visual parity.** Its extra unlabelled native lines fall outside shared canvas counts and caption checks. Retain its timing and memory observations but exclude them from like-for-like comparisons. All renderers ran. No timings were rerun. Task 0 remains open.
+
 ### Task 1. Version assertions and retain evidence lineage
 
 **Serves** DG-17, DG-23, DG-9 and DG-10. Owner 11, 12. **The orchestrator chose to do backend work for Tasks 1–3 before Task 0.** Task 0 remains pending. M3 Task 1 **Define event identity, coverage and time**, Task 6 **Evaluate Sigma and YARA and preserve detection provenance** for native locators and lake lineage. Existing ingestion remains independently testable. No browser or lab.
