@@ -8,12 +8,79 @@ export function stats(series) {
   return { n:a.length, p50:p(50), p95:p(95), p99:p(99), max:a.at(-1) }
 }
 
+export function gesturePlan(width,height,count,idle) {
+  let inputId = 0
+  return Array.from({length:count},(_,i) => {
+    const due = idle + i*1000 + 500
+    const events = []
+    function add(type,step,offset,detail) {
+      const t = (i % 2 ? 5-step : step) / 5
+      events.push({inputId:++inputId,type,step,x:width*(.5+.1*t),y:height*(.5+.05*t),due:due+offset,...detail})
+    }
+    add('mousePressed',0,0,{button:'left',buttons:1,clickCount:1})
+    for (let step=1; step<=5; step++) add('mouseMoved',step,40*step,{button:'left',buttons:1})
+    add('mouseReleased',5,205,{button:'left',buttons:0,clickCount:1})
+    add('mouseWheel',5,210,{deltaX:0,deltaY:i%2 ? -120 : 120})
+    return {index:i+1,due,events}
+  })
+}
+
+// Runs inside the page. Each dispatch traverses the stage's real DOM handlers
+// synchronously, bypassing Chromium's trusted mouse input coalescer.
+function dispatchDOM({type,inputId,x,y,buttons,deltaX,deltaY}) {
+  const init = {clientX:x,clientY:y,bubbles:true,cancelable:true,composed:true,view:window}
+  const names = {mousePressed:'pointerdown',mouseMoved:'pointermove',mouseReleased:'pointerup'}
+  const event = type === 'mouseWheel'
+    ? new WheelEvent('wheel',{...init,deltaX,deltaY,deltaMode:0})
+    : new PointerEvent(names[type],{...init,pointerId:1,pointerType:'mouse',isPrimary:true,
+        button:type === 'mouseMoved' ? -1 : 0,buttons})
+  event.s6InputId = inputId
+  document.getElementById('stage').dispatchEvent(event)
+}
+
+export function correlateInput(row,renders,start) {
+  const kinds = {pointerdown:'mousePressed',pointermove:'mouseMoved',pointerup:'mouseReleased',wheel:'mouseWheel'}
+  const events = row.gestures.flatMap(g => g.events)
+  let lastId = 0, lastEpoch = 0, matched = 0
+  for (const receipt of row.receipts) {
+    // Trusted CDP packets cannot carry custom IDs. Match a delivered packet
+    // to the scheduled coordinate, then use its capture ID for the render.
+    const event = row.gestures[receipt.gesture-1]?.events.find(e =>
+      (row.inputMode === 'cdp' || e.inputId === receipt.inputId) &&
+      e.type === kinds[receipt.type] && e.receipt == null &&
+      Math.abs(e.x-receipt.x)<1.1 && Math.abs(e.y-receipt.y)<1.1 && e.deltaY === receipt.deltaY)
+    if (!event || event.inputId <= lastId || !Number.isFinite(receipt.at) || !Number.isFinite(event.actual)) {
+      row.failures.push('unexpected input receipt ' + receipt.inputId)
+      continue
+    }
+    lastId = event.inputId
+    event.receiptId = receipt.inputId
+    event.receipt = receipt.at-start
+    event.receiptLate = event.receipt-event.due
+    if (!['wheel','pointermove'].includes(receipt.type)) continue
+    const render = renders.find(r => r.inputId === receipt.inputId)
+    if (render && render.kind === (receipt.type === 'wheel' ? 'wheel' : 'pan') &&
+        Number.isInteger(render.epoch) && render.epoch > lastEpoch &&
+        render.at >= receipt.at && Number.isFinite(render.done) && render.done >= render.at) {
+      lastEpoch = event.epoch = render.epoch
+      event.dispatchToRender = render.done-start-event.actual
+      matched++
+    }
+  }
+  if (matched !== renders.length) row.failures.push('unmatched input render epochs')
+  const missing = events.filter(e => e.receipt == null ||
+    (['mouseMoved','mouseWheel'].includes(e.type) && !e.epoch))
+  if (missing.length) row.failures.push('missing input receipt or render epoch: '+missing.length)
+}
+
 // The Node controller never awaits a render before scheduling the next release.
 async function drive(page, row, count, idle, growth, monitor) {
   const {width, height} = page.viewportSize()
-  const input = await page.context().newCDPSession(page)
+  row.inputMode ??= 'dom'
+  if (!['dom','cdp'].includes(row.inputMode)) throw Error('Unknown input mode')
+  const input = row.inputMode === 'cdp' ? await page.context().newCDPSession(page) : null
   row.releases = []
-  row.gestures = []
+  row.gestures = gesturePlan(width,height,count,idle)
   const start = await page.evaluate(() => {
     window.frameTimes = []
     window.receipts = []
@@ -21,7 +88,9 @@ async function drive(page, row, count, idle, growth, monitor) {
     const receive = event => {
       if (event.type === 'pointermove' && !event.buttons) return
       if (event.type === 'pointerdown') gesture++
-      window.receipts.push({gesture, type:event.type, at:performance.now(), x:event.clientX,
+      if (event.isTrusted) event.s6InputId = window.receipts.length + 1
+      window.receipts.push({gesture, inputId:event.s6InputId, trusted:event.isTrusted,
+        type:event.type, at:performance.now(), x:event.clientX,
         y:event.clientY, deltaY:event.deltaY, coalesced:event.getCoalescedEvents?.().length})
     }
     for (const name of ['pointerdown','pointermove','pointerup','wheel'])
@@ -45,70 +114,43 @@ async function drive(page, row, count, idle, growth, monitor) {
   function schedule(due,action) {
     pending.push(until(due).then(action).catch(fail))
   }
-  for (let i=0; i<count; i++) {
-    const base = idle + i * 1000
-    const trace = {index:i+1, due:base+500, events:[]}
-    row.gestures.push(trace)
-    function dispatch(type,step,due,detail) {
-      const t = (i % 2 ? 5-step : step) / 5
-      const x = width*(.5+.1*t), y = height*(.5+.05*t)
-      const event = {type,step,x,y,due,...detail}
-      trace.events.push(event)
+  for (const trace of row.gestures) {
+    for (const event of trace.events) {
+      const {inputId,step,due,...packet} = event
       schedule(due,async () => {
         event.actual = elapsed()
         event.late = event.actual-due
-        await input.send('Input.dispatchMouseEvent',{type,x,y,...detail})
+        if (input) await input.send('Input.dispatchMouseEvent',packet)
+        else await page.evaluate(dispatchDOM,{...packet,inputId})
         event.ack = elapsed()
       })
     }
-    dispatch('mousePressed',0,base+500,{button:'left',buttons:1,clickCount:1})
-    for (let step=1; step<=5; step++)
-      dispatch('mouseMoved',step,base+500+40*step,{button:'left',buttons:1})
-    dispatch('mouseReleased',5,base+705,{button:'left',buttons:0,clickCount:1})
-    dispatch('mouseWheel',5,base+710,{deltaX:0,deltaY:i%2 ? -120 : 120})
-    schedule(base+875,async () => {
+    trace.resetDue = trace.due + 375
+    schedule(trace.resetDue,async () => {
       trace.reset = elapsed()
       await page.evaluate(() => window.s6.reset())
       trace.restored = elapsed()
     })
-    if (growth) schedule((i+1)*1000,async () => {
-      row.releases.push({index:i+1, due:(i+1)*1000, actual:elapsed()})
-      await page.evaluate(index => window.s6.apply(index), i+1)
+    const due = trace.index*1000
+    if (growth) schedule(due,async () => {
+      row.releases.push({index:trace.index,due,actual:elapsed()})
+      await page.evaluate(index => window.s6.apply(index),trace.index)
     })
   }
   await Promise.all([...pending, until(idle + count*1000)])
-  await input.detach()
+  await input?.detach()
   const drained = await page.evaluate(async () => {
+    await window.s6.drain()
     // Late browser delivery can overtake the last scheduled reset.
     const lastReset = window.s6.samples.findLast(s => s.kind === 'reset')
     const late = window.receipts.at(-1)?.at > (lastReset?.at ?? 0)
     if (late) await window.s6.reset()
-    return {receipts:window.receipts, at:performance.now(), late}
+    const renders = window.s6.samples.filter(s => s.kind === 'wheel' || s.kind === 'pan')
+      .map(({kind,at,done,epoch,inputId}) => ({kind,at,done,epoch,inputId}))
+    return {receipts:window.receipts, renders, at:performance.now(), late}
   })
   row.receipts = drained.receipts
-  const kinds = {pointerdown:'mousePressed',pointermove:'mouseMoved',pointerup:'mouseReleased',wheel:'mouseWheel'}
-  const renders = await page.evaluate(() => window.s6.samples
-    .filter(s => s.kind === 'wheel' || s.kind === 'pan')
-    .map(({kind,at,done,epoch}) => ({kind,at,done,epoch})))
-  for (const receipt of row.receipts) {
-    const event = row.gestures[receipt.gesture-1]?.events.find(e => e.type === kinds[receipt.type] &&
-      e.receipt == null && Math.abs(e.x-receipt.x)<1.1 && Math.abs(e.y-receipt.y)<1.1)
-    if (!event) continue
-    event.receipt = receipt.at-start
-    event.receiptLate = event.receipt-event.due
-    if (['wheel','pointermove'].includes(receipt.type)) {
-      const render = renders.find(r => !r.used && r.kind === (receipt.type === 'wheel' ? 'wheel' : 'pan') &&
-        r.at >= receipt.at && r.at-receipt.at < 10)
-      if (render) {
-        render.used = true
-        event.epoch = render.epoch
-        event.dispatchToRender = render.done-start-event.actual
-      }
-    }
-  }
-  const missing = row.gestures.flatMap(g => g.events).filter(e => e.receipt == null ||
-    (['mouseMoved','mouseWheel'].includes(e.type) && !e.epoch))
-  if (missing.length) row.failures.push('missing input receipt or render epoch: '+missing.length)
+  correlateInput(row,drained.renders,start)
   row.lateReset = drained.late
   const motionEnd = drained.at-start
   if (idle) await sleep(idle)
@@ -120,7 +162,8 @@ async function drive(page, row, count, idle, growth, monitor) {
   })
   const bounds = growth ? [['growth',0,18000]] : idle === 0 ? [['motion',0,count*1000]] :
     [['idleBefore',0,idle],['motion',idle,motionEnd],['idleAfter',motionEnd,motionEnd+idle]]
-  row.window = {start,end,times,scheduledMotionEnd:idle + count*1000,motionEnd}
+  const scheduledMotionEnd = idle + count*1000
+  row.window = {start,end,times,scheduledMotionEnd,motionEnd,drainMs:motionEnd-scheduledMotionEnd}
   row.phases = bounds.map(([phase,from,to],i) => {
     const intervals = []
     for (let j=1; j<times.length; j++) {
@@ -177,17 +220,54 @@ export async function timed(page, row, monitor) {
   }
 }
 
+// Compare composited pixels in the untimed native pass. Omit the toolbar in
+// both states. Even a large change cannot establish per-line readability.
+async function nativePixels(page,before,after) {
+  return page.evaluate(async images => {
+    const [a,b] = window.s6.samples.slice(-2)
+    const sameScene = a.labelsOn !== b.labelsOn && a.nodes === b.nodes && a.edges === b.edges &&
+      a.native?.nodeNames === b.native?.nodeNames && a.drawnNodes === b.drawnNodes &&
+      JSON.stringify(a.view) === JSON.stringify(b.view) && JSON.stringify(a.camera) === JSON.stringify(b.camera)
+    const pixels = await Promise.all(images.map(async ({png}) => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + png
+      await image.decode()
+      if (image.width !== innerWidth || image.height !== innerHeight) throw Error('unexpected screenshot size')
+      const ctx = new OffscreenCanvas(innerWidth,innerHeight).getContext('2d')
+      ctx.drawImage(image,0,0)
+      return new Uint32Array(ctx.getImageData(0,0,innerWidth,innerHeight).data.buffer)
+    }))
+    const bottom = Math.floor(Math.min(...images.map(i => i.toolbarTop)))
+    let changed = 0
+    for (let i=0; i<bottom*innerWidth; i++) if (pixels[0][i] !== pixels[1][i]) changed++
+    return {sameScene,changed,compared:bottom*innerWidth,epochs:[a.epoch,b.epoch]}
+  },[before,after])
+}
+
 export async function parity(browser,page,row,out) {
-  const base = 's6-' + row.candidate + '-' + row.size + '-labels-' + row.labels + '-' + row.theme
+  const base = (row.variant === 'native' ? 's6n-' : 's6-') + row.candidate + '-' + row.size + '-labels-' + row.labels + '-' + row.theme
   const name = base + (row.view === 'whole' ? '-whole' : '')
   row.shots = []
   async function shot(suffix) {
     const file = name + suffix + '.png'
-    await page.screenshot({path:out + '/' + file})
+    const png = await page.screenshot({path:out + '/' + file})
     row.shots.push(file)
+    return png
   }
-  await shot('')
-  await page.evaluate(() => window.s6.toggle())
+  async function nativeShot(suffix) {
+    const toolbarTop = await page.evaluate(() => document.querySelector('#stage + div').getBoundingClientRect().top)
+    return {toolbarTop,png:(await shot(suffix)).toString('base64')}
+  }
+  if (row.variant === 'native') {
+    const before = await nativeShot('')
+    await page.evaluate(() => window.s6.toggle())
+    row.nativePixels = await nativePixels(page,before,await nativeShot('-toggled'))
+    if (!row.nativePixels.sameScene) row.failures.push('native toggle changed scene or did not toggle')
+    if (!row.nativePixels.changed) row.failures.push('no native graph pixel change above toolbar')
+  } else {
+    await shot('')
+    await page.evaluate(() => window.s6.toggle())
+  }
   await page.evaluate(() => window.s6.toggle())
   await page.evaluate(() => window.s6.inspect())
   await page.evaluate(() => window.s6.search())

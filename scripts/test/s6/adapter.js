@@ -180,6 +180,76 @@ function paint(ctx, state) {
   };
 }
 
+function crossesViewport(a, b, {w,h}) {
+  // Clip the segment parametrically, including lines with both ends outside.
+  let start = 0, end = 1;
+  for (const [p,q,max] of [[a.x,b.x,w], [a.y,b.y,h]]) {
+    if (p === q) {
+      if (p < 0 || p > max) return false;
+      continue;
+    }
+    const u = -p/(q-p), v = (max-p)/(q-p);
+    start = Math.max(start, Math.min(u,v));
+    end = Math.min(end, Math.max(u,v));
+  }
+  return start <= end;
+}
+
+function auditCaption(label, draw, {w,h}) {
+  if (!draw?.text?.trim()) return "culled";
+  if (draw.text !== label) return "truncated";
+  const {x,y,width,height,angle = 0} = draw;
+  const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+  const rx = (width*c + height*s)/2, ry = (width*s + height*c)/2;
+  if (!(x >= rx && x+rx <= w && y >= ry && y+ry <= h)) return "clipped";
+  return height < 11.99 ? "small" : "full";
+}
+
+function nativeMetrics(state) {
+  const { nodes, edges, view, size, renderer, parity, labelsOn } = state;
+  const evidence = renderer.evidence();
+  const native = { source:evidence.source, nodeNames:0, clipped:0, culled:0, truncated:0, small:0,
+    full:0, unavailableLines:0, tooShort:0, readabilityVerified:false };
+  const points = new Map(), lineIds = [], captionIds = [];
+  const r = 12*view.s;
+  let drawnNodes = 0, projectionMax = 0;
+  for (const n of nodes.values()) {
+    const p = renderer.project(n);
+    points.set(n.id,p);
+    projectionMax = Math.max(projectionMax, distance(p,worldToScreen(view,size,n)));
+    if (p.x+r < 0 || p.x-r > size.w || p.y+r < 0 || p.y-r > size.h) continue;
+    drawnNodes++;
+    if (evidence.names.has(n.id)) native.nodeNames++;
+  }
+  state.hits = [];
+  for (const e of edges) {
+    const a = points.get(e.source), b = points.get(e.target);
+    if (!crossesViewport(a,b,size)) continue;
+    const x = (a.x+b.x)/2, y = (a.y+b.y)/2;
+    const line = evidence.edge(e.id,x,y);
+    if (!line) { native.unavailableLines++; continue; }
+    lineIds.push(e.id);
+    const draw = line.draw;
+    // Sigma 4 reports IDs before shader clipping. Estimate its footprint
+    // using the configured 12px font. This does not establish readability.
+    if (!state.widths.has(e.label)) state.widths.set(e.label,state.measure.measureText(e.label).width);
+    const width = draw?.width ?? state.widths.get(e.label);
+    if (x >= 0 && y >= 0 && x <= size.w && y <= size.h) state.hits.push({e,x,y,width});
+    if (!labelsOn && !draw) continue;
+    if (width > distance(a,b)-2*r) native.tooShort++;
+    const kind = auditCaption(e.label, draw && {...draw,width,angle:Math.atan2(b.y-a.y,b.x-a.x)},size);
+    native[kind]++;
+    if (kind === "full" || (!labelsOn && draw?.text?.trim())) captionIds.push(e.id);
+  }
+  return {
+    native, nodes:nodes.size, edges:edges.length, drawnNodes, admittedNodes:drawnNodes,
+    admitted:lineIds.length, omitted:edges.length-lineIds.length, grouped:0,
+    storedLabels:edges.length, lines:lineIds.length, labels:captionIds.length,
+    admissionMs:null, glyphMs:null, labelMs:null, projectionMax,
+    ...(parity ? {lineIds,captionIds} : {}),
+  };
+}
+
 function snapshot(state) {
   const { renderer, nodes } = state;
   const positions = new Map();
@@ -229,11 +299,17 @@ export async function mount(root) {
     stage.setAttribute("role", "application");
     stage.setAttribute("aria-label", "Case graph. Brackets move between relationships. Enter inspects. L toggles labels.");
     const host = el(stage, "div", null, "position:absolute;inset:0;pointer-events:none");
-    const renderer = createRenderer(host, size, theme.node);
-    const overlay = el(stage, "canvas", null, "position:absolute;inset:0;pointer-events:none");
-    overlay.width = size.w;
-    overlay.height = size.h;
-    const ctx = overlay.getContext("2d");
+    const variant = params.get("variant") ?? "overlay";
+    if (!["native","overlay"].includes(variant)) throw Error("Unknown variant");
+    const native = variant === "native";
+    const renderer = createRenderer(host, size, theme.node, native ? theme : undefined);
+    let ctx;
+    if (!native) {
+      const overlay = el(stage, "canvas", null, "position:absolute;inset:0;pointer-events:none");
+      overlay.width = size.w;
+      overlay.height = size.h;
+      ctx = overlay.getContext("2d");
+    }
     const focusedItem = el(stage, "span", null, "position:absolute;clip-path:inset(50%);width:1px;height:1px");
     focusedItem.setAttribute("role", "button");
     const tools = el(root, "div", null, "position:absolute;bottom:0;right:0;padding:6px;background:" + theme.bg);
@@ -254,8 +330,14 @@ export async function mount(root) {
       parity: params.get("parity") === "1", view: saved, selected: sentinel, active: null,
     };
     let epoch = 0, queue = Promise.resolve(), keyboard = false, lastClick, expanded = false;
+    api.drain = () => queue;
+    if (native) {
+      state.widths = new Map();
+      state.measure = new OffscreenCanvas(1,1).getContext("2d");
+      state.measure.font = "12px Arial";
+    }
     function add({ nodes, edges }) {
-      renderer.add(nodes, edges);
+      renderer.add(nodes, edges, state.labelsOn);
       for (const n of nodes) state.nodes.set(n.id, n);
       for (const e of edges) {
         if (!e.label.trim() || !patterns[e.certainty]) throw Error("Invalid relationship " + e.id);
@@ -268,10 +350,10 @@ export async function mount(root) {
       queue = queue.then(async () => {
         const before = kind === "update" ? snapshot(state) : null;
         change();
-        await renderer.render(state.view);
+        await renderer.render(state.view, state.labelsOn);
         const delta = before ? compare(before, state) : {};
         state.obstacles = [tools.getBoundingClientRect()];
-        const metrics = paint(ctx, state);
+        const metrics = native ? nativeMetrics(state) : paint(ctx, state);
         const rendered = now();
         performance.mark("s6-" + kind + "-" + (++epoch));
         // A pair of RAF callbacks brackets a browser paint opportunity. Keep
@@ -284,7 +366,7 @@ export async function mount(root) {
         const done = kind === "startup" ? now() : rendered;
         const accessibleNames = [...outline.querySelectorAll("button")].map(b => b.getAttribute("aria-label"));
         api.samples.push({
-          kind, epoch, at, rendered, renderMs: rendered-at, done, ms: done-at, labelsOn: state.labelsOn, mode: state.mode,
+          variant, kind, epoch, at, rendered, renderMs: rendered-at, done, ms: done-at, labelsOn: state.labelsOn, mode: state.mode,
           view: state.view, camera: renderer.camera(), selected: state.selected, active: state.active,
           focusId: stage.getAttribute("aria-activedescendant"),
           ...(state.parity ? { accessibleNames } : {}),
@@ -369,7 +451,7 @@ export async function mount(root) {
     stage.onpointerdown = e => {
       e.preventDefault();
       stage.focus({ preventScroll:true });
-      stage.setPointerCapture(e.pointerId);
+      if (e.isTrusted) stage.setPointerCapture(e.pointerId);
       drag = { ...point(e), moved:false };
     };
     stage.onpointermove = e => {
@@ -381,7 +463,7 @@ export async function mount(root) {
       }
       const dx = p.x-drag.x, dy = p.y-drag.y;
       drag = { ...p, moved:true };
-      submit("pan", () => { state.view = panBy(state.view, dx, dy); });
+      submit("pan", () => { state.view = panBy(state.view, dx, dy); }, {inputId:e.s6InputId});
     };
     stage.onpointerup = () => { lastClick = drag?.moved; drag = null; };
     stage.onclick = e => {
@@ -394,7 +476,7 @@ export async function mount(root) {
     };
     stage.onwheel = e => {
       e.preventDefault();
-      submit("wheel", () => { state.view = zoomAt(state.view, size, Math.exp(-e.deltaY*.001), point(e)); });
+      submit("wheel", () => { state.view = zoomAt(state.view, size, Math.exp(-e.deltaY*.001), point(e)); }, {inputId:e.s6InputId});
     };
     expand.onclick = () => submit("expand", () => {
       state.view = { cx: 1970, cy: 250, s: .8 };
@@ -454,6 +536,9 @@ export async function mount(root) {
       const path = route.length === 3 && route.every(e => frames.some(f => f.lineIds.includes(e.id)));
       const inspected = state.inspected;
       const checks = {
+        ...(native ? { readabilityVerified:api.samples.every(s => !s.labelsOn || s.native.readabilityVerified),
+          nativeLines:api.samples.every(s => s.lines > 0 && !s.native.unavailableLines),
+          nativeNames:api.samples.every(s => s.native.nodeNames > 0) } : {}),
         keyboard, path,
         accessibleNames: api.samples.every(sample => route.every(e => sample.accessibleNames.includes(describe(e)))),
         inspector: !!inspected && inspector.textContent.includes(describe(inspected)) &&

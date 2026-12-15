@@ -37,6 +37,8 @@ Implement `scripts/test/s6/generate.mjs` as a pure generator. Start with 10 grou
 
 ## Pass checks and owner decisions
 
+The pass conditions apply to both studies. The result column and candidate table below describe the [December 15 study](#evidence-2026-12-15), including corrections from the [still audit](#still-audit-2026-12-16). Keep those findings separate from the new protocol.
+
 | Check | Pass condition and source | Result |
 |---|---|---|
 | Add-only layout and story | No prior node moves on insertion, so mean and max displacement are both zero layout units. An analyst can trace the attack path from the graph alone. Use the M4 exit test for the independent analyst's two-minute case status check. [DG-17 and DG-8](../design-goals.md) · [M4 exit test](../implementation-plan.md#milestones) | Zero displacement for all probes. Story open. |
@@ -53,7 +55,211 @@ The sources specify no numeric p95 frame-time, memory ceiling or label-cost limi
 | Sigma 4 | Pass | Fail, also late synthetic findings | Fail | Fail | **Fail** — unlabelled native lines |
 | Cytoscape | Pass | Pass on tested selection, wheel and button | Pass in probe | Fail | Probe partial |
 
+## Protocol addendum, 2026-12-16
+
+**Provisional, awaiting owner.** Repeat the synthetic study with the same fixture, cameras, label switch, interaction thresholds and independent release deadlines. Keep the following two workloads separate in every comparison.
+
+| Probe | Work measured | Interpretation |
+|---|---|---|
+| `--variant overlay` | Native dots and camera plus the shared Canvas line admission, stroke and caption work in workload step 5. | Compare only after checking for stray native strokes and matching admission masks. Retain placement and glyph timings. |
+| `--variant native` | Each library draws its own nodes, names, edges and captions without the shared drawing layer. Keep the graph and node settings fixed when switching relationship labels. | Compare the resulting library behaviour. Line populations and caption policies can differ. Isolated placement and glyph times are unavailable. |
+
+The [native audit](../../scripts/test/s6/adapter.js) checks projected segments against the viewport and records the source of the library evidence. Keep unavailable lines, culled, truncated, small and clipped captions visible in the results. Sigma 4 can expose IDs before shader clipping, so the footprint estimate cannot establish legibility. In untimed parity, compare the two composited screenshots above the toolbar and check that the camera, node counts and name counts stayed fixed. Changed pixels show an aggregate difference only. Per-line identity, readable placement and labels-off suppression remain separate gates. The untouched product diagnostic (`--mode native`) is distinct from the native rendering variant.
+
+### Input control and measurement boundary
+
+The original CDP controller sent 50 moves in a focused 5,000-node Sigma 3 warm-up with labels off. The control in `.private/fxs6-native/control/timing.jsonl` records ten pointer downs, ten ups and ten wheels. Chromium delivered **17 pointer-move packets**. Their coalesced counts totalled 50, with a maximum of five in one packet. The application recorded 17 pan samples, leaving 33 requested moves without separate receipt and render records. This accounts for the gap in that control. Other historical failures require their own evidence.
+
+The [controller](../../scripts/test/s6/protocol.mjs) schedules all releases in Node before waiting for acknowledgements. With `--input dom`, each scheduled pointer or wheel event goes through the stage's DOM handlers with a sequence ID. The window capture listener records receipt and the handler carries that ID into its queued render epoch. This removes the previous 10 ms matching cutoff. Record release lateness, acknowledgement, page receipt lateness, render completion, late resets and the time to drain queued work beyond the planned motion window. Retain failed and late observations. A missing input or matching epoch still fails the trace.
+
+These events are untrusted and directly targeted. They bypass browser pointer hit testing, native pointer capture and input coalescing. They measure the application response to a prescribed event stream. A completed epoch does not imply a distinct presented frame. Use `--input cdp` in a separate output directory to investigate trusted browser delivery. That diagnostic matches scheduled coordinates to delivered packets and carries each packet's capture ID into the handler. Keep CDP and DOM timing distributions separate.
+
+### Priorities within 150 minutes
+
+The [schedule](../../scripts/test/s6/schedule.mjs) interleaves separate timing and memory trials. With both variants and all candidates it plans 12 unscored focused 5,000-node warm-ups, one per candidate, variant and label state, shared by both passes. Each variant targets 150 scored timing trials and 150 memory trials across five repetitions. Rotate candidate order and alternate the first label state, pass and variant by repetition.
+
+1. Run the first focused and whole-view 5,000-node repetition, then one growth repetition.
+2. Finish the remaining focused and whole 5,000-node repetitions, then the remaining growth repetitions.
+3. Run 500 and 2,500 stationary cases in repetition order.
+
+The runner checks its absolute deadline before starting each trial. A running trial can cross it. Mark unstarted work **not measured** and report incomplete and failed attempts separately. A partial run cannot clear qualification.
+
+### Reproducing this protocol
+
+Use the minimal build context described [below](#reproducing-the-sealed-run). Use a fresh writable evidence directory for each reproduction. The recorded run mounted `.private/fxs6-native` at `/results`. Supply the absolute cutoff in Unix epoch milliseconds for the 150-minute budget. Reserve time for reporting. Run the detail stills and both sets of 5,000-node parity views before the scored schedule. This stills subset omits the smaller parity cases and product diagnostics.
+
+```sh
+docker build -f build/browser.Dockerfile -t fxs6-browser:dev .
+FXS6_PLAYWRIGHT_IMAGE=$(docker image inspect --format '{{.Id}}' fxs6-browser:dev)
+docker build -f scripts/test/s6/Dockerfile -t fxs6-spike:dev .
+fxs6_trial() {
+  docker run --rm --init --name fxs6-run --network none --shm-size=512m \
+    --cpus 2 --memory 2g --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -e FXS6_PLAYWRIGHT_IMAGE="$FXS6_PLAYWRIGHT_IMAGE" \
+    -v "${FXS6_RESULTS:?fresh absolute results path}:/results" \
+    fxs6-spike:dev node run.mjs --input dom "$@"
+}
+status=0
+fxs6_trial --variant native --mode detail --out /results/final/native || status=1
+fxs6_trial --variant both --mode stills --out /results/final || status=1
+fxs6_trial --variant both --mode benchmark --out /results/final \
+  --until "${FXS6_UNTIL:?absolute cutoff in epoch milliseconds}" || status=1
+# Reproduce the final two rows only if the same pair remains and time allows.
+fxs6_trial --variant both --mode benchmark --out /results/final \
+  --resume --maxRows 2 || status=1
+for variant in overlay native; do
+  docker run --rm --name fxs6-report --network none --cpus 2 --memory 2g \
+    -v "$FXS6_RESULTS:/results" fxs6-spike:dev node report.mjs \
+    --out "/results/final/$variant" || status=1
+done
+exit "$status"
+```
+
+Keep each variant's `environment.json`, build and fixture receipts, raw JSONL files, summary, PNGs and compressed traces together. Use `--resume` only for an interrupted schedule with matching receipts. Retain previous failures. The runner checks the input mode and source hashes before appending.
+
+## Evidence, 2026-12-16
+
+**No candidate meets all gates.** Every native renderer lost readable captions. The shared overlay admitted no lines at whole-case zoom. Both alternatives exceeded the package budget. The [CDP control](#input-control-and-measurement-boundary) and the DOM trials answer different questions. A complete DOM input sequence establishes that the application handled the prescribed work, with no guarantee of interactive playback.
+
+### Build and environment
+
+The two variants share a build receipt and fixture. All three candidate builds typechecked, bundled and produced working probes. These size gates apply to the disposable portal builds before fixture instrumentation. The static closure excludes entry and includes shared case code. The stills schedule did not repeat the lazy-load diagnostic.
+
+| Candidate | Entry, raw / gzip bytes | GraphView, raw / gzip bytes | Graph static closure, raw / gzip bytes | Size result |
+|---|---:|---:|---:|---|
+| Sigma 3 and untouched build | 189,454 / 61,909 | 224,035 / 60,859 | 373,172 / 106,043 | Pass |
+| Sigma 4 | 189,454 / 61,910 | 503,125 / 131,587 | 652,252 / 176,777 | Fail by 243,125 bytes |
+| Cytoscape | 188,955 / 61,762 | 574,668 / 174,998 | 723,795 / 220,195 | Fail by 314,668 bytes |
+
+Linux x64, Intel Core i9-13900K, two CPUs of quota, 2 GiB memory limit, Node 22.16.0, Playwright Core 1.66.0, Chromium 156.0.8078.149, DPR 1 and ANGLE SwiftShader WebGL. The container had loopback only. The synthetic measurements cover software rendering. Hardware GPU, physical presentation, production navigation, live ledger and service timings remain unmeasured.
+
+| Receipt | SHA-256 |
+|---|---|
+| Browser image | `75d146dab093527286af0d9cd1e8427d1aee4341992f3dd38cff1ce636ab83c1` |
+| Runner image | `cf031e9ebf67a7f04997e8d84822979dbe89ca7592d14aa373afae9ac433bf1d` |
+| Build receipt | `36e8fcd76e41e270dfa0d3316e2fb5044ceaceb67ce38df042df048159d94363` |
+| Fixture | `6b3190b627d7c45fe06ca62ea205b82336318483b2802f3ed148651a1289a818` |
+
+### Native captions at 5,000 nodes
+
+**All 24 native parity runs failed.** Each row below gives the initial labels-on state at 1440 × 900. Counts agreed in light and dark themes. The pixel columns compare that screenshot with the same scene after switching labels off, over 1,248,480 pixels above the toolbar. The scene checks passed. All labels-off samples reported zero relationship captions. The ordered line IDs matched across each of the 12 on/off pairs.
+
+| View and renderer | Node names | Lines | Full | Clipped | Culled | Truncated | Text wider than line | Changed pixels, dark / light |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Focused Sigma 3 | 130 | 265 | 170 | 95 | 0 | 0 | 0 | 43,822 / 43,837 |
+| Focused Sigma 4 | 130 | 265 | 174 | 10 | 81 | 0 | 0 | 48,629 / 49,163 |
+| Focused Cytoscape | 130 | 265 | 176 | 89 | 0 | 0 | 0 | 78,756 / 66,793 |
+| Whole Sigma 3 | 5,000 | 6,699 | 399 | 0 | 4,300 | 2,000 | 4,300 | 76,093 / 80,324 |
+| Whole Sigma 4 | 131 | 6,699 | 55 | 0 | 6,644 | 0 | 6,300 | 9,828 / 10,051 |
+| Whole Cytoscape | 5,000 | 6,699 | 6,699 | 0 | 0 | 0 | 6,300 | 322,333 / 340,561 |
+
+“Full” means the available draw or geometry record survived text, size and viewport checks. No initial record fell into the small-text or unavailable-line categories. The width check compares the reported or estimated text width with the segment between the node boundaries. It overlaps the other columns and uses the truncated width when supplied. Cytoscape's whole-view count illustrates the limit of that evidence. Even with 6,699 full records, 6,300 captions exceed their line's available length. The probe cannot establish separation from other captions or unambiguous attribution to each line. The readability gate therefore stays failed.
+
+Sigma 3 uses displayed IDs and Canvas text draws. Cytoscape exposes rendered label geometry and style without a glyph ID API. Sigma 4 reports IDs before WebGL clipping. The separate Sigma 4 pilot in `.private/fxs6-native/wholecheck/parity.jsonl` forced all 6,699 caption IDs. It changed 228,113 pixels, had 6,300 captions wider than their lines and took about 25 seconds to redraw. It is excluded from the scored results. The [final configuration](../../scripts/test/s6/sigma4.js) forces the three path captions and lets Sigma choose the others using named endpoints and its 50 px label grid. This culling remains a parity failure.
+
+### Shared overlay and trace checks
+
+All 24 overlay runs passed the probe's automated parity checks. Ordered line IDs matched across all 12 pairs. The focused view admitted 88 lines with 88 captions on and zero off. The whole view admitted **zero lines**, leaving no relationship text or path to assess in that initial view. The [Sigma adapter](../../scripts/test/s6/sigma.js) now omits edges from the Sigma 4 overlay graph to avoid its earlier duplicate native strokes. Its dots still appear unusually small. The overlay therefore compares shared drawing work with different underlying graph and node rendering costs. It cannot establish equivalent native visuals.
+
+Each variant retained six dark focused traces. All 12 traces recorded 24 input receipts apiece and 22 screenshot events apiece. Chromium reported 22–24 `Display::FrameDisplayed` events per trace. These event counts do not provide a one-to-one match between render epochs and displayed frames. The local evidence directories are `.private/fxs6-native/final/native` and `.private/fxs6-native/final/overlay`.
+
+The 18 verified native stills at `.private/status-page/shots/s6n-*.png` are 1440 × 900. They comprise 12 focused views with labels on and off and six untimed detail views with labels on, covering all three renderers in light and dark themes. Whole views remain in the evidence directories only.
+
+### First growth repetition
+
+All 12 timing trials and their 12 separate memory trials applied 18 updates each, ending at 5,000 nodes and 6,699 edges. Across these 432 updates, mean and maximum displacement, moved or missing prior IDs and maximum projected drift were zero. Camera, selection and focus were stable across each insertion. All 12 timing trials captured all 144 requested input events. The table reports the worst app receipt-to-render time among 18 updates and the time beyond the 18-second schedule needed to finish queued work. Each number is from one trial. Longer waits include earlier work in the queue.
+
+| Renderer | Overlay update max ms, on / off | Overlay drain ms, on / off | Native update max ms, on / off | Native drain ms, on / off |
+|---|---:|---:|---:|---:|
+| Sigma 3 | 9,911.5 / 9,899.3 | 10,596.4 / 10,664.6 | 32,399.4 / 30,497.0 | 33,215.6 / 31,538.0 |
+| Sigma 4 | 858.0 / 958.1 | 1,204.3 / 1,398.7 | 144,058.4 / 67,761.1 | 146,898.6 / 69,277.6 |
+| Cytoscape | 48.4 / 66.8 | 52.2 / 67.6 | 6,795.1 / 3,708.5 | 6,852.0 / 3,922.1 |
+
+Every native timing trial and both Sigma 3 overlay trials exceeded the two-second synthetic finding budget. Both Sigma overlay variants also missed local interaction limits. Only the two Cytoscape overlay growth timing trials had no trial-level failures. Its package and whole-view limitations remain.
+
+### Coverage and time budget
+
+**Incomplete coverage, with complete inputs in all recorded trials.** The final benchmark ran from 00:44:05 to 03:13:18 Dubai time on December 16, including warm-ups. The original control used another 36.465 seconds, bringing the combined measurement time to about 149 minutes 49 seconds. Pilots and stills were separate. The first cutoff reserved 210 seconds for finishing work. The final two resumed rows completed the last label pair.
+
+Each variant recorded six unscored warm-ups, **26 of 150 timing trials** and **26 of 150 separate memory trials**. No recorded scored trial had incomplete inputs or an unsupported renderer. Each pass had 124 unmeasured trials per variant. Keep failures in the distributions. The following counts apply independently to each variant and each pass.
+
+| Stage | Measured | Repetitions measured per renderer and label state | Not measured |
+|---|---:|---|---|
+| Stationary 5,000 focused | 12 / 30 | 1–2 | 3–5 |
+| Stationary 5,000 whole | 8 / 30 | 1 for all, plus 2 for Sigma 4 | 2–5 for Sigma 3 and Cytoscape, 3–5 for Sigma 4 |
+| Growth | 6 / 30 | 1 | 2–5 |
+| Stationary 500 and 2,500 | 0 / 60 | None | All |
+
+Each variant also recorded 24 of 51 parity and lazy-load cases and zero of three untouched product toggles. The unmeasured cases include both smaller parity sizes and three lazy-load diagnostics. See `tables.md` and `summary.json` under each variant's local evidence directory for the distributions and individual trial records.
+
+### Focused comparison at 5,000 nodes
+
+Each row covers two timing repetitions and two separate memory repetitions at 1280 × 800. Times are milliseconds. Warm startup uses nearest rank, so p50 is the lower of the two observations. Motion pools animation callback intervals, including work that ran past the nominal schedule. Interaction times include the wait for queued rendering after receipt. Every trial exercises both toggle directions. Captions and lines are separate motion medians. Moved nodes is the maximum from the matching growth trial. Memory columns give sampled maxima for the container and page heap across the separate memory runs. They exclude unobserved hardware allocations. No numeric memory limit for acceptance has been set.
+
+#### Shared overlay
+
+| Renderer and labels | Warm p50 / max | Motion p50 / p95 | Worst select / wheel / toggle / search | Captions / lines p50 | Peak container / heap MiB | Moved nodes | GraphView raw / gzip bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Sigma 3 on | 535.9 / 550.5 | 295.5 / 317.4 | 265.4 / 11114.8 / 312.1 / 308.6 | 74 / 74 | 515.8 / 16.0 | 0 | 224,035 / 60,859 |
+| Sigma 3 off | 533.0 / 538.4 | 290.7 / 322.8 | 254.5 / 10963.0 / 313.6 / 324.3 | 0 / 74 | 513.3 / 16.0 | 0 | 224,035 / 60,859 |
+| Sigma 4 on | 368.3 / 399.0 | 142.5 / 186.0 | 142.5 / 2114.0 / 173.2 / 174.4 | 74 / 74 | 415.9 / 27.9 | 0 | 503,125 / 131,587 |
+| Sigma 4 off | 391.2 / 396.6 | 142.2 / 186.4 | 150.3 / 1970.0 / 190.4 / 143.3 | 0 / 74 | 412.3 / 28.0 | 0 | 503,125 / 131,587 |
+| Cytoscape on | 805.1 / 856.3 | 16.7 / 43.1 | 73.5 / 106.2 / 56.0 / 51.6 | 74 / 74 | 559.2 / 146.0 | 0 | 574,668 / 174,998 |
+| Cytoscape off | 839.7 / 850.8 | 16.7 / 42.7 | 47.9 / 105.8 / 41.9 / 93.6 | 0 / 74 | 565.6 / 137.3 | 0 | 574,668 / 174,998 |
+
+Cytoscape had the shortest callback intervals here. Its worst wheel feedback exceeded 100 ms in both label states. Overlay label work p95 with labels on / off was 1.7 / 1.5 ms for Sigma 3, 1.4 / 1.2 ms for Sigma 4 and 2.3 / 1.4 ms for Cytoscape. The overlay admitted a median of 74 of 6,699 lines in motion.
+
+#### Native rendering
+
+| Renderer and labels | Warm p50 / max | Motion p50 / p95 | Worst select / wheel / toggle / search | Captions / lines p50 | Peak container / heap MiB | Moved nodes | GraphView raw / gzip bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Sigma 3 on | 841.1 / 842.3 | 496.9 / 572.0 | 422.8 / 25723.7 / 304.0 / 553.9 | 144 / 195 | 616.7 / 47.0 | 0 | 224,035 / 60,859 |
+| Sigma 3 off | 785.4 / 822.9 | 490.0 / 554.3 | 458.8 / 25000.4 / 282.9 / 506.5 | 0 / 195 | 569.2 / 74.6 | 0 | 224,035 / 60,859 |
+| Sigma 4 on | 1494.8 / 1584.8 | 1201.8 / 1405.6 | 550.5 / 77587.6 / 180.0 / 1398.2 | 146 / 195 | 490.6 / 64.2 | 0 | 503,125 / 131,587 |
+| Sigma 4 off | 1177.1 / 1257.8 | 689.7 / 800.4 | 430.9 / 39312.3 / 212.9 / 786.7 | 0 / 195 | 463.8 / 55.7 | 0 | 503,125 / 131,587 |
+| Cytoscape on | 2023.2 / 2039.1 | 47.5 / 602.6 | 230.3 / 6414.1 / 494.6 / 210.7 | 146 / 195 | 852.1 / 326.5 | 0 | 574,668 / 174,998 |
+| Cytoscape off | 1866.0 / 1877.6 | 32.1 / 496.1 | 195.5 / 3560.4 / 648.2 / 184.2 | 0 / 195 | 743.7 / 287.1 | 0 | 574,668 / 174,998 |
+
+All native renderers exceeded the local interaction budget. Sigma 4 and Cytoscape also exceeded one second for focused startup. The native probes retained a median of 195 lines in motion and reported fewer full captions than lines with labels on. Isolated native caption cost is unavailable. Differences between the two variants include different drawing workloads.
+
+### Whole view at 5,000 nodes
+
+Runs gives the count in **each** pass. Sigma 4 includes its extra second repetition in both variants. The other candidates have only one observation per label state. The same timing and memory definitions apply. These unequal samples cannot support a balanced ranking.
+
+| Variant | Renderer and labels | Runs | Warm p50 / max | Motion p50 / p95 | Worst select / wheel / toggle / search | Captions / lines p50 | Peak container / heap MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| overlay | Sigma 3 on | 1 | 1439.0 / 1439.0 | 1114.8 / 1272.6 | 244.8 / 70101.6 / 1302.3 / 1135.0 | 0 / 0 | 513.9 / 31.6 |
+| overlay | Sigma 3 off | 1 | 1417.7 / 1417.7 | 1116.6 / 1210.9 | 216.9 / 70191.9 / 1183.4 / 1197.1 | 0 / 0 | 513.6 / 30.0 |
+| overlay | Sigma 4 on | 2 | 431.3 / 464.6 | 185.5 / 203.0 | 148.7 / 3510.0 / 243.7 / 184.5 | 0 / 0 | 416.0 / 47.3 |
+| overlay | Sigma 4 off | 2 | 434.7 / 438.0 | 186.1 / 203.6 | 144.2 / 3519.2 / 195.7 / 187.7 | 0 / 0 | 420.6 / 46.7 |
+| overlay | Cytoscape on | 1 | 981.9 / 981.9 | 16.7 / 35.6 | 48.1 / 357.0 / 52.1 / 93.3 | 0 / 0 | 574.8 / 148.1 |
+| overlay | Cytoscape off | 1 | 959.7 / 959.7 | 16.7 / 35.4 | 50.8 / 357.8 / 66.7 / 41.6 | 0 / 0 | 502.1 / 83.9 |
+| native | Sigma 3 on | 1 | 3569.9 / 3569.9 | 3003.3 / 3231.9 | 476.9 / 200636.4 / 902.6 / 3143.5 | 399 / 6699 | 667.4 / 45.7 |
+| native | Sigma 3 off | 1 | 3469.4 / 3469.4 | 2990.8 / 3226.2 | 479.9 / 198226.3 / 932.5 / 3272.6 | 0 / 6699 | 572.7 / 75.4 |
+| native | Sigma 4 on | 2 | 3683.8 / 3749.3 | 3188.4 / 3406.6 | 557.6 / 210917.5 / 151.9 / 3399.5 | 78 / 6699 | 482.6 / 70.5 |
+| native | Sigma 4 off | 2 | 3596.1 / 3615.4 | 2905.4 / 3110.7 | 369.6 / 193410.9 / 207.8 / 2996.8 | 0 / 6699 | 463.3 / 51.9 |
+| native | Cytoscape on | 1 | 3889.6 / 3889.6 | 599.2 / 1707.8 | 225.8 / 52368.4 / 954.4 / 619.9 | 6609 / 6699 | 1017.5 / 308.9 |
+| native | Cytoscape off | 1 | 3243.5 / 3243.5 | 339.8 / 1338.1 | 310.1 / 33895.1 / 1119.1 / 440.5 | 0 / 6699 | 977.2 / 271.2 |
+
+### Gate outcomes across measured stages
+
+Pass counts below require a trial with no recorded failures. The memory column counts passing trials during the instrumented pass, including the same feedback checks. It does not impose a memory threshold. The timing column excludes those instrumented trials. Both columns exclude warm-ups. The size gate and untimed parity checks are separate.
+
+| Variant | Renderer | Timing passed | Memory passed | Timing limits exceeded | Size | Parity passed |
+|---|---|---:|---:|---|---|---:|
+| Overlay | Sigma 3 | 0 / 8 | 0 / 8 | Startup, selection, wheel, toggle, search, update | Pass | 8 / 8 |
+| Overlay | Sigma 4 | 0 / 10 | 0 / 10 | Selection, wheel, toggle | Fail | 8 / 8 |
+| Overlay | Cytoscape | 3 / 8 | 5 / 8 | Wheel | Fail | 8 / 8 |
+| Native | Sigma 3 | 0 / 8 | 0 / 8 | Startup, selection, wheel, toggle, search, update | Pass | 0 / 8 |
+| Native | Sigma 4 | 0 / 10 | 0 / 10 | Startup, selection, wheel, toggle, search, update | Fail | 0 / 8 |
+| Native | Cytoscape | 0 / 8 | 0 / 8 | Startup, selection, wheel, toggle, update | Fail | 0 / 8 |
+
+The overlay recorded 23 timing failures and 21 memory-trial failures. The native variant recorded 26 in each pass. Native trials also failed caption checks. The automated overlay parity passes do not resolve the empty whole view. The recorded keyboard, inspector, table and outline checks had no failures. Manual accessibility, contrast and readable placement across presented frames remain open.
+
 ## Evidence, 2026-12-15
+
+**Historical results.** The following tables, receipts and reproduction notes refer to the earlier CDP study. Source line references in the still audit refer to that snapshot.
 
 This is a synthetic comparison. No renderer or benchmark envelope has been selected. The [S4 register](S4-licence-register.md) covers all three MIT pins. The [spike](../../scripts/test/s6/) uses the portal lock for Sigma 3, independent locks for the alternatives, and the browser harness lock for Playwright Core 1.66.0. The build receipts include versions, licence files, integrity values and asset hashes. No dependency or hook enters the shipped portal.
 
