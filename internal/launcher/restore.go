@@ -609,7 +609,7 @@ func allowedDumpObject(object string) bool {
 	switch fields[0] {
 	case "FUNCTION":
 		switch name {
-		case "brief_clock(uuid, uuid, text, jsonb)", "brief_base_ref(uuid, jsonb, timestamp with time zone)", "brief_command(uuid, uuid, text, jsonb)", "brief_ref(uuid, jsonb, timestamp with time zone)", "brief_claim(uuid, jsonb, timestamp with time zone)":
+		case "brief_authority(uuid, text, bigint)", "brief_clock(uuid, uuid, text, jsonb)", "brief_base_ref(uuid, jsonb, timestamp with time zone)", "brief_command(uuid, uuid, text, jsonb)", "brief_ref(uuid, jsonb, timestamp with time zone)", "brief_claim(uuid, jsonb, timestamp with time zone)":
 			return true
 		}
 		// PostgreSQL lists the input types in each function's TOC identity.

@@ -87,6 +87,13 @@ type decision struct{ api, collector, detect, agents spec }
 // not here fails the test, so a future migration cannot add a table without
 // deciding who may touch it.
 var matrix = map[string]decision{
+	"brief_schedules":      {},
+	"brief_slots":          {},
+	"brief_audiences":      {},
+	"brief_previews":       {},
+	"brief_releases":       {},
+	"brief_visibility":     {},
+	"brief_delivery":       {},
 	"brief_clock_choices":  {},
 	"brief_triggers":       {},
 	"brief_deadlines":      {},
@@ -201,12 +208,24 @@ var agentsMatrix = map[string]spec{
 	"case_events":         colS("I", "id", "case_id", "type"),
 }
 
+// The isolated brief ledger has no login or runtime membership.
+var briefsMatrix = map[string]spec{
+	"case_events":      tbl("I"),
+	"audit_log":        tbl("I"),
+	"brief_previews":   tbl("SI"),
+	"brief_releases":   tbl("SI"),
+	"brief_delivery":   tbl("SI"),
+	"brief_visibility": tbl("SI"),
+	"brief_schedules":  colU("SI", "revision", "operator_id", "config", "next_due", "retry_after"),
+	"brief_slots":      colU("SI", "generation", "worker", "lease_until", "slot", "draft"),
+}
+
 // sequences: which role may call nextval. Nothing may call setval.
 var sequences = map[string][]string{
 	"case_ref_seq":                {ledger.RoleAPI},
 	"custody_events_id_seq":       {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
-	"case_events_id_seq":          {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},
-	"audit_log_id_seq":            {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
+	"case_events_id_seq":          {ledger.RoleBriefs, ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},
+	"audit_log_id_seq":            {ledger.RoleBriefs, ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
 	"finding_occurrences_id_seq":  {ledger.RoleDetect},
 	"brokered_checkpoints_id_seq": {},
 }
@@ -249,6 +268,7 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		ledger.RoleNormalizer: func(decision) spec { return none },
 		ledger.RoleScanner:    func(decision) spec { return none },
 		"fartex_gateway":      func(decision) spec { return none },
+		ledger.RoleBriefs:     func(decision) spec { return none },
 	}
 	for _, table := range tables {
 		decided, ok := matrix[table]
@@ -261,6 +281,9 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		columns := columnsOf(t, roles.Owner, table)
 		for role, pick := range perRole {
 			want := pick(decided)
+			if role == ledger.RoleBriefs {
+				want = briefsMatrix[table]
+			}
 			for _, op := range []struct {
 				letter byte
 				name   string
@@ -312,7 +335,7 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 			t.Errorf("sequence %q has no privilege decision", name)
 			continue
 		}
-		for _, role := range ledger.ServiceRoles {
+		for role := range perRole {
 			want := false
 			for _, a := range allowed {
 				want = want || a == role
