@@ -12,7 +12,10 @@ if [ "$#" = 0 ]; then
     printf '%s\n' 'M9 contract validation only. No infrastructure drills or release verdict.'
     name=TestM9FailureDrillsRequireIndependentRecoveryProof
     [ "$(/tests/fixtures -test.list="^$name$")" = "$name" ] || exit 1
-    exec /tests/fixtures -test.v -test.run="^$name$"
+    # shellcheck source=scripts/test/m9/require-pass.sh
+    . /tests/require-pass.sh
+    require_pass "$name" /tests/fixtures -test.v -test.run="^$name$"
+    exit 0
 fi
 [ "$#" = 1 ] || refuse
 case "$1" in

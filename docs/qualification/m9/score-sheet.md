@@ -8,7 +8,7 @@ key to the internal fixture evaluator. No run here qualifies a live exercise.
 
 Run `/src/scripts/test/m9/score.sh` in the qualification `test` image without a
 network. A successful exit means the synthetic assertions held. The controller
-and browser-test stages exercise compiled fixture tests only. Browser rendering,
+and `go-boundary-fixture` stages exercise compiled fixture tests only. Browser rendering,
 actual sensors, independent observers and operational integrations remain open.
 
 ## Reading a fixture

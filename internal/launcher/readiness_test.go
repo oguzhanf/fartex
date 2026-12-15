@@ -54,6 +54,9 @@ func TestM8ReadinessMeasuresDownloadToUsablePortal(t *testing.T) {
 
 func TestM8ReadinessRejectsPartialAndSkippedStages(t *testing.T) {
 	o, b := readyTrial("cold", time.Minute)
+	if _, err := EvaluateReadiness(o, b); err != nil {
+		t.Fatalf("valid control rejected: %v", err)
+	}
 	reject := func(t *testing.T, obs []ReadyObservation, b ReadyBudget) {
 		t.Helper()
 		if _, err := EvaluateReadiness(obs, b); err == nil {

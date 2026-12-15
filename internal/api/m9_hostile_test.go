@@ -18,6 +18,7 @@ import (
 	"github.com/oguzhanf/fartex/internal/analysis/ocsf"
 	"github.com/oguzhanf/fartex/internal/ledger"
 	"github.com/oguzhanf/fartex/internal/reach"
+	"github.com/oguzhanf/fartex/internal/safetext"
 )
 
 func TestM9HostileInputStaysInertAcrossStages(t *testing.T) {
@@ -85,8 +86,15 @@ func TestM9HostileInputStaysInertAcrossStages(t *testing.T) {
 	// Seed a historical collection with the fixture's endpoint label. No
 	// collector runs and no new collection is requested.
 	endpoint := f.seedEndpoint("C.aaaa000000000009", record.Vendor, "linux", t0)
+	collectionID := ledger.NewID()
 	execReachFixture(t, f, `INSERT INTO collections (id,case_id,endpoint_id,profile,status,limits,requested_by,requested_at,finished_at,message)
-		VALUES ($1,$2,$3,'triage-linux','done','{}','fixture',$4,$4,$5)`, ledger.NewID(), caseID, endpoint, t0, record.Vendor)
+		VALUES ($1,$2,$3,'triage-linux','done','{}','fixture',$4,$4,$5)`, collectionID, caseID, endpoint, t0, record.Vendor)
+	// Spell out the fixture's display contract independently of showText.
+	vendor := strings.NewReplacer("\u202e", `\u202e`, "\u200b", `\u200b`, "\x1b", `\u001b`).Replace(record.Vendor)
+	title := fixture.ID + " " + vendor
+	if showText(record.Vendor) != vendor || showText(fixture.ID+" "+record.Vendor) != title {
+		t.Fatal("unexpected display projection")
+	}
 	collections := list(t, mustJSON(t, f, collectionPath(caseID)), "items")
 	if len(collections) != 1 || collections[0].(map[string]any)["endpoint_hostname"] != showText(record.Vendor) ||
 		collections[0].(map[string]any)["message"] != showText(record.Vendor) {
@@ -134,12 +142,47 @@ func TestM9HostileInputStaysInertAcrossStages(t *testing.T) {
 	if finding["title"] != showText(fixture.ID+" "+record.Vendor) {
 		t.Fatal("unexpected projected title")
 	}
-	for _, route := range []string{base + "/graph", base + "/timeline", "/api/v1/findings/" + finding["id"].(string) + "/occurrences"} {
+	findingID := finding["id"].(string)
+	for _, route := range []string{base + "/graph", base + "/timeline", "/api/v1/findings/" + findingID + "/occurrences"} {
 		resp := f.do("GET", route, nil, "")
 		body := resp.Body.String()
 		if resp.Code != 200 || !json.Valid(resp.Body.Bytes()) || strings.Contains(body, fixture.OtherMarker) ||
 			strings.ContainsAny(body, "<>\u202e\u200b") || !strings.Contains(body, `U+202E`) && !strings.Contains(body, `\\u202e`) {
 			t.Fatalf("unexpected authorized display on %s (status %d)", route, resp.Code)
+		}
+		switch route {
+		case base + "/graph":
+			var graph ledger.GraphDocument
+			if err := json.Unmarshal(resp.Body.Bytes(), &graph); err != nil {
+				t.Fatal(err)
+			}
+			nodes := make(map[string]ledger.GraphNode)
+			for _, node := range graph.Nodes {
+				nodes[node.ID] = node
+			}
+			if nodes["finding:"+findingID].Label != title || nodes["endpoint:"+endpoint].Label != vendor ||
+				nodes["collection:"+collectionID].Message != vendor || nodes["evidence:"+id].Label != fixture.ID+"<label>\\u202e.json" {
+				t.Fatal("graph label or message mismatch")
+			}
+		case base + "/timeline":
+			var page struct{ Items []ledger.TimelineEntry }
+			if err := json.Unmarshal(resp.Body.Bytes(), &page); err != nil || len(page.Items) != 1 ||
+				page.Items[0].FindingID != findingID || page.Items[0].FindingTitle != title || page.Items[0].Fields["CommandLine"] != vendor {
+				t.Fatal("timeline title or CommandLine mismatch")
+			}
+		default:
+			var page occurrencePage
+			if err := json.Unmarshal(resp.Body.Bytes(), &page); err != nil || len(page.Items) != 1 ||
+				page.Items[0].FindingID != findingID || page.Items[0].Fields["CommandLine"] != vendor {
+				t.Fatal("occurrence CommandLine mismatch")
+			}
+			display := page.Items[0].DisplayFields["CommandLine"]
+			_, tail, ok := strings.Cut(record.Vendor, "\x1b")
+			want := []safetext.Part{{Text: "=M9_LABEL <marker> "}, {Esc: "U+202E"}, {Esc: "U+200B"},
+				{Text: " M9_SUGGESTION "}, {Esc: "U+001B"}, {Text: tail}}
+			if !ok || display.Truncated || !slices.Equal(display.Parts, want) {
+				t.Fatal("occurrence display projection mismatch")
+			}
 		}
 	}
 	receipt("search", "scoped")

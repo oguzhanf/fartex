@@ -20,6 +20,7 @@ type Inventory struct {
 	Sequence  uint64               `json:"sequence"`
 	Channel   string               `json:"channel"`
 	Signed    bool                 `json:"signed"`
+	Synthetic bool                 `json:"synthetic,omitempty"`
 	Source    string               `json:"source"`
 	Builder   string               `json:"builder"`
 	Commands  []string             `json:"commands"`
@@ -70,17 +71,18 @@ type InventoryAsset struct {
 	Subjects   []string             `json:"subjects,omitempty"`
 }
 
+const inventoryByteLimit = 8 << 20
+
 // DecodeInventory accepts the canonical release.json emitted by the fixture
 // builder. Re-encoding also excludes duplicates, case aliases, omitted fields,
 // null scalars and unknown fields at every depth.
 func DecodeInventory(r io.Reader) (Inventory, error) {
-	const limit = 16 << 20
-	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	data, err := io.ReadAll(io.LimitReader(r, inventoryByteLimit+1))
 	if err != nil {
 		return Inventory{}, err
 	}
-	if len(data) > limit {
-		return Inventory{}, errors.New("release.json exceeds 16 MiB")
+	if len(data) > inventoryByteLimit {
+		return Inventory{}, errors.New("release.json exceeds 8 MiB")
 	}
 	var inv Inventory
 	if err := json.Unmarshal(data, &inv); err != nil {
@@ -271,6 +273,18 @@ func validateFixtureMetadata(inv Inventory) error {
 		}
 		seen[m.Name] = true
 	}
+	// Schema 1 has an independent material list only for the single-module
+	// control. Full output remains diagnostic until it has its own manifest.
+	if !inv.Synthetic {
+		return errors.New("full inventory requires an independent material manifest")
+	}
+	control := InventoryComponent{
+		Name: "github.com/parquet-go/parquet-go", Version: "v0.33.1",
+		Digest: "h1:W6odBU4/XiW287/md5oOWxmxsESH66p07HA65rooj9c=", License: "Apache-2.0",
+	}
+	if len(inv.Materials) != 1 || inv.Materials[0] != control {
+		return errors.New("expected the pinned parquet-go synthetic control only")
+	}
 	return nil
 }
 
@@ -278,6 +292,10 @@ func validateFixtureMetadata(inv Inventory) error {
 // and CPU rows. No declared asset, image descriptor or sidecar supplies its own
 // expected value. Sums must come from hashing the actual files independently.
 func ValidateInventory(inv Inventory, sums map[string]string) error {
+	raw := fixtureJSON(inv)
+	if len(raw) > inventoryByteLimit {
+		return errors.New("release.json exceeds 8 MiB")
+	}
 	if err := validateFixtureMetadata(inv); err != nil {
 		return err
 	}
@@ -319,7 +337,7 @@ func ValidateInventory(inv Inventory, sums map[string]string) error {
 			return fmt.Errorf("checksum mismatch for %s", a.Name)
 		}
 	}
-	if sums["release.json"] != sumHex(fixtureJSON(inv)) {
+	if sums["release.json"] != sumHex(raw) {
 		return errors.New("release.json checksum mismatch")
 	}
 	return nil

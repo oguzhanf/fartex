@@ -22,7 +22,7 @@ type VerifyRequest struct {
 	Root                                ed25519.PublicKey
 	RootID                              string // SHA-256 fingerprint of the raw public key
 	Channel, Version, OS, Arch, Profile string
-	HighWater                           uint64
+	HighWater                           uint64 // Required known sequence. Zero means history is unavailable.
 	Pin                                 ReleasePin
 	Now                                 time.Time
 	// Empty unless a separate recovery decision permits this exact cached digest.
@@ -45,7 +45,10 @@ func VerifyRelease(ctx context.Context, r VerifyRequest) (VerifiedRelease, error
 	if len(r.Root) != ed25519.PublicKeySize || fixtureDigest(r.Root) != r.RootID {
 		return zero, errors.New("untrusted release root")
 	}
-	if r.Now.IsZero() || !r.Now.Before(r.Pin.Expires) {
+	if r.HighWater == 0 {
+		return zero, errors.New("missing release sequence history")
+	}
+	if r.Now.IsZero() || r.Pin.Expires.IsZero() || !r.Now.Before(r.Pin.Expires) {
 		return zero, errors.New("stale release pin")
 	}
 	root, err := os.OpenRoot(r.Candidate)
@@ -95,7 +98,7 @@ func VerifyRelease(ctx context.Context, r VerifyRequest) (VerifiedRelease, error
 	if err != nil {
 		return zero, err
 	}
-	data, err := read("release.json", 8<<20)
+	data, err := read("release.json", inventoryByteLimit)
 	if err != nil {
 		return zero, err
 	}

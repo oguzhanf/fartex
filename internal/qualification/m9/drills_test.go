@@ -2,6 +2,7 @@ package m9
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -44,23 +45,45 @@ func TestM9FailureDrillsRequireIndependentRecoveryProof(t *testing.T) {
 	t.Log("Synthetic evaluator checks only. All infrastructure drills not_run.")
 	t.Run("distinct-file-proofs", func(t *testing.T) {
 		fs := fstest.MapFS{}
-		files := RecoveryFiles{FS: fs}
+		files := RecoveryFiles{FS: fs, Expected: map[DrillID]RecoveryExpectation{}}
 		put := func(r RecoveryReceipt) {
 			data, err := json.Marshal(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			fs[string(r.Drill)+".json"] = &fstest.MapFile{Data: data}
+			files.Expected[r.Drill] = RecoveryExpectation{Component: string(r.Drill), Verifier: "examiner", Digest: sha256.Sum256(data)}
 		}
 		a, b := exampleRecovery(drills[0]), exampleRecovery(drills[1])
 		b.BoundaryRef, b.VerificationRef = "second-boundary", "second-examiner-proof"
 		put(a)
 		put(b)
+		valid := files.Expected[a.Drill]
+		delete(files.Expected, a.Drill)
+		if files.assessAll(t.Context(), drills)[a.Drill].Verdict != "blocked" {
+			t.Error("missing independent configuration")
+		}
+		for _, field := range []string{"component", "verifier", "digest"} {
+			changed := valid
+			switch field {
+			case "component":
+				changed.Component = valid.Verifier
+			case "verifier":
+				changed.Verifier = "other"
+			case "digest":
+				changed.Digest[0]++
+			}
+			files.Expected[a.Drill] = changed
+			if files.assessAll(t.Context(), drills)[a.Drill].Verdict != "blocked" {
+				t.Errorf("accepted inconsistent %s", field)
+			}
+		}
+		files.Expected[a.Drill] = valid
 		results := files.assessAll(t.Context(), drills)
 		if results[a.Drill].Verdict != "pass" || results[b.Drill].Verdict != "pass" || results[drills[2].ID].Verdict != "blocked" {
 			t.Fatal("distinct files or missing file misclassified")
 		}
-		for _, pair := range [][2]string{{a.BoundaryRef, b.VerificationRef}, {b.BoundaryRef, a.VerificationRef}, {b.BoundaryRef, a.BoundaryRef}} {
+		for _, pair := range [][2]string{{a.BoundaryRef, b.VerificationRef}, {b.BoundaryRef, a.VerificationRef}, {b.BoundaryRef, a.BoundaryRef}, {a.CleanupRef, b.VerificationRef}, {b.BoundaryRef, a.Observations[0].Ref}} {
 			duplicate := b
 			duplicate.BoundaryRef, duplicate.VerificationRef = pair[0], pair[1]
 			put(duplicate)
@@ -71,6 +94,31 @@ func TestM9FailureDrillsRequireIndependentRecoveryProof(t *testing.T) {
 				}
 			}
 		}
+		b.CleanupRef = a.VerificationRef
+		put(b)
+		results = files.assessAll(t.Context(), drills)
+		if results[a.Drill].Verdict != "blocked" || results[b.Drill].Verdict != "blocked" {
+			t.Fatal("examiner proof reused as cleanup")
+		}
+		delete(files.Expected, b.Drill)
+		if files.assessAll(t.Context(), drills)[a.Drill].Verdict != "blocked" {
+			t.Error("duplicate ignored when second expectation missing")
+		}
+	})
+	t.Run("failure-order", func(t *testing.T) {
+		d := drills[0]
+		r := exampleRecovery(d)
+		r.Observations[0].Verdict = "unknown"
+		if out := assessRecovery(d, r); out.Verdict != "blocked" || out.RTO != "unknown" {
+			t.Fatal("unknown verdict treated as conclusive")
+		}
+		r.Observations[1].Verdict = "fail"
+		for range 2 {
+			if out := assessRecovery(d, r); out.Verdict != "fail" || out.RTO != "unknown" {
+				t.Error("failure masked by incomplete evidence")
+			}
+			r.Observations[0], r.Observations[1] = r.Observations[1], r.Observations[0]
+		}
 	})
 	for _, d := range drills {
 		t.Run(string(d.ID), func(t *testing.T) {
@@ -78,6 +126,17 @@ func TestM9FailureDrillsRequireIndependentRecoveryProof(t *testing.T) {
 				t.Fatal("missing phase")
 			}
 			r := exampleRecovery(d)
+			if d.ID == "engine-restart" {
+				retry := exampleRecovery(d)
+				*retry.Attempted = 2
+				if assessRecovery(d, retry).Verdict != "pass" {
+					t.Fatal("retry with one effect rejected")
+				}
+				*retry.Applied = 2
+				if assessRecovery(d, retry).Verdict != "fail" {
+					t.Fatal("two effects accepted on retry")
+				}
+			}
 			data, err := json.Marshal(r)
 			if err != nil {
 				t.Fatal(err)

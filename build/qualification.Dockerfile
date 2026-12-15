@@ -19,6 +19,8 @@ COPY deploy/collector/ ./deploy/collector/
 COPY deploy/compose/ ./deploy/compose/
 COPY deploy/detect/ ./deploy/detect/
 COPY scripts/release/*.go ./scripts/release/
+COPY docs/decisions/S4-licence-register.md ./docs/decisions/
+COPY build/api.Dockerfile ./build/
 COPY scripts/test/m2/custody/*.go ./scripts/test/m2/custody/
 COPY scripts/test/m3/check/*.go ./scripts/test/m3/check/
 COPY web/portal/src/hostile-codepoints.json ./web/portal/src/
@@ -33,6 +35,7 @@ FROM shell AS controller
 WORKDIR /src/internal/qualification/m9
 COPY --from=fixtures /out/fixtures /tests/fixtures
 COPY --from=fixtures /src/scripts/test/m9/failure-drills.sh /tests/failure-drills.sh
+COPY --from=fixtures /src/scripts/test/m9/require-pass.sh /tests/require-pass.sh
 COPY --from=fixtures /src/scripts/test/m9/fixtures/drills.json /src/scripts/test/m9/fixtures/
 USER 65532:65532
 CMD ["/tests/fixtures", "-test.run=^TestM9ScoreSeparatesClocksGapsAndSafety$"]
@@ -47,8 +50,8 @@ COPY scripts/test/m2/ scripts/test/m2/
 COPY scripts/test/m9/ scripts/test/m9/
 ENTRYPOINT ["/bin/sh", "/src/scripts/test/m9/failure-drills.sh"]
 
-# Only the Go boundary fixture runs here. Browser assertions require a separate runner.
-FROM scratch AS browser-test
+# Only the Go boundary fixture runs here. API and browser checks run separately.
+FROM scratch AS go-boundary-fixture
 WORKDIR /src/internal/qualification/m9
 COPY --from=fixtures --chown=65532:65532 /out/ /tests/
 ENV TMPDIR=/tests/tmp

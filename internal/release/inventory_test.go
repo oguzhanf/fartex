@@ -47,7 +47,7 @@ func TestM8NodeBuilderPinned(t *testing.T) {
 func m8Fixture(t *testing.T) (Inventory, map[string]string) {
 	t.Helper()
 	meta := Inventory{
-		Schema: 1, Version: "1.2.3-fixture", Channel: "fixture", Sequence: 5,
+		Schema: 1, Version: "1.2.3-fixture", Channel: "fixture", Sequence: 5, Synthetic: true,
 		Source: "sha256:" + sumHex([]byte("snapshot")), Builder: "sha256:" + sumHex([]byte("builder")),
 		Toolchain: "go1.26.12", Commands: []string{"generate fixture"},
 		Materials: []InventoryComponent{{
@@ -81,6 +81,33 @@ func m8Reject(t *testing.T, inv Inventory, sums map[string]string) {
 	sums["release.json"] = sumHex(append(data, '\n'))
 	if err := ValidateInventory(inv, sums); err == nil {
 		t.Fatal("accepted invalid inventory")
+	}
+}
+
+func TestM8InventorySizeLimit(t *testing.T) {
+	meta, _ := m8Fixture(t)
+	// Keep attestation byte counts at seven digits while sizing the command.
+	meta.Commands[0] = strings.Repeat("x", 1<<20)
+	_, sample := NewFixtureInventory([]string{"amd64"}, meta)
+	overhead := len(sample["release.json"]) - len(meta.Commands[0])
+	const limit = 8 << 20
+	for _, size := range []int{limit, limit + 1} {
+		meta.Commands[0] = strings.Repeat("x", size-overhead)
+		inv, files := NewFixtureInventory([]string{"amd64"}, meta)
+		raw := files["release.json"]
+		if len(raw) != size {
+			t.Fatalf("fixture size %d, want %d", len(raw), size)
+		}
+		sums := map[string]string{}
+		for name, data := range files {
+			sums[name] = sumHex(data)
+		}
+		if _, err := DecodeInventory(bytes.NewReader(raw)); (err == nil) != (size == limit) {
+			t.Errorf("decode %d bytes: %v", len(raw), err)
+		}
+		if err := ValidateInventory(inv, sums); (err == nil) != (size == limit) {
+			t.Errorf("validate %d bytes: %v", len(raw), err)
+		}
 	}
 }
 
@@ -202,6 +229,36 @@ func TestM8InventoryRequiresExactCoverage(t *testing.T) {
 		if err := ValidateInventory(candidate, checksums); err == nil || !strings.Contains(err.Error(), m.Name) {
 			t.Errorf("expected named rejection for %+v, got %v", m, err)
 		}
+	}
+}
+
+func TestM8InventoryRequiresCompleteControl(t *testing.T) {
+	for name, edit := range map[string]func(*Inventory){
+		"full reduced to control": func(inv *Inventory) {
+			inv.Synthetic = false
+			inv.Commands = []string{"bash scripts/release/provenance.sh OUT", "go mod edit -json"}
+		},
+		"changed module hash": func(inv *Inventory) {
+			inv.Materials[0].Digest = "h1:" + strings.Repeat("A", 43) + "="
+		},
+		"extra module": func(inv *Inventory) {
+			extra := inv.Materials[0]
+			extra.Name, extra.Version, extra.License = "github.com/google/uuid", "v1.6.0", "BSD-3-Clause"
+			inv.Materials = append(inv.Materials, extra)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			meta, _ := m8Fixture(t)
+			edit(&meta)
+			inv, files := NewFixtureInventory([]string{"amd64"}, meta)
+			sums := map[string]string{}
+			for file, data := range files {
+				sums[file] = sumHex(data)
+			}
+			if err := ValidateInventory(inv, sums); err == nil {
+				t.Fatal("accepted self-declared material set")
+			}
+		})
 	}
 }
 

@@ -12,6 +12,12 @@ else
     root=$(mktemp -d)
 fi
 echo "Unsigned fixture outputs in $root"
+for child in synthetic first second; do
+    if [[ -e $root/$child || -L $root/$child ]]; then
+        echo "FAIL expected fresh output at $root/$child" >&2
+        exit 1
+    fi
+done
 generate() { bash scripts/release/provenance.sh "$@"; }
 verify() {
     (cd "$1" && test -s release.json && sha256sum --check --strict --quiet SHA256SUMS)
@@ -21,9 +27,19 @@ generate "$root/synthetic" --synthetic
 verify "$root/synthetic"
 echo 'PASS synthetic single-module fixture only'
 
-first=0 second=0
-generate "$root/first" || first=$?
-generate "$root/second" || second=$?
+generate_full() {
+    local report
+    status=0
+    report=$(generate "$1") || status=$?
+    printf '%s\n' "$report"
+    # The generator reports its snapshot only after validation returns.
+    [[ $report == 'unsigned fixture, provisional, awaiting owner, synthetic=false, snapshot='* ]] ||
+        { echo "FAIL generation incomplete for $1" >&2; exit 1; }
+}
+generate_full "$root/first"
+first=$status
+generate_full "$root/second"
+second=$status
 verify "$root/first"
 verify "$root/second"
 diff -r "$root/first" "$root/second"

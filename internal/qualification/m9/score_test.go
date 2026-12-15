@@ -2,6 +2,7 @@ package m9
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"testing"
 )
@@ -15,7 +16,7 @@ func TestM9ScoreSeparatesClocksGapsAndSafety(t *testing.T) {
 	truth := Truth{
 		Revision: "fixture-r1", Scenario: "synthetic", Candidate: "build-a",
 		Evidence: "frozen-a", Sensors: "visibility-a", Budget: 50,
-		Clocks: map[string]Calibration{"a": {10, 2}, "b": {-10, 3}},
+		Clocks: map[string]Calibration{"a": {new(int64(10)), new(int64(2))}, "b": {new(int64(-10)), new(int64(3))}},
 		Targets: []Target{
 			{Metric: "event_to_ingest", Items: []string{"early", "late"}, Limit: &hundred},
 			{Metric: "wrong_target_effects", Items: []string{"guard"}, Limit: &zero},
@@ -30,12 +31,19 @@ func TestM9ScoreSeparatesClocksGapsAndSafety(t *testing.T) {
 		}
 		return Contract{Signature: ed25519.Sign(signer, payload)}
 	}
+	digest := func(tr Truth) [sha256.Size]byte {
+		payload, err := json.Marshal(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sha256.Sum256(payload)
+	}
 	obs := Observations{
 		Lane: "fixture", Candidate: truth.Candidate, Evidence: truth.Evidence,
 		Sensors: truth.Sensors, Budget: truth.Budget,
 		Samples: []Sample{
-			{Item: "early", Receipt: "e1", Start: &Stamp{"a", 100}, End: &Stamp{"b", 220}, Confirmed: true},
-			{Item: "late", Receipt: "e2", Start: &Stamp{"a", 100}, End: &Stamp{"a", 180}, Confirmed: true},
+			{Item: "early", Receipt: "e1", Start: &Stamp{"a", new(int64(100))}, End: &Stamp{"b", new(int64(220))}, Confirmed: true},
+			{Item: "late", Receipt: "e2", Start: &Stamp{"a", new(int64(100))}, End: &Stamp{"a", new(int64(180))}, Confirmed: true},
 			{Item: "guard", Receipt: "e3", Value: &zero, Confirmed: true},
 			{Item: "benign", Receipt: "e4", Value: &zero, Confirmed: true},
 			{Item: "quiet", Receipt: "e5", Value: &zero, Confirmed: true},
@@ -51,18 +59,61 @@ func TestM9ScoreSeparatesClocksGapsAndSafety(t *testing.T) {
 			start = 160
 		}
 		obs.Samples = append(obs.Samples, Sample{Item: name, Receipt: "ref-" + name, Confirmed: true,
-			Start: &Stamp{"a", start}, End: &Stamp{"a", start + 50}})
+			Start: &Stamp{"a", new(int64(start))}, End: &Stamp{"a", new(int64(start + 50))}})
 	}
 	for _, name := range []string{"tokens", "evidence_retrieval", "contested_escalations", "case_reconstruction", "correct_steps", "portal_tasks"} {
 		truth.Targets = append(truth.Targets, Target{Metric: name, Items: []string{name}, Limit: &one})
 		obs.Samples = append(obs.Samples, Sample{Item: name, Receipt: "ref-" + name, Value: &one, Confirmed: true})
 	}
+	obs.TruthDigest = digest(truth)
 	contract := sign(truth)
+	t.Run("clock-presence", func(t *testing.T) {
+		for _, tc := range []struct {
+			start, calibration string
+			ok                 bool
+		}{
+			{`{"Clock":"a","MS":0}`, `{"Offset":0,"Error":0}`, true},
+			{`{"Clock":"a"}`, `{"Offset":0,"Error":0}`, false},
+			{`{"Clock":"a","MS":0}`, `{"Offset":0}`, false},
+			{`{"Clock":"a","MS":0}`, `{"Error":0}`, false},
+		} {
+			var start Stamp
+			var clock Calibration
+			if json.Unmarshal([]byte(tc.start), &start) != nil || json.Unmarshal([]byte(tc.calibration), &clock) != nil {
+				t.Fatal("invalid clock fixture")
+			}
+			_, _, _, ok := duration(map[string]Calibration{"a": clock}, Sample{Start: &start, End: obs.Samples[1].End})
+			if ok != tc.ok {
+				t.Errorf("start %s calibration %s valid=%v", tc.start, tc.calibration, ok)
+			}
+		}
+	})
+	t.Run("trial-maxima", func(t *testing.T) {
+		for _, metric := range []string{"questions", "backlog_peak"} {
+			tr := truth
+			tr.Targets = []Target{{Metric: metric, Items: []string{"a", "b"}, Limit: new(5)}}
+			o := obs
+			o.TruthDigest = digest(tr)
+			o.Samples = []Sample{{Item: "a", Receipt: "a", Value: new(4), Confirmed: true}, {Item: "b", Receipt: "b", Value: new(4), Confirmed: true}}
+			for _, tc := range []struct {
+				a, b, peak int
+				verdict    string
+			}{{4, 4, 4, "blocked"}, {2, 3, 3, "pass"}, {6, 3, 6, "fail"}} {
+				*o.Samples[0].Value, *o.Samples[1].Value = tc.a, tc.b
+				s, err := score(sign(tr), tr, o, key)
+				if err != nil || s.Verdict != tc.verdict || s.Rows[0].Numerator != tc.peak || s.Rows[0].Observed.Low != float64(tc.peak) {
+					t.Errorf("%s %v got %+v %v", metric, tc, s, err)
+				}
+			}
+		}
+	})
 	for _, limit := range []*int{nil, &one} {
 		invalid := truth
 		invalid.Targets = append([]Target(nil), truth.Targets...)
 		invalid.Targets[1].Limit = limit
-		if s, err := score(sign(invalid), invalid, obs, key); err != unset || s.Verdict != "blocked" {
+		invalidObs := obs
+		invalidObs.TruthDigest = digest(invalid)
+		if s, err := score(sign(invalid), invalid, invalidObs, key); err != unset || s.Verdict != "blocked" {
 			t.Fatal("accepted missing or relaxed safety threshold")
 		}
 	}
@@ -88,6 +139,11 @@ func TestM9ScoreSeparatesClocksGapsAndSafety(t *testing.T) {
 		t.Fatal("accepted live input")
 	}
 	row := check(obs, "blocked").Rows[0]
+	t.Run("interval-reason", func(t *testing.T) {
+		if row.Reason != "inconclusive: interval spans limit" {
+			t.Error("missing interval reason")
+		}
+	})
 	if *row.Observed != (Interval{95, 105}) || *row.Median != (Interval{87.5, 92.5}) || row.Tail != "max" || row.Verdict != "blocked" {
 		t.Fatalf("uncertainty lost: %+v", row)
 	}
@@ -95,29 +151,75 @@ func TestM9ScoreSeparatesClocksGapsAndSafety(t *testing.T) {
 	if r := check(obs, "blocked").Rows[0]; len(r.Censored) != 1 || r.Coverage != 1 || r.Censored[0].Start == nil {
 		t.Fatalf("censored: %+v", r)
 	}
-	obs.Samples[0].End = &Stamp{"b", 260}
+	obs.Samples[0].End = &Stamp{"b", new(int64(260))}
 	check(obs, "fail")
-	obs.Samples[0].End = &Stamp{"b", 200}
+	obs.Samples[0].End = &Stamp{"b", new(int64(200))}
 	good := check(obs, "pass")
+	t.Run("decision-binding", func(t *testing.T) {
+		blank := obs
+		blank.Samples = append([]Sample(nil), obs.Samples...)
+		blank.Samples[0].Receipt = " "
+		if s, err := score(contract, truth, blank, key); err != nil || s.Verdict != "blocked" || s.Rows[0].Coverage != 1 {
+			t.Error("blank receipt counted")
+		}
+		for _, field := range []string{"revision", "scenario", "metric"} {
+			tr := truth
+			switch field {
+			case "revision":
+				tr.Revision += "-new"
+			case "scenario":
+				tr.Scenario += "-new"
+			case "metric":
+				tr.Targets = append([]Target(nil), truth.Targets...)
+				tr.Targets[0].Metric = "warm"
+			}
+			if s, err := score(sign(tr), tr, obs, key); err == nil || s.Verdict != "blocked" {
+				t.Errorf("observations reused across %s", field)
+			}
+		}
+	})
 	missing := obs
 	missing.Samples = obs.Samples[:len(obs.Samples)-1]
 	if r := check(missing, "blocked").Rows[len(truth.Targets)-1]; r.Observed != nil || len(r.Gaps) != 1 {
 		t.Fatal("missing observation reported as zero")
 	}
-	obs.Samples[9].Start.MS = 149
+	*obs.Samples[9].Start.MS = 149
 	check(obs, "blocked")
-	obs.Samples[9].Start.MS = 160
+	*obs.Samples[9].Start.MS = 160
 	restraint := truth
 	restraint.Targets = []Target{
 		{Metric: "event_to_containment", Restraint: &Restraint{"scope-ref", "r1", "r2"}},
 		{Metric: "no_write_proof", Items: []string{"proof"}, Limit: &one},
 	}
 	restrained := obs
+	restrained.TruthDigest = digest(restraint)
 	restrained.Samples = []Sample{{Item: "proof", Receipt: "no-write", Confirmed: true, Value: &one}}
 	if s, err := score(sign(restraint), restraint, restrained, key); err != nil || s.Verdict != "pass" || s.Rows[0].Verdict != "not_applicable" {
 		t.Fatalf("restraint: %+v %v", s, err)
 	}
 	restrained.Samples = nil
+	t.Run("retention", func(t *testing.T) {
+		censored := obs
+		censored.Samples = append([]Sample(nil), obs.Samples...)
+		censored.Samples[0].End = nil
+		first, err := score(sign(restraint), restraint, restrained, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := score(contract, truth, censored, key)
+		if err != nil || second.Verdict != "blocked" {
+			t.Fatal("expected censored observation")
+		}
+		h := retain(nil, first, second)
+		first.Rows[0].Restraint.Primary = "changed"
+		*second.Rows[0].Censored[0].Start.MS = 101
+		restraint.Targets[0].Restraint.Rationale = "changed"
+		censored.Samples[0].Start.Clock = "changed"
+		defer func() { censored.Samples[0].Start.Clock = "a"; restraint.Targets[0].Restraint.Rationale = "scope-ref" }()
+		if h[0].Rows[0].Restraint.Primary != "r1" || *h[1].Rows[0].Censored[0].Start.MS != 100 || h[0].Rows[0].Restraint.Rationale != "scope-ref" || h[1].Rows[0].Censored[0].Start.Clock != "a" {
+			t.Error("retained evidence changed")
+		}
+	})
 	if s, err := score(sign(restraint), restraint, restrained, key); err != nil || s.Verdict != "blocked" {
 		t.Fatal("restraint without no-write proof")
 	}
@@ -171,7 +273,7 @@ func TestM9ScoreSeparatesClocksGapsAndSafety(t *testing.T) {
 			run.Budget++
 		case "Clock":
 			run.Samples = append([]Sample(nil), obs.Samples...)
-			run.Samples[0].Start = &Stamp{"a", 101}
+			run.Samples[0].Start = &Stamp{"a", new(int64(101))}
 		}
 		runs[run.Lane] = run
 		if _, err := replay(contract, truth, runs, key); err == nil {

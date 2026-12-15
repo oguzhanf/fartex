@@ -103,6 +103,18 @@ func TestM8TrustRejectsMissingOrChangedRelease(t *testing.T) {
 	}
 }
 
+func TestM8TrustRequiresHistoryAndTimes(t *testing.T) {
+	base, _ := trustFixture(t)
+	for name, edit := range map[string]func(*VerifyRequest){
+		"missing clock":    func(r *VerifyRequest) { r.Now = time.Time{} },
+		"missing expiry":   func(r *VerifyRequest) { r.Pin.Expires = time.Time{}; r.Now = r.Pin.Expires.Add(-time.Second) },
+		"missing history":  func(r *VerifyRequest) { r.HighWater = 0 },
+		"cache no history": func(r *VerifyRequest) { r.HighWater = 0; r.RecoveryDigest = r.Pin.Digest },
+	} {
+		t.Run(name, func(t *testing.T) { r := base; edit(&r); rejectTrust(t, r) })
+	}
+}
+
 func TestM8TrustRejectsWrongRootAndReplay(t *testing.T) {
 	base, _ := trustFixture(t)
 	other, _ := trustFixture(t)

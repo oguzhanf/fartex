@@ -58,7 +58,7 @@ func generate(out string, synthetic bool) error {
 		return err
 	}
 	meta := release.Inventory{
-		Schema: 1, Version: "1.0.0-fixture", Sequence: 1, Channel: "fixture", Signed: false,
+		Schema: 1, Version: "1.0.0-fixture", Sequence: 1, Channel: "fixture", Signed: false, Synthetic: synthetic,
 		Source:    fmt.Sprintf("sha256:%x", snapshot.Sum(nil)),
 		Toolchain: runtime.Version() + " " + runtime.GOOS + "/" + runtime.GOARCH,
 		Commands:  []string{"bash scripts/release/provenance.sh OUT", "go mod edit -json"},
@@ -179,7 +179,6 @@ func generate(out string, synthetic bool) error {
 	if err := os.WriteFile(filepath.Join(out, "SHA256SUMS"), []byte(checksums.String()), 0600); err != nil {
 		return err
 	}
-	fmt.Printf("unsigned fixture, provisional, awaiting owner, synthetic=%t, snapshot=%s, release.json sha256:%x\n", synthetic, meta.Source, sha256.Sum256(payloads["release.json"]))
 	sums, err := release.ParseSums(checksums.String())
 	if err != nil {
 		return err
@@ -188,7 +187,9 @@ func generate(out string, synthetic bool) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(append(gaps, release.ValidateInventory(inv, sums))...)
+	result := errors.Join(append(gaps, release.ValidateInventory(inv, sums))...)
+	fmt.Printf("unsigned fixture, provisional, awaiting owner, synthetic=%t, snapshot=%s, release.json sha256:%x\n", synthetic, meta.Source, sha256.Sum256(payloads["release.json"]))
+	return result
 }
 
 func pin(text, pattern string) string {

@@ -290,7 +290,7 @@ type doctorJSON struct {
 }
 
 // Steps describe only the checks doctor ran. Their codes link to the detailed
-// checks, which retain the original diagnostic text for existing consumers.
+// checks, which use the same manual guidance.
 type doctorStep struct {
 	Code   string `json:"code"`
 	Status string `json:"status"`
@@ -318,19 +318,24 @@ func doctorSteps(checks []Check) []doctorStep {
 func doctorStepFix(c Check) string {
 	switch c.ID {
 	case "runtime-running":
+		if c.Fix == runtimeFix("linux", "") {
+			return c.Fix
+		}
 		return "Check that your approved container engine is running and accessible to your account, or use an approved rootless engine."
 	case "compose-provider":
 		return "Use a Podman environment with Docker Compose v2 as its provider."
 	case "port-free":
 		return "Choose an unused port with fartex up --port N."
 	case "disk-space":
-		return "Check access to the state drive and ensure it has at least 20 GB free."
+		return "Check access to the state drive and ensure it has at least 20 GiB free."
 	case "registry":
 		return "Check registry connectivity and proxy settings, or use an independently verified offline bundle."
 	case "leftovers":
 		return "Confirm the installation's state folder and journal with its owner before continuing."
 	case "state-permissions":
 		return "Have the installation owner verify ownership and private access to the state folder."
+	case "installation-state":
+		return "Have the installation owner verify the state folder and installation files."
 	case "wsl2", "virtualization":
 		return "Ask the system administrator to verify WSL 2 and virtualization, or use an approved Linux host."
 	case "cpu-arch":
@@ -352,10 +357,22 @@ func (l *Launcher) doctorReport(ctx context.Context, home string, inst installat
 	}
 	passed := result.passes()
 	if o.json {
-		report := doctorJSON{Version: l.versionString(), Runtime: strings.ToLower(l.rtName()), OK: passed, Checks: result.checks, Steps: doctorSteps(result.checks)}
-		data, _ := json.MarshalIndent(report, "", "  ")
-		fmt.Fprintln(l.out, string(data))
-		if !passed {
+		if stateErr != nil {
+			result.checks = append(result.checks, Check{ID: "installation-state", Problem: "The installation state could not be read."})
+			passed = false
+		}
+		steps := doctorSteps(result.checks)
+		for i := range result.checks {
+			c := &result.checks[i]
+			c.Fix = steps[i].Fix
+			if c.ID == "disk-space" {
+				c.Problem = strings.ReplaceAll(c.Problem, " GB", " GiB")
+			}
+		}
+		report := doctorJSON{Version: l.versionString(), Runtime: strings.ToLower(l.rtName()), OK: passed, Checks: result.checks, Steps: steps}
+		enc := json.NewEncoder(l.out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil || !passed {
 			return 1
 		}
 		return 0

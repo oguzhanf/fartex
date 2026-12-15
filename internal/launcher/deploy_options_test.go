@@ -23,7 +23,7 @@ func deploymentFixture(t *testing.T) (*Launcher, DeploymentOptions, string) {
 	t.Helper()
 	digest := func(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
 	inv, files := release.NewFixtureInventory([]string{"amd64"}, release.Inventory{
-		Schema: 1, Version: "1.2.3-fixture", Channel: "fixture", Sequence: 5,
+		Schema: 1, Version: "1.2.3-fixture", Channel: "fixture", Sequence: 5, Synthetic: true,
 		Source: digest([]byte("source")), Builder: digest([]byte("builder")), Toolchain: "go1.26.12", Commands: []string{"generate fixture"},
 		Materials: []release.InventoryComponent{{Name: "github.com/parquet-go/parquet-go", Version: "v0.33.1", Digest: "h1:W6odBU4/XiW287/md5oOWxmxsESH66p07HA65rooj9c=", License: "Apache-2.0"}},
 	})
@@ -50,7 +50,7 @@ func deploymentFixture(t *testing.T) (*Launcher, DeploymentOptions, string) {
 		t.Fatal(err)
 	}
 	now := time.Unix(1800000000, 0)
-	opts.Trust = release.VerifyRequest{Candidate: dir, Root: pub, RootID: digest(pub), Channel: inv.Channel, Version: inv.Version, OS: "linux", Arch: "amd64", Profile: "kit", Pin: release.ReleasePin{Digest: digest(sums), Expires: now.Add(time.Hour)}, Now: now}
+	opts.Trust = release.VerifyRequest{Candidate: dir, Root: pub, RootID: digest(pub), Channel: inv.Channel, Version: inv.Version, OS: "linux", Arch: "amd64", Profile: "kit", HighWater: 4, Pin: release.ReleasePin{Digest: digest(sums), Expires: now.Add(time.Hour)}, Now: now}
 	ready := EngineSurvey{Installed: true, Running: true, Compatible: true, Allowed: true, Compose: true, Architecture: "amd64", Memory: minimumMemory}
 	opts.Survey = DeploymentSurvey{Docker: ready, Podman: ready, Rootless: true, Disk: requiredDisk, Lock: "free", CanBind: func(string, int) bool { return true }, Reachable: func(context.Context, string) bool { return true }}
 	return &Launcher{goos: "linux", goarch: "amd64"}, opts, filepath.Join(dir, inv.Assets[6].Name)

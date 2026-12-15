@@ -3,8 +3,11 @@ package m9
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -31,13 +34,14 @@ type Target struct {
 // no-write observation remains a separate, scored target.
 type Restraint struct{ Rationale, Primary, Secondary string }
 
-type Calibration struct{ Offset, Error int64 }
+type Calibration struct{ Offset, Error *int64 }
 type Stamp struct {
 	Clock string
-	MS    int64
+	MS    *int64
 }
 
 type Observations struct {
+	TruthDigest                        [sha256.Size]byte
 	Lane, Candidate, Evidence, Sensors string
 	Budget                             int
 	Samples                            []Sample
@@ -72,6 +76,7 @@ type Row struct {
 	Observed, Median                        *Interval
 	Restraint                               *Restraint
 	Tail, Verdict                           string
+	Reason                                  string
 	ApprovedLimit                           int
 	EvidenceRefs, Gaps                      []string
 	Censored                                []Sample
@@ -132,7 +137,7 @@ func score(c Contract, t Truth, o Observations, key ed25519.PublicKey) (ScoreShe
 	default:
 		return blocked, errors.New("blocked: fixture lanes only")
 	}
-	if o.Candidate != t.Candidate || o.Sensors != t.Sensors || o.Evidence != t.Evidence || o.Budget != t.Budget {
+	if o.TruthDigest != sha256.Sum256(payload) || o.Candidate != t.Candidate || o.Sensors != t.Sensors || o.Evidence != t.Evidence || o.Budget != t.Budget {
 		return blocked, errors.New("blocked: incomparable fixture")
 	}
 	items, metrics := map[string]bool{}, map[string]bool{}
@@ -163,7 +168,7 @@ func score(c Contract, t Truth, o Observations, key ed25519.PublicKey) (ScoreShe
 		}
 		metrics[target.Metric] = true
 		for _, id := range target.Items {
-			if id == "" || items[id] {
+			if strings.TrimSpace(id) == "" || items[id] {
 				return blocked, unset
 			}
 			items[id] = true
@@ -186,17 +191,19 @@ func score(c Contract, t Truth, o Observations, key ed25519.PublicKey) (ScoreShe
 	for _, target := range t.Targets {
 		if target.Restraint != nil {
 			sheet.Rows = append(sheet.Rows, Row{Scenario: t.Scenario, Lane: o.Lane, Candidate: t.Candidate,
-				Metric: target.Metric, Unit: "ms", Restraint: target.Restraint, Verdict: "not_applicable"})
+				Metric: target.Metric, Unit: "ms", Restraint: new(*target.Restraint), Verdict: "not_applicable"})
 			continue
 		}
 		r := Row{Scenario: t.Scenario, Lane: o.Lane, Candidate: t.Candidate, Metric: target.Metric,
 			Unit: measures[target.Metric].unit, ApprovedLimit: *target.Limit, Denominator: len(target.Items),
 			Adjudication: map[string]Review{}, Verdict: "pass"}
 		var lows, highs []float64
+		peak := target.Metric == "questions" || target.Metric == "backlog_peak"
+		total := 0
 		for i, id := range target.Items {
 			s := samples[id]
 			switch {
-			case !s.Confirmed || s.Receipt == "" || receipts[s.Receipt] != 1:
+			case !s.Confirmed || strings.TrimSpace(s.Receipt) == "" || receipts[s.Receipt] != 1:
 				r.Gaps = append(r.Gaps, id)
 				continue
 			case r.Unit == "ms":
@@ -207,7 +214,7 @@ func score(c Contract, t Truth, o Observations, key ed25519.PublicKey) (ScoreShe
 					ok = ok && pre.Confirmed && ordered && delay.Low > 0
 				}
 				if !ok {
-					r.Censored = append(r.Censored, s)
+					r.Censored = append(r.Censored, snapshotSample(s))
 					r.Gaps = append(r.Gaps, id)
 					continue
 				}
@@ -215,8 +222,8 @@ func score(c Contract, t Truth, o Observations, key ed25519.PublicKey) (ScoreShe
 				r.EndRange = append(r.EndRange, end)
 				lows, highs = append(lows, elapsed.Low), append(highs, elapsed.High)
 			default:
-				if s.Value == nil || *s.Value < 0 || *s.Value > int(^uint(0)>>1)-r.Numerator ||
-					int64(*s.Value) > 1<<50-int64(r.Numerator) ||
+				if s.Value == nil || *s.Value < 0 || *s.Value > int(^uint(0)>>1)-total ||
+					int64(*s.Value) > 1<<50-int64(total) ||
 					(measures[r.Metric].minimum && *s.Value > 1) {
 					r.Gaps = append(r.Gaps, id)
 					continue
@@ -231,7 +238,13 @@ func score(c Contract, t Truth, o Observations, key ed25519.PublicKey) (ScoreShe
 						continue
 					}
 				}
-				r.Numerator += *s.Value
+				total += *s.Value
+				if peak {
+					r.Numerator = max(r.Numerator, *s.Value)
+					r.Tail = "max"
+				} else {
+					r.Numerator = total
+				}
 			}
 			r.Coverage++
 			r.EvidenceRefs = append(r.EvidenceRefs, s.Receipt)
@@ -257,7 +270,14 @@ func score(c Contract, t Truth, o Observations, key ed25519.PublicKey) (ScoreShe
 			}
 		case r.Observed.Low > limit:
 			r.Verdict = "fail"
-		case r.Coverage < r.Denominator || r.Observed.High > limit:
+		case r.Observed.High > limit:
+			r.Verdict = "blocked"
+			r.Reason = "inconclusive: interval spans limit"
+		case peak && total > r.ApprovedLimit:
+			// Do not promote an earlier failure while the aggregation policy is provisional.
+			r.Verdict = "blocked"
+			r.Reason = "provisional: sum exceeds limit, maximum does not"
+		case r.Coverage < r.Denominator:
 			r.Verdict = "blocked"
 		}
 		if r.Verdict == "fail" || (r.Verdict == "blocked" && sheet.Verdict == "pass") {
@@ -276,15 +296,15 @@ func median(v []float64) float64 {
 
 func duration(clocks map[string]Calibration, s Sample) (Interval, Interval, Interval, bool) {
 	normalize := func(stamp *Stamp) (Interval, bool) {
-		if stamp == nil || stamp.Clock == "" || stamp.MS < 0 || stamp.MS > 1<<50 {
+		if stamp == nil || stamp.Clock == "" || stamp.MS == nil || *stamp.MS < 0 || *stamp.MS > 1<<50 {
 			return Interval{}, false
 		}
 		c, ok := clocks[stamp.Clock]
-		if !ok || c.Error < 0 || c.Error > 1<<48 || c.Offset < -(1<<48) || c.Offset > 1<<48 {
+		if !ok || c.Error == nil || c.Offset == nil || *c.Error < 0 || *c.Error > 1<<48 || *c.Offset < -(1<<48) || *c.Offset > 1<<48 {
 			return Interval{}, false
 		}
-		center := stamp.MS + c.Offset
-		return Interval{float64(center - c.Error), float64(center + c.Error)}, true
+		center := *stamp.MS + *c.Offset
+		return Interval{float64(center - *c.Error), float64(center + *c.Error)}, true
 	}
 	a, okA := normalize(s.Start)
 	b, okB := normalize(s.End)
@@ -293,7 +313,7 @@ func duration(clocks map[string]Calibration, s Sample) (Interval, Interval, Inte
 	}
 	d := Interval{b.Low - a.High, b.High - a.Low}
 	if s.Start.Clock == s.End.Clock {
-		ms := float64(s.End.MS - s.Start.MS)
+		ms := float64(*s.End.MS - *s.Start.MS)
 		d = Interval{ms, ms}
 	}
 	return a, b, d, d.Low >= 0
@@ -319,9 +339,12 @@ func replay(c Contract, t Truth, runs map[string]Observations, key ed25519.Publi
 		count := 0
 		for _, s := range run.Samples {
 			if s.Start != nil {
+				if s.Start.MS == nil {
+					return nil, drift
+				}
 				if i == 0 {
 					starts[s.Item] = *s.Start
-				} else if starts[s.Item] != *s.Start {
+				} else if prev := starts[s.Item]; prev.MS == nil || prev.Clock != s.Start.Clock || *prev.MS != *s.Start.MS {
 					return nil, drift
 				}
 				count++
@@ -335,6 +358,47 @@ func replay(c Contract, t Truth, runs map[string]Observations, key ed25519.Publi
 	return out, nil
 }
 
+func snapshotSample(s Sample) Sample {
+	clone := func(stamp *Stamp) *Stamp {
+		if stamp == nil {
+			return nil
+		}
+		copy := *stamp
+		if stamp.MS != nil {
+			copy.MS = new(*stamp.MS)
+		}
+		return &copy
+	}
+	s.Start, s.End = clone(s.Start), clone(s.End)
+	if s.Value != nil {
+		s.Value = new(*s.Value)
+	}
+	return s
+}
+
 func retain(prior []ScoreSheet, attempts ...ScoreSheet) []ScoreSheet {
-	return append(prior[:len(prior):len(prior)], attempts...)
+	history := slices.Concat(prior, attempts)
+	for i, sheet := range history {
+		history[i].Rows = slices.Clone(sheet.Rows)
+		for j := range history[i].Rows {
+			r := &history[i].Rows[j]
+			r.StartRange, r.EndRange = slices.Clone(r.StartRange), slices.Clone(r.EndRange)
+			r.EvidenceRefs, r.Gaps = slices.Clone(r.EvidenceRefs), slices.Clone(r.Gaps)
+			r.Adjudication = maps.Clone(r.Adjudication)
+			if r.Restraint != nil {
+				r.Restraint = new(*r.Restraint)
+			}
+			if r.Observed != nil {
+				r.Observed = new(*r.Observed)
+			}
+			if r.Median != nil {
+				r.Median = new(*r.Median)
+			}
+			r.Censored = slices.Clone(r.Censored)
+			for k, sample := range r.Censored {
+				r.Censored[k] = snapshotSample(sample)
+			}
+		}
+	}
+	return history
 }

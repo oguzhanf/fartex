@@ -10,6 +10,12 @@
 
 **Spec.** [Owner requirements](../owner-requirements.md) 7, 10, 17–20, 23, 25–27, [design goals](../design-goals.md) DG-1 to DG-4, the [master plan](../implementation-plan.md) Deployment Profiles, Review Focus 4 and 6, M8 exit and S10, and the [M1e implementation and qualification record](M1e-install-and-deploy.md).
 
+## Review fixes, 2026-12-15
+
+**As built.** The [register check](../../scripts/release/provenance_test.go) compares the staged S4 rows with the inventory licences and Node builder pin. The [inventory validator](../../internal/release/inventory.go) accepts only the explicitly marked, pinned single-module synthetic control. Full outputs remain diagnostic pending an independent material manifest. The runner requires fresh directories and a completed generation before comparing trees. Inventory decoding and verification share an 8 MiB limit.
+
+Verification requires sequence history and an explicit expiry. JSON diagnostics report installation-state errors and output failures. The readiness tests include a passing control. Release decisions remain **provisional, awaiting owner**.
+
 ## Global Constraints
 
 - Purely defensive. No hack-back, no offensive capability.

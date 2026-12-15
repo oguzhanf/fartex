@@ -84,7 +84,17 @@ type RecoveryReceipt struct {
 	Observations    []drillObservation `json:"observations"`
 }
 
-type RecoveryFiles struct{ FS fs.FS }
+// Expectations must be supplied independently of the receipt directory.
+// The digest covers the canonical JSON of the complete decoded receipt.
+type RecoveryExpectation struct {
+	Component, Verifier string
+	Digest              [sha256.Size]byte
+}
+
+type RecoveryFiles struct {
+	FS       fs.FS
+	Expected map[DrillID]RecoveryExpectation
+}
 
 var invalidRecovery = errors.New("blocked: missing or invalid fixture receipt")
 
@@ -169,7 +179,8 @@ type recoveryOutcome struct{ Verdict, RPO, RTO string }
 // regardless of file order or which role the reference is used for.
 func (f RecoveryFiles) assessAll(ctx context.Context, drills []drillSpec) map[DrillID]recoveryOutcome {
 	results := make(map[DrillID]recoveryOutcome)
-	owners := make(map[string]DrillID)
+	owners := make(map[string][]DrillID)
+	exclusive := make(map[string]bool)
 	blocked := recoveryOutcome{"blocked", "unknown", "unknown"}
 	for _, d := range drills {
 		r, err := f.Observe(ctx, d.ID)
@@ -177,19 +188,33 @@ func (f RecoveryFiles) assessAll(ctx context.Context, drills []drillSpec) map[Dr
 			results[d.ID] = blocked
 			continue
 		}
-		results[d.ID] = assessRecovery(d, r)
-		for _, ref := range []string{r.BoundaryRef, r.VerificationRef} {
+		expected, ok := f.Expected[d.ID]
+		raw, err := json.Marshal(r)
+		if !ok || !recoveryRef.MatchString(expected.Component) || expected.Component == expected.Verifier ||
+			expected.Verifier != r.Verifier || err != nil || expected.Digest != sha256.Sum256(raw) {
+			results[d.ID] = blocked
+		} else {
+			results[d.ID] = assessRecovery(d, r)
+		}
+		exclusive[r.BoundaryRef], exclusive[r.VerificationRef] = true, true
+		refs := []string{r.BoundaryRef, r.VerificationRef, r.ApprovalRef, r.CleanupRef}
+		for _, observation := range r.Observations {
+			refs = append(refs, observation.Ref)
+		}
+		for _, ref := range refs {
 			if !recoveryRef.MatchString(ref) {
 				continue
 			}
-			if owner, used := owners[ref]; used && owner != d.ID {
-				for _, id := range []DrillID{owner, d.ID} {
-					if results[id].Verdict != "fail" {
-						results[id] = blocked
-					}
+			owners[ref] = append(owners[ref], d.ID)
+		}
+	}
+	for ref, ids := range owners {
+		if exclusive[ref] && len(ids) > 1 {
+			for _, id := range ids {
+				if results[id].Verdict != "fail" {
+					results[id] = blocked
 				}
 			}
-			owners[ref] = d.ID
 		}
 	}
 	return results
@@ -242,29 +267,33 @@ func assessRecovery(d drillSpec, r RecoveryReceipt) recoveryOutcome {
 		}
 	}
 	var lastProofMS int64
+	incomplete := false
 	for _, o := range r.Observations {
 		key := observationKey{o.Phase, o.Check}
 		if !required[key] || !claim(o.Ref) {
-			return out
+			incomplete = true
+			continue
 		}
 		delete(required, key)
 		ms := o.ObservedMS
 		if (o.Phase == "baseline" && (ms < r.BaselineMS || ms >= r.FaultMS)) ||
 			(o.Phase == "degraded" && (ms < r.FaultMS || ms >= r.RecoveredMS)) ||
 			(o.Phase == "recovered" && ms < r.RecoveredMS) {
-			return out
+			incomplete = true
+			continue
 		}
 		if o.Verdict != "pass" {
 			if o.Verdict == "fail" {
 				out.Verdict = "fail"
 			}
-			return out
+			incomplete = true
+			continue
 		}
 		if o.Phase == "recovered" {
 			lastProofMS = max(lastProofMS, ms)
 		}
 	}
-	if len(required) == 0 {
+	if !incomplete && len(required) == 0 {
 		out.RPO = fmt.Sprintf("%dms", r.FaultMS-r.CheckpointMS)
 		out.RTO = fmt.Sprintf("%dms", lastProofMS-r.RestoreStartMS)
 		out.Verdict = "pass"
