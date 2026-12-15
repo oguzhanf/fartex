@@ -617,6 +617,10 @@ func allowedDumpObject(object string) bool {
 			"agent_model_projection(jsonb, jsonb)", "agent_model_ref(uuid, text, text)",
 			"agent_settle_turn(uuid, jsonb)", "agent_legacy_fence()":
 			return true
+		case "agent_tree_pin(jsonb, text)", "agent_tree_binding(uuid, bigint)",
+			"agent_tree_spawn(jsonb, jsonb)", "agent_tree_claim(jsonb, uuid)",
+			"agent_tree_save(jsonb, jsonb)", "agent_tree_steps(jsonb)", "agent_tree_stop(uuid, uuid, uuid)":
+			return true
 		case "identity_change(uuid, text, text, jsonb)", "identity_visible_merges(uuid, text, bigint)",
 			"identity_detect_claims(uuid, bigint, jsonb)",
 			"identity_check_claim(uuid, text, jsonb)", "identity_component(uuid, text)", "identity_evidence_visible(uuid, text, jsonb)":

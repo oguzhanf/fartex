@@ -63,6 +63,13 @@ type Limits struct {
 	TurnOutput      int
 }
 
+// Provisional offline ceilings. Admission can further reduce or refuse them.
+const (
+	fixtureChildInput  = 20_000
+	fixtureChildOutput = 4_000
+	fixturePageSize    = 10
+)
+
 func DefaultLimits() Limits {
 	return Limits{
 		Turns: MaxTurns, InputTokens: MaxInputTokens, OutputTokens: MaxOutputTokens, Duration: MaxRunDuration,

@@ -138,6 +138,8 @@ func run(ctx context.Context) error {
 
 	hostname, _ := os.Hostname()
 	client := agents.NewGatewayClient(address, key)
+	// Only the legacy queue is deployed. No flag, job payload or provider
+	// configuration can opt this service into provisional fixture trees.
 	worker := &agents.Worker{
 		Jobs: database,
 		Runner: &agents.Runner{

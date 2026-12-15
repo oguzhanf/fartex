@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oguzhanf/fartex/internal/agents/playbook"
 	"github.com/oguzhanf/fartex/internal/ledger"
 )
 
@@ -79,7 +80,7 @@ func (w *Worker) workerName() string {
 // running by a service that stopped (their jobs have no heartbeat), so that such a
 // run does not hold its case until somebody cancels it.
 func (w *Worker) Run(ctx context.Context) error {
-	if w.Jobs == nil || w.Runner == nil {
+	if w.Jobs == nil || w.Runner == nil || w.Runner.FixtureTree != nil {
 		return errors.New("the worker is not set up")
 	}
 	if sweeper, ok := w.Jobs.(staleSweeper); ok {
@@ -111,6 +112,9 @@ func (w *Worker) Run(ctx context.Context) error {
 
 // Step takes at most one job and does it. It reports whether it found one.
 func (w *Worker) Step(ctx context.Context) (bool, error) {
+	if w.Runner != nil && w.Runner.FixtureTree != nil {
+		return false, errTree
+	}
 	w.lastBeat.Store(time.Now().UnixNano())
 	name := w.workerName()
 	job, err := w.Jobs.ClaimJob(ctx, []string{ledger.JobInvestigate}, name)
@@ -122,6 +126,50 @@ func (w *Worker) Step(ctx context.Context) (bool, error) {
 	w.busy.Add(-1)
 	w.lastBeat.Store(time.Now().UnixNano())
 	return true, nil
+}
+
+// The dedicated queue is claimed with the lead lease. Saving the child
+// result closes the job atomically. There is deliberately no heartbeat or
+// legacy CompleteJob call on this path.
+func (w *Worker) runTreeJob(ctx context.Context, parent ledger.AgentRunLease, id string, def playbook.Definition, slot string) error {
+	child, _, err := w.Runner.FixtureTree.Ledger.ClaimAgentChild(ctx, parent, id)
+	if err != nil {
+		return err
+	}
+	if child.RunID != id || child.ParentID != parent.RunID {
+		return errTree
+	}
+	_, err = w.Runner.ExecutePlaybookStep(ctx, child, def, slot)
+	return err
+}
+
+// A read-only lease check catches cancellation during a blocked gateway
+// call. The ledger still checks every save, including after this poll.
+func (r *Runner) watchTree(ctx context.Context, reader leaseReader, lease ledger.AgentRunLease, cancel context.CancelFunc) func() {
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		every := r.StopPoll
+		if every <= 0 || every > 250*time.Millisecond {
+			every = 250 * time.Millisecond
+		}
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				now, _, err := reader.AgentLease(ctx, lease.RunID, lease.Generation)
+				if err != nil || now != lease {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return func() { stop(); <-done }
 }
 
 func (w *Worker) runJob(ctx context.Context, job *ledger.Job, name string) {

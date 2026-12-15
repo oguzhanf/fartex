@@ -25,11 +25,14 @@ type Outcome struct {
 // Runner runs investigations. It talks to the model only through the Gateway, and
 // to the ledger only through the Store.
 type Runner struct {
-	Store   Store
-	Gateway Gateway
-	Limits  Limits
-	Tools   []Tool
-	Effort  gateway.Effort
+	// FixtureTree is injected by the offline harness only. A bound runner
+	// cannot fall through to the legacy prompt or investigator tools.
+	FixtureTree *FixtureTree
+	Store       Store
+	Gateway     Gateway
+	Limits      Limits
+	Tools       []Tool
+	Effort      gateway.Effort
 	// Now, Sleep and Backoff can be replaced in a test. Zero values mean the
 	// real clock, a real sleep, and 2, 4, 8 seconds.
 	Now      func() time.Time
@@ -104,6 +107,9 @@ func (r *Runner) tools() []Tool {
 // ledger could not be reached): the caller leaves the job to be tried again, and a
 // run that was left running is ended as interrupted when its job is claimed again.
 func (r *Runner) Run(ctx context.Context, runID string) (Outcome, error) {
+	if r.FixtureTree != nil {
+		return r.runTree(ctx, runID)
+	}
 	run, err := r.Store.GetAgentRun(ctx, runID)
 	if err != nil {
 		return Outcome{}, err

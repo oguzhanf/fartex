@@ -233,6 +233,22 @@ Durable pinning across restarts and scheduling within shared remaining budgets r
 
 **Container command.** `docker run --rm --network "$FXM5_NET" -e FARTEX_TEST_DB_URL fxm5-db:dev go test ./internal/agents ./internal/ledger -count=1 -p 1 -run '^TestM5Tree'`
 
+**As-built · provisional, awaiting owner.** Migration `0030_agent_tree.sql` supersedes the proposed slot. Three owner-only tables store triage v1 pins, child jobs and typed results. The old lease function becomes owner-only `agent_tree_binding`. The gateway retains execute on the replacement `agent_lease`, which checks child claims. Among the new functions, `fartex_agents` can execute `agent_tree_pin`, `agent_tree_spawn`, `agent_tree_claim`, `agent_tree_save` and `agent_tree_steps`. Only `fartex_api` among service roles can execute `agent_tree_stop`. All eight affected functions are SECURITY DEFINER with pinned paths and no PUBLIC execute. The backup allowlist covers all signatures. No new views.
+
+The offline runner serializes the two declared children under the two-active-worker fixture ceiling. It uses a 15-second claim bounded by the child deadline. Reclaim advances generation. The lead verifies run-local evidence references, carries forward gaps and resumes from saved steps. Completed child jobs retire immediately. The lead stays available for result reads until stop or lease expiry. Local attempt counters are process-local. Ledger reservations, deadlines, results and the release pin survive runner replacement.
+
+All three named tests first failed to compile with missing spawn, claim and runner methods. Each then failed against schema 29 on missing `agent_tree_pin` (42883). The first migration run exposed a JSON operator precedence error in spawn. After correction all three passed, plus `TestM5TreeRunningChildCancelled` for **4 passed / 0 failed / 0 skipped**. Each named test caught 3 of 3 mutations, 9 of 9 total.
+
+| TestM5Tree suffix | Mutations caught |
+|---|---|
+| InheritsScopeAndLimits | Removed source containment, earliest start and frozen scope-field comparison separately |
+| IdempotentSpawnAndStop | Reported duplicate as newly created, ignored claim expiry, left generation unchanged on reclaim |
+| FixtureReconstructs | Compared only the supplied digest, dropped child gaps, reused a child evidence reference as a lead reference |
+
+Linux Go 1.26.12 full suites passed **2,567 / 0 / 26** default and **2,581 / 0 / 26** with `fartex_fake`. Each added the four tree checks and upgrade from 29. The same 26 tests skipped in both suites. No M5 test skipped. The targeted ledger and launcher role, upgrade, backup, restore and ledger tree selection passed **117 / 0 / 0**. PostgreSQL 17.12 custom dump and restore matched 12 records covering schema version 30, eight function definitions, settings and grants, and three table ACLs. gofmt and Linux vet passed.
+
+Only loopback stubs exercised the gateway. The fixture lacks a trusted graph revision and event selector, so identity and chronology retain explicit uncertainty. The deployed worker remains on the legacy queue. Live admission stays disabled. The skipped checks, live qualification, deployment and lab acceptance remain unverified. S3, S11 and the M5 decision table remain open, including accounts, credentials, retention, routes, mappings, qualification thresholds, limits, analyst authority and lab scope.
+
 ### Task 7A. Route attempts and hand off provider failures
 
 **Depends on.** Tasks 1–4 and 6. No key or lab. **Coverage.** DG-7, DG-11, DG-22, DG-24 · requirements 3, 4, 5, 26 · Review Focus 1, 3, 7.

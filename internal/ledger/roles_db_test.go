@@ -117,12 +117,15 @@ var matrix = map[string]decision{
 	"agent_steps": {api: tbl("S"), agents: tbl("SI")},
 	"agent_notes": {api: tbl("S"), agents: tbl("SI")},
 	// Fixture admission is available exclusively through guarded functions.
-	"agent_exercises":   {},
-	"agent_epochs":      {},
-	"agent_workers":     {},
-	"agent_authorities": {},
-	"agent_permits":     {},
-	"agent_turn_audit":  {},
+	"agent_exercises":    {},
+	"agent_epochs":       {},
+	"agent_workers":      {},
+	"agent_authorities":  {},
+	"agent_permits":      {},
+	"agent_turn_audit":   {},
+	"agent_tree_pins":    {},
+	"agent_tree_jobs":    {},
+	"agent_tree_results": {},
 	// M1d post-fixes: the heartbeat of the gateway. The api reads it. The investigator writes the row of the
 	// gateway (a trigger holds it to that row); it reads it too, because an upsert reads the key.
 	"service_health":       {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},

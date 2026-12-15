@@ -299,6 +299,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 	t.Run("fresh", func(t *testing.T) {
 		checkGraphPrivileges(t, fresh)
 		checkModelProjectionPrivileges(t, fresh)
+		checkM5GatewayGrants(t, fresh)
 		checkReachSearchPaths(t, fresh)
 		checkKitRegistryPrivileges(t, fresh)
 		checkBrokeredPrivileges(t, fresh)
@@ -328,6 +329,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 			}
 			checkGraphPrivileges(t, old)
 			checkModelProjectionPrivileges(t, old)
+			checkM5GatewayGrants(t, old)
 			checkReachSearchPaths(t, old)
 			checkKitRegistryPrivileges(t, old)
 			checkBrokeredPrivileges(t, old)

@@ -2,6 +2,10 @@ package agents
 
 import "fmt"
 
+// The fixture protocol accepts only this acknowledgement. No assistant
+// text, instructions, citations or continuation are fed into the next step.
+const fixtureAcknowledgement = "reviewed"
+
 // SystemPrompt is the standing instruction of the investigator. It is fixed text:
 // nothing from evidence or from a case goes into it.
 func SystemPrompt(l Limits) string {

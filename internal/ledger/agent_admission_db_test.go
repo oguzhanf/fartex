@@ -409,12 +409,30 @@ func checkM5GatewayGrants(t *testing.T, db *ledger.DB) {
 		"agent_lock_tree(uuid)":                             false,
 		"agent_utc(timestamp with time zone)":               false,
 		"agent_legacy_fence()":                              false,
+		"agent_tree_binding(uuid, bigint)":                  false,
+		"agent_tree_pin(jsonb, text)":                       false,
+		"agent_tree_spawn(jsonb, jsonb)":                    false,
+		"agent_tree_claim(jsonb, uuid)":                     false,
+		"agent_tree_save(jsonb, jsonb)":                     false,
+		"agent_tree_steps(jsonb)":                           false,
+		"agent_tree_stop(uuid, uuid, uuid)":                 false,
+	}
+	service := map[string]string{
+		"agent_tree_pin(jsonb, text)":       ledger.RoleAgents,
+		"agent_tree_spawn(jsonb, jsonb)":    ledger.RoleAgents,
+		"agent_tree_claim(jsonb, uuid)":     ledger.RoleAgents,
+		"agent_tree_save(jsonb, jsonb)":     ledger.RoleAgents,
+		"agent_tree_steps(jsonb)":           ledger.RoleAgents,
+		"agent_tree_stop(uuid, uuid, uuid)": ledger.RoleAPI,
 	}
 	rows, err := db.Query(t.Context(), `SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')',
 		p.prosecdef, coalesce(p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())],false),
 		has_function_privilege('fartex_gateway',p.oid,'EXECUTE'),
-		EXISTS (SELECT FROM pg_roles r WHERE r.rolname LIKE 'fartex\_%' AND r.rolname<>'fartex_gateway'
-			AND has_function_privilege(r.oid,p.oid,'EXECUTE'))
+		coalesce((SELECT string_agg(r.rolname,',' ORDER BY r.rolname) FROM pg_roles r
+			WHERE r.rolname LIKE 'fartex\_%' AND r.rolname<>'fartex_gateway'
+			AND has_function_privilege(r.oid,p.oid,'EXECUTE')),''),
+		EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+			WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
 		FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace
 		AND p.proname LIKE 'agent\_%' AND p.proname NOT LIKE 'agent\_model\_%'`)
 	if err != nil {
@@ -422,13 +440,13 @@ func checkM5GatewayGrants(t *testing.T, db *ledger.DB) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name string
-		var definer, pinned, gateway, other bool
-		if err := rows.Scan(&name, &definer, &pinned, &gateway, &other); err != nil {
+		var name, other string
+		var definer, pinned, gateway, public bool
+		if err := rows.Scan(&name, &definer, &pinned, &gateway, &other, &public); err != nil {
 			t.Fatal(err)
 		}
-		if allowed, known := want[name]; !known || gateway != allowed || other || !pinned || definer != (name != "agent_utc(timestamp with time zone)") {
-			t.Errorf("%s definer=%t pinned=%t gateway=%t other roles=%t", name, definer, pinned, gateway, other)
+		if allowed, known := want[name]; !known || gateway != allowed || other != service[name] || public || !pinned || definer != (name != "agent_utc(timestamp with time zone)") {
+			t.Errorf("%s definer=%t pinned=%t gateway=%t other roles=%s public=%t", name, definer, pinned, gateway, other, public)
 		}
 		delete(want, name)
 	}
