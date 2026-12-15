@@ -143,6 +143,10 @@ func (w *Worker) runTreeJob(ctx context.Context, parent ledger.AgentRunLease, id
 	return err
 }
 
+type fallbackReader interface {
+	AgentFallbackActive(context.Context, ledger.AgentRunLease) (bool, error)
+}
+
 // A read-only lease check catches cancellation during a blocked gateway
 // call. The ledger still checks every save, including after this poll.
 func (r *Runner) watchTree(ctx context.Context, reader leaseReader, lease ledger.AgentRunLease, cancel context.CancelFunc) func() {
@@ -163,6 +167,16 @@ func (r *Runner) watchTree(ctx context.Context, reader leaseReader, lease ledger
 			case <-tick.C:
 				now, _, err := reader.AgentLease(ctx, lease.RunID, lease.Generation)
 				if err != nil || now != lease {
+					// A fallback retires the fixture lead while its scoped HTTP
+					// call is still waiting for the successor's terminal handoff.
+					// Keep polling without acquiring a successor lease. The old
+					// lease remains invalid for all reads, saves and new turns.
+					if f, ok := reader.(fallbackReader); ok && r.FixtureTree != nil &&
+						lease == r.FixtureTree.Lead && lease.Role == "lead" && lease.RunID == lease.RootID && lease.ParentID == "" {
+						if active, err := f.AgentFallbackActive(ctx, lease); err == nil && active {
+							continue
+						}
+					}
 					cancel()
 					return
 				}

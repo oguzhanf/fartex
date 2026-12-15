@@ -10,7 +10,9 @@ type Registry struct {
 }
 
 func NewRegistry(provider Provider) *Registry {
-	return &Registry{provider: provider}
+	r := &Registry{}
+	r.Set(provider)
+	return r
 }
 
 func (r *Registry) Provider() Provider {
@@ -20,6 +22,10 @@ func (r *Registry) Provider() Provider {
 }
 
 func (r *Registry) Set(provider Provider) {
+	// Replay is internal to the scoped router, even behind a retry wrapper.
+	if provider != nil && provider.Name() == "replay" {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.provider = provider

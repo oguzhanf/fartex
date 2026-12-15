@@ -197,6 +197,9 @@ func (p *Provider) do(ctx context.Context, method, path string, body []byte) ([]
 	}
 	response, err := p.client.Do(request)
 	if err != nil {
+		if p.fixture != nil {
+			return nil, nil, gateway.NotRetryable(gateway.ErrorForTransport(ctx, err), nil)
+		}
 		return nil, nil, gateway.ErrorForTransport(ctx, err)
 	}
 	defer response.Body.Close()
@@ -204,7 +207,7 @@ func (p *Provider) do(ctx context.Context, method, path string, body []byte) ([]
 		detail, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
 		retryAfter := gateway.ParseRetryAfter(response.Header.Get("Retry-After"), time.Now())
 		if p.fixture != nil {
-			return nil, nil, gateway.ErrorForStatus(response.StatusCode, retryAfter, "", nil)
+			return nil, nil, gateway.FixtureStatus(response.StatusCode, retryAfter)
 		}
 		return nil, nil, gateway.ErrorForStatus(response.StatusCode, retryAfter, errorMessage(detail), p.Secrets())
 	}

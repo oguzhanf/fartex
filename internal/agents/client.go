@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,7 +63,25 @@ func NewGatewayClient(baseURL, key string) *GatewayClient {
 	}
 }
 
+func (c *GatewayClient) TurnScoped(ctx context.Context, req gateway.RoutedTurn, timeout time.Duration) (gateway.TurnResult, error) {
+	u, err := gateway.ValidateBaseURL(c.BaseURL, false)
+	if err != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.Path != "" ||
+		timeout <= 0 || timeout > gateway.DefaultMaxTimeout || req.Projection.Role != req.Role || req.Projection.Validate() != nil {
+		return gateway.TurnResult{}, &GatewayError{Code: "bad_request"}
+	}
+	// Do not inherit a caller's proxy, redirects or transport for offline turns.
+	fixture := NewGatewayClient(c.BaseURL, c.Key)
+	defer fixture.HTTP.CloseIdleConnections()
+	return fixture.postTurn(ctx, "/v1/turn/scoped", gateway.ScopedFixtureRequest{
+		Binding: gateway.FixtureBinding(req.Run, req.Role), Turn: req,
+	}, timeout)
+}
+
 func (c *GatewayClient) Turn(ctx context.Context, req gateway.TurnRequest, timeout time.Duration) (gateway.TurnResult, error) {
+	return c.postTurn(ctx, "/v1/turn", req, timeout)
+}
+
+func (c *GatewayClient) postTurn(ctx context.Context, path string, req any, timeout time.Duration) (gateway.TurnResult, error) {
 	seconds := int64(math.Ceil(timeout.Seconds()))
 	if seconds < 1 {
 		seconds = 1
@@ -77,7 +96,7 @@ func (c *GatewayClient) Turn(ctx context.Context, req gateway.TurnRequest, timeo
 	// keeps, so the gateway's own answer (a timeout, a rate limit) arrives first.
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+10*time.Second)
 	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/turn", &body)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, &body)
 	if err != nil {
 		return gateway.TurnResult{}, &GatewayError{Code: "gateway_down"}
 	}

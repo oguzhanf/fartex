@@ -47,6 +47,11 @@ const (
 )
 
 type ServerOptions struct {
+	// A scoped fixture server is dedicated to one authenticated worker.
+	// Its route, role and generation are never selected by a request body.
+	FixtureRouter *Router
+	FixtureRun    RunReference
+	FixtureRole   AgentRole
 	// FixtureProjection makes this server projection-only. It has no live
 	// provider configuration and never retries an admitted request.
 	FixtureProjection FixtureAdmission
@@ -60,6 +65,9 @@ type ServerOptions struct {
 }
 
 type Server struct {
+	fixtureRouter     *Router
+	fixtureRun        RunReference
+	fixtureRole       AgentRole
 	fixtureProjection FixtureAdmission
 	registry          *Registry
 	keyHash           [sha256.Size]byte
@@ -80,6 +88,14 @@ func ReadKeyFile(path string) (string, error) {
 }
 
 func NewServer(registry *Registry, keyFile string, options ServerOptions) (*Server, error) {
+	if options.FixtureRouter != nil {
+		ref := options.FixtureRun
+		if registry != nil || options.FixtureProjection != nil || !options.FixtureRole.valid() ||
+			!runIDPattern.MatchString(ref.RunID) || !runIDPattern.MatchString(ref.ActorID) ||
+			!runIDPattern.MatchString(ref.CaseID) || ref.LeaseGeneration < 1 {
+			return nil, errors.New("invalid scoped fixture binding")
+		}
+	}
 	key, err := ReadKeyFile(keyFile)
 	if err != nil {
 		return nil, err
@@ -93,6 +109,9 @@ func NewServer(registry *Registry, keyFile string, options ServerOptions) (*Serv
 	stateMAC := hmac.New(sha256.New, []byte(key))
 	stateMAC.Write([]byte(stateKeyLabel))
 	return &Server{
+		fixtureRouter:     options.FixtureRouter,
+		fixtureRun:        options.FixtureRun,
+		fixtureRole:       options.FixtureRole,
 		fixtureProjection: options.FixtureProjection,
 		registry:          registry,
 		keyHash:           sha256.Sum256([]byte(key)),
@@ -142,12 +161,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var method string
 	var handle func(http.ResponseWriter, *http.Request)
-	switch r.URL.Path {
-	case "/v1/turn":
+	switch {
+	case s.fixtureRouter != nil && r.URL.Path == "/v1/turn/scoped":
+		method, handle = http.MethodPost, s.handleScopedTurn
+	case s.fixtureRouter == nil && r.URL.Path == "/v1/turn":
 		method, handle = http.MethodPost, s.handleTurn
-	case "/v1/status":
+	case r.URL.Path == "/v1/status":
 		method, handle = http.MethodGet, s.handleStatus
-	case "/v1/probe":
+	case s.fixtureRouter == nil && r.URL.Path == "/v1/probe":
 		method, handle = http.MethodPost, s.handleProbe
 	default:
 		s.writeError(w, http.StatusNotFound, "not_found", "The gateway route was not found.")
@@ -167,6 +188,61 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	handle(w, r.WithContext(ctx))
+}
+
+// FixtureBinding detects a mismatched client assignment even when two
+// authorized workers see identical summaries. It grants no authority.
+func FixtureBinding(run RunReference, role AgentRole) string {
+	b, _ := json.Marshal(struct {
+		Run  RunReference
+		Role AgentRole
+	}{run, role})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+type ScopedFixtureRequest struct {
+	Binding string     `json:"binding"`
+	Turn    RoutedTurn `json:"turn"`
+}
+
+func (s *Server) handleScopedTurn(w http.ResponseWriter, r *http.Request) {
+	var raw json.RawMessage
+	if !s.readJSON(w, r, &raw, false) {
+		return
+	}
+	var in ScopedFixtureRequest
+	if err := json.Unmarshal(raw, &in); err != nil || in.Binding != FixtureBinding(s.fixtureRun, s.fixtureRole) {
+		s.writeError(w, http.StatusBadRequest, "bad_request", "Invalid assignment.")
+		return
+	}
+	// Reject unknown, duplicate and case-aliased keys throughout the page.
+	canonical, err := json.Marshal(in)
+	if err != nil || !bytes.Equal(canonical, raw) {
+		s.writeError(w, http.StatusBadRequest, "bad_request", "Invalid scoped turn.")
+		return
+	}
+	in.Turn.Run, in.Turn.Role = s.fixtureRun, s.fixtureRole
+	// Preserve the shared rate windows, but keep each server's exact secret
+	// list local to this request even when several servers share one router.
+	router := *s.fixtureRouter
+	router.opts.Secrets = append(append([]string(nil), router.opts.Secrets...), s.secrets...)
+	out, err := router.generateTurn(r.Context(), in.Turn, true)
+	if err != nil {
+		code := "unknown"
+		var failure RouteFailure
+		if errors.As(err, &failure) {
+			switch failure.Reason {
+			case "refusal", "unavailable", "timeout", "throttled", "authentication", "malformed",
+				"unsupported", "cancelled", "budget", "policy", "fallback_complete":
+				code = failure.Reason
+			}
+		}
+		s.writeError(w, http.StatusBadGateway, code, "Scoped turn blocked.")
+		return
+	}
+	w.Header().Set(ModelFingerprintHeader, out.ModelFingerprint)
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (s *Server) authenticated(key string) bool {

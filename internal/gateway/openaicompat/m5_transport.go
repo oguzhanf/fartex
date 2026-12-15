@@ -104,7 +104,7 @@ type fixtureTransport struct {
 
 func (t *fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != t.scheme || req.URL.Host != t.host || req.Host != t.host || req.URL.User != nil ||
-		(req.URL.RequestURI() != "/v1/chat/completions" && req.URL.RequestURI() != "/v1/models") {
+		(req.URL.RequestURI() != "/v1/chat/completions" && req.URL.RequestURI() != "/v1/models" && req.URL.RequestURI() != "/v1/count_tokens") {
 		return nil, errFixtureEndpoint
 	}
 	return t.transport.RoundTrip(req)

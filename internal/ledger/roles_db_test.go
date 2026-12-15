@@ -126,6 +126,7 @@ var matrix = map[string]decision{
 	"agent_tree_pins":    {},
 	"agent_tree_jobs":    {},
 	"agent_tree_results": {},
+	"agent_handoffs":     {},
 	// M1d post-fixes: the heartbeat of the gateway. The api reads it. The investigator writes the row of the
 	// gateway (a trigger holds it to that row); it reads it too, because an upsert reads the key.
 	"service_health":       {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},

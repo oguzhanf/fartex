@@ -398,6 +398,13 @@ func checkM5GatewayGrants(t *testing.T, db *ledger.DB) {
 		AND NOT EXISTS (SELECT FROM pg_auth_members m WHERE m.member=r.oid)`) != 1 {
 		t.Fatal("missing or privileged fixture role")
 	}
+	if count(t, db, `SELECT count(*) FROM pg_class c
+		WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r'
+		AND c.relname LIKE 'agent\_%' AND (
+			has_any_column_privilege('fartex_gateway',c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+			OR has_table_privilege('fartex_gateway',c.oid,'DELETE,TRUNCATE,TRIGGER'))`) != 0 {
+		t.Fatal("gateway has direct agent table access")
+	}
 	want := map[string]bool{
 		"agent_lease(uuid, bigint)":                         true,
 		"agent_reserve_turn(jsonb)":                         true,
@@ -416,14 +423,23 @@ func checkM5GatewayGrants(t *testing.T, db *ledger.DB) {
 		"agent_tree_save(jsonb, jsonb)":                     false,
 		"agent_tree_steps(jsonb)":                           false,
 		"agent_tree_stop(uuid, uuid, uuid)":                 false,
+		"agent_route_bounds(jsonb, bigint)":                 true,
+		"agent_route_pause(jsonb, jsonb)":                   true,
+		"agent_route_fallback(jsonb, text)":                 true,
+		"agent_fallback_active(jsonb)":                      true,
+		"agent_route_handoff(uuid, uuid, uuid)":             false,
+		"agent_reserve_budget(jsonb)":                       false,
+		"agent_settle_budget(uuid, jsonb)":                  false,
 	}
 	service := map[string]string{
-		"agent_tree_pin(jsonb, text)":       ledger.RoleAgents,
-		"agent_tree_spawn(jsonb, jsonb)":    ledger.RoleAgents,
-		"agent_tree_claim(jsonb, uuid)":     ledger.RoleAgents,
-		"agent_tree_save(jsonb, jsonb)":     ledger.RoleAgents,
-		"agent_tree_steps(jsonb)":           ledger.RoleAgents,
-		"agent_tree_stop(uuid, uuid, uuid)": ledger.RoleAPI,
+		"agent_tree_pin(jsonb, text)":           ledger.RoleAgents,
+		"agent_tree_spawn(jsonb, jsonb)":        ledger.RoleAgents,
+		"agent_tree_claim(jsonb, uuid)":         ledger.RoleAgents,
+		"agent_tree_save(jsonb, jsonb)":         ledger.RoleAgents,
+		"agent_tree_steps(jsonb)":               ledger.RoleAgents,
+		"agent_tree_stop(uuid, uuid, uuid)":     ledger.RoleAPI,
+		"agent_route_pause(jsonb, jsonb)":       ledger.RoleAgents,
+		"agent_route_handoff(uuid, uuid, uuid)": ledger.RoleAPI,
 	}
 	rows, err := db.Query(t.Context(), `SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')',
 		p.prosecdef, coalesce(p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())],false),

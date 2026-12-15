@@ -1,0 +1,67 @@
+{
+  "policy": {
+    "lane": "synthetic-offline",
+    "corpus": 1,
+    "projection": 1,
+    "playbook": 1,
+    "playbook_digest": "73611c38bc3e18bfcff753fe4b54b2b0e56963d4f22332afc945596f98262ca0",
+    "case_id": "00000000-0000-4000-8000-000000000001",
+    "run_id": "00000000-0000-4000-8000-000000000002",
+    "source_id": "00000000-0000-4000-8000-000000000003",
+    "case_revision": 1,
+    "clock": "2021-06-10T21:00:00Z"
+  },
+  "policy_digest": "04efdec9cde0d996dd7daf619f22411828e815a45a663f65fefd3c6d6802ce22",
+  "role_digest": "e3456bc1f4d270f4a97933758645fdc21e39642b31ca343c1818f7972ac27906",
+  "turns": [
+    {
+      "step": "intake",
+      "reads": [
+        "case_summary"
+      ],
+      "projection": {
+        "revision": 1,
+        "role": "lead",
+        "read": "case_summary",
+        "facts": [
+          {
+            "kind": "case",
+            "id": "36955f7b732ae88b6ee5c5f46b385dbdfd20dc6f38e5e508234fac0c1caaef98",
+            "status": "open",
+            "count": 1
+          }
+        ],
+        "coverage": "complete"
+      },
+      "request_digest": "557cb549c418a8b78d3700c35e3272d43b8f3fd3351d51e3cc8eb078381ae4ae",
+      "outcome": "success",
+      "input": 17,
+      "output": 5
+    },
+    {
+      "step": "preserve",
+      "reads": [
+        "list_evidence",
+        "list_collections"
+      ],
+      "projection": {
+        "revision": 1,
+        "role": "lead",
+        "read": "list_evidence",
+        "facts": [
+          {
+            "kind": "evidence",
+            "id": "34c5bee50d8390357edaa3b33f9c3759970b9a669e4b688564a73e31ae96d3c9",
+            "source_id": "34c5bee50d8390357edaa3b33f9c3759970b9a669e4b688564a73e31ae96d3c9",
+            "at": "2021-06-10T21:00:00Z"
+          }
+        ],
+        "coverage": "complete"
+      },
+      "request_digest": "041df69a632b4923701e51ace3d5d4f3a7451318b4fbebd65243634e5c5ddb34",
+      "outcome": "refusal",
+      "input": 18,
+      "output": 4
+    }
+  ]
+}

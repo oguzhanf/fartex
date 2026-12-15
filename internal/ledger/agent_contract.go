@@ -20,12 +20,13 @@ type AgentRunLease struct {
 	Deadline                         time.Time
 }
 
-// AgentTurnAdmission requests one outbound attempt. The only route in the
-// provisional ledger is "fixture", with no endpoint, credentials or live spend.
+// AgentTurnAdmission requests one offline attempt. Operation distinguishes
+// count and generate from legacy fixture reservations (empty).
 type AgentTurnAdmission struct {
 	Lease                                  AgentRunLease
 	Scope                                  AgentScope
 	RouteID, TurnID                        string
+	Operation                              string
 	Attempt                                int64
 	Digest                                 [32]byte
 	InputTokens, OutputTokens, SpendMicros int64
@@ -45,6 +46,7 @@ type AgentTurnReceipt struct {
 	Disposition                            string
 	InputTokens, OutputTokens, SpendMicros int64
 	Provider, Model                        string
+	Outcome                                string
 }
 
 type AgentSpawn struct {

@@ -289,6 +289,25 @@ Only loopback stubs exercised the gateway. The fixture lacks a trusted graph rev
 
 **Container command.** `docker run --rm --network "$FXM5_NET" -e FARTEX_TEST_DB_URL fxm5-db:dev go test ./internal/gateway ./internal/agents ./internal/api ./internal/ledger -count=1 -p 1 -run '^TestM5Route'`
 
+**As-built · provisional, awaiting owner.** The offline gateway binds one worker, role and read to keyless loopback fixtures. It checks the final body against a closed shape and known secrets, then binds each count or generation permit to the exact bytes. The synthetic input ceiling is one token per preview byte plus 256 framing tokens. Output is capped by the ledger. Each router keeps per-route request and token limits in memory over a rolling minute. A definite transient rejection permits one retry per route, with at least 250 ms backoff and any longer `Retry-After` inside the 30-second turn ceiling and lease deadline. Ambiguous delivery retains the reservation.
+
+Migration `0031_agent_handoff.sql` adds the owner-only `agent_handoffs` table and changes `agent_authorities`, `agent_workers` and `agent_permits`. All ten affected functions are SECURITY DEFINER with pinned paths and no PUBLIC execute. Only the owner can call `agent_tree_binding`, `agent_reserve_budget` and `agent_settle_budget`. Among service roles, only the NOLOGIN gateway can call `agent_route_bounds`, `agent_reserve_turn`, `agent_settle_turn`, `agent_route_fallback` and `agent_fallback_active`. The gateway and agents share `agent_route_pause`. Only the API can call `agent_route_handoff`. The restore allowlist covers the exact signatures. No new views.
+
+The first build lacked the router and scoped bridge. On schema 30, `agent_route_bounds` was missing (42883) and `allow_fallback` was undefined (42703). Admission and the paired canary reported `Fixture turn failed: unknown`, the retry test reported `Retry-After violated` and degraded services reported `unexpected side effects, provider calls 0`. A later combined run exposed a missing handoff (P0002). A 500 ms alternate reproduced the retired lead's watcher cancelling the in-flight turn. The watcher now checks only whether the exact predecessor has an active, still-permitted successor. Stop and revocation end the wait.
+
+Fallback defaults off. With a fixture grant, a settled refusal or definite outage can retire the lead and children once. The successor reprojects under a fresh run ID, sharing the root, deadlines and counters. Scoped success ends in one evidence-linked `fallback_complete` review item. The retired worker cannot save the step. Resuming the playbook on the successor and displaying the item in the portal remain open.
+
+The final schema, role, upgrade and restore selection passed **135 / 0 / 0**. A PostgreSQL 17.12 custom-format dump and restore matched all 15 comparison records covering schema version 31, ten function definitions with settings and ACLs, and four table ACLs.
+
+The restored `TestM5Route` selection passed **77 / 0 / 0**, or **78 / 0 / 0** including the original Task 2 canary. All four named tests caught three distinct mutations apiece, **12/12** on the completed repeat.
+
+| TestM5Route suffix | Mutations caught |
+|---|---|
+| AdmissionAndUsage | Ignored permit generation, skipped the spend check, compared the refreshed binding to itself |
+| DegradedAndFallback | Ignored Retry-After, disabled refusal fallback, settled ambiguous delivery |
+| FinalBodyRedaction | Omitted known secrets, skipped the count call, reused the predecessor binding on fallback |
+| DegradedServices | Classified gateway loss as timeout, supplied the wrong receipt provider, supplied an invalid next action |
+
 ### Task 7B. Replay recorded investigations without provider calls
 
 **Depends on.** Task 6 and the Task 7A contract, then integrate the real router after 7A. M4 Task 5 **Replay incident time and recorded case knowledge** supplies a reference case-revision contract for recorded input. No key or lab. **Coverage.** DG-11, DG-22, DG-24 · requirements 2, 4, 26 · Review Focus 1, 3, 7.
@@ -301,6 +320,21 @@ Only loopback stubs exercised the gateway. The fixture lacks a trusted graph rev
 - [ ] Record just the versioned synthetic or explicitly approved sanitized turn sequence, canonical case/clock fixtures, expected typed request and tool traces, response outcomes, usage, role and policy digests. Replay against a disposable case through the same runtime guards and ledger state machine. Normalize case-scoped fixture IDs with a deterministic mapping. Store live acceptance receipts in an authorized location. If a live recording cannot be safely reduced to the replay schema, keep only permitted digests and counts.
 
 **Container commands.** `docker run --rm --network none fxm5-db:dev go test ./internal/gateway/replay -count=1 -p 1 -run '^TestM5Replay'` and `docker run --rm --network "$FXM5_NET" -e FARTEX_TEST_DB_URL fxm5-db:dev go test ./internal/agents -count=1 -p 1 -run '^TestM5Replay'`
+
+**As-built · provisional, awaiting owner.** The in-process replay provider accepts one digest-pinned synthetic recording from a bounded memory reader (65,536 bytes, at most 16 turns). The normal registry rejects replay, including the retry wrapper. The development opener is confined to `fartex_fake`. Two isolated schemas repeat intake success and preservation refusal through the runner, router and restricted ledger roles. The fixture checks the exact ordered selectors for summary, evidence and collections, request digests, usage, saved intake and evidence-linked handoff. Incident time and fixture IDs are fixed. Leases use database time. A typed synthetic revision stands in for the open M4 Task 5 historical reader.
+
+Migration 0031 separates replay-only epochs from generation, count and fallback. The two receipts consumed 44 synthetic quota units and zero model spend. HTTP and DNS tripwires recorded no calls. No live provider, lab or retained live recording was exercised.
+
+The first build lacked `recordedProvider` and `recordedAttempt`. Both named tests then failed with `invalid offline recording`. The development opener, revision stub and selector guard each had a missing-symbol failure before implementation. The no-DB recording check, three agent checks, twelve gateway checks and one ledger check passed **17 / 0 / 0**, or **18 / 0 / 0** with the development opener. Each named test caught three mutations, **6/6** total.
+
+| TestM5Replay suffix | Mutations caught |
+|---|---|
+| ScopeAndFormat | Allowed one extra byte, forgot a request mismatch, accepted omitted attempts |
+| DeterministicNoEgress | Added one input token, dropped the secondary read, changed refusal to filtering |
+
+The combined Linux Go 1.26.12 suites finished at **2,722 / 0 / 26** default and **2,737 / 0 / 26** with `fartex_fake`. Both skipped the same 26 checks, none M5. All changed Go files passed gofmt and Linux vet passed. Cleanup left zero `fxm5` Docker objects and seven `fartex-*` development containers running.
+
+The skipped checks remain unverified. S3, S11 and the M5 decisions remain open, including provider identities, retention, fallback policy, role qualification, live limits and lab acceptance. Live admission stays disabled.
 
 ### Task 8. Gate each role on recorded provider qualification
 

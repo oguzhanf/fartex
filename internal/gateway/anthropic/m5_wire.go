@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"reflect"
@@ -240,12 +241,38 @@ func (p *Provider) generateFixture(ctx context.Context, req gateway.TurnRequest)
 	if err != nil {
 		return gateway.TurnResult{}, err
 	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, p.identity.BaseURL+"/v1/messages", bytes.NewReader(data))
+	return p.sendFixture(ctx, req, data, false)
+}
+
+func (p *Provider) PrepareFixture(req gateway.TurnRequest) ([]byte, gateway.FixtureSend, error) {
+	if p.fixture == nil || p.fixture.policy.RouteID != "fixture-alt" || p.fixture.policy.Thinking != "disabled" {
+		return nil, nil, gateway.ErrBadRequest{}
+	}
+	body, err := p.fixtureBody(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	return bytes.Clone(body), func(ctx context.Context, count bool) (gateway.TurnResult, error) {
+		ctx, cancel := context.WithTimeout(ctx, p.timeout)
+		defer cancel()
+		return p.sendFixture(ctx, req, body, count)
+	}, nil
+}
+
+func (p *Provider) sendFixture(ctx context.Context, req gateway.TurnRequest, data []byte, count bool) (gateway.TurnResult, error) {
+	path := "/v1/messages"
+	if count {
+		path += "/count_tokens"
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, p.identity.BaseURL+path, bytes.NewReader(data))
 	if err != nil {
 		return gateway.TurnResult{}, gateway.ErrBadRequest{}
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "text/event-stream")
+	if count {
+		r.Header.Set("Accept", "application/json")
+	}
 	r.Header.Set("Anthropic-Version", p.fixture.policy.APIVersion)
 	resp, err := p.fixture.client.Do(r)
 	if err != nil {
@@ -254,7 +281,14 @@ func (p *Provider) generateFixture(ctx context.Context, req gateway.TurnRequest)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		retry := gateway.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
-		return gateway.TurnResult{}, gateway.ErrorForStatus(resp.StatusCode, retry, "", nil)
+		return gateway.TurnResult{}, gateway.FixtureStatus(resp.StatusCode, retry)
+	}
+	if count {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
+		if err != nil {
+			return gateway.TurnResult{}, gateway.NotRetryable(gateway.ErrorForTransport(ctx, err), nil)
+		}
+		return gateway.FixtureCount(raw)
 	}
 	return p.readFixtureStream(ctx, req, resp)
 }

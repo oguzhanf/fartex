@@ -64,6 +64,34 @@ var fixtureID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 // aliases, which would make call IDs and refusal signals ambiguous.
 type fields = map[string]any
 
+// PrepareFixture freezes the exact bytes sent by either operation. Only the
+// isolated, keyless profile has a synthetic count endpoint.
+func (p *Provider) PrepareFixture(req gateway.TurnRequest) ([]byte, gateway.FixtureSend, error) {
+	if p.fixture == nil || p.fixture.Streaming || p.tokensField != "max_tokens" {
+		return nil, nil, gateway.ErrBadRequest{}
+	}
+	body, err := p.buildBody(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	return bytes.Clone(body), func(ctx context.Context, count bool) (gateway.TurnResult, error) {
+		ctx, cancel := p.deadline(ctx)
+		defer cancel()
+		path := "/chat/completions"
+		if count {
+			path = "/count_tokens"
+		}
+		data, header, err := p.do(ctx, http.MethodPost, path, body)
+		if err != nil && (count || len(data) == 0) {
+			return gateway.TurnResult{}, err
+		}
+		if count {
+			return gateway.FixtureCount(data)
+		}
+		return p.fixtureResult(ctx, req, data, header, err)
+	}, nil
+}
+
 func only(obj fields, names ...string) bool {
 	if obj == nil {
 		return false
