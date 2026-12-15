@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "S10 synthetic scale run receipt v1",
+  "description": "Provisional, awaiting owner. Describes observations, including failures. Validation alone cannot establish qualification.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "profile", "mode", "snapshot", "releaseDigest", "envelope", "source", "windows", "storage", "portal", "resourcePeaks", "faultCuts", "ledgerReconciliation", "committedReadback", "exportReadback", "recovery", "residue", "samples", "exclusions", "checks"],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "profile": {
+      "enum": ["kit", "team", "cluster"]
+    },
+    "mode": {
+      "enum": ["smoke", "qualify"]
+    },
+    "snapshot": { "$ref": "#/$defs/digest" },
+    "releaseDigest": { "$ref": "#/$defs/digest" },
+    "envelope": { "$ref": "#/$defs/artifact" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["s10Revision", "generator", "seed", "expectedManifest", "oracle", "mix", "uniqueOriginalBytes", "expectedOriginals", "expectedRecords"],
+      "properties": {
+        "s10Revision": { "$ref": "#/$defs/digest" },
+        "generator": { "$ref": "#/$defs/digest" },
+        "seed": { "$ref": "#/$defs/id" },
+        "expectedManifest": { "$ref": "#/$defs/artifact" },
+        "oracle": { "$ref": "#/$defs/digest" },
+        "mix": { "$ref": "#/$defs/artifact" },
+        "uniqueOriginalBytes": { "$ref": "#/$defs/count" },
+        "expectedOriginals": { "$ref": "#/$defs/count" },
+        "expectedRecords": { "$ref": "#/$defs/count" }
+      }
+    },
+    "windows": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/window" }
+    },
+    "storage": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tier", "beforeBytes", "logicalBytes", "peakAllocatedBytes", "afterRecoveryBytes", "afterTeardownBytes"],
+        "properties": {
+          "tier": { "$ref": "#/$defs/id" },
+          "beforeBytes": { "$ref": "#/$defs/count" },
+          "logicalBytes": { "$ref": "#/$defs/count" },
+          "peakAllocatedBytes": { "$ref": "#/$defs/count" },
+          "afterRecoveryBytes": { "$ref": "#/$defs/count" },
+          "afterTeardownBytes": { "$ref": "#/$defs/count" }
+        }
+      }
+    },
+    "portal": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workload", "cache", "feedback", "query", "finding"],
+        "properties": {
+          "workload": { "$ref": "#/$defs/id" },
+          "cache": {
+            "enum": ["cold", "warm"]
+          },
+          "feedback": { "$ref": "#/$defs/distribution" },
+          "query": { "$ref": "#/$defs/distribution" },
+          "finding": { "$ref": "#/$defs/distribution" }
+        }
+      }
+    },
+    "resourcePeaks": { "$ref": "#/$defs/artifact" },
+    "faultCuts": { "$ref": "#/$defs/artifact" },
+    "ledgerReconciliation": { "$ref": "#/$defs/artifact" },
+    "committedReadback": { "$ref": "#/$defs/artifact" },
+    "exportReadback": { "$ref": "#/$defs/artifact" },
+    "recovery": { "$ref": "#/$defs/artifact" },
+    "residue": { "$ref": "#/$defs/artifact" },
+    "samples": { "$ref": "#/$defs/artifact" },
+    "exclusions": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sample", "reason"],
+        "properties": {
+          "sample": { "$ref": "#/$defs/id" },
+          "reason": { "$ref": "#/$defs/id" }
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "state", "evidence"],
+        "properties": {
+          "name": { "$ref": "#/$defs/id" },
+          "state": {
+            "enum": ["passed", "failed", "unrun", "inconclusive"]
+          },
+          "evidence": { "$ref": "#/$defs/artifact" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "measure": {
+      "type": "number",
+      "minimum": 0
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "digest"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offered", "accepted", "committed", "reconciled", "rejected", "retried", "duplicates", "missing", "unexpected", "mismatches", "pending"],
+      "properties": {
+        "offered": { "$ref": "#/$defs/count" },
+        "accepted": { "$ref": "#/$defs/count" },
+        "committed": { "$ref": "#/$defs/count" },
+        "reconciled": { "$ref": "#/$defs/count" },
+        "rejected": { "$ref": "#/$defs/count" },
+        "retried": { "$ref": "#/$defs/count" },
+        "duplicates": { "$ref": "#/$defs/count" },
+        "missing": { "$ref": "#/$defs/count" },
+        "unexpected": { "$ref": "#/$defs/count" },
+        "mismatches": { "$ref": "#/$defs/count" },
+        "pending": { "$ref": "#/$defs/count" }
+      }
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "durationMs", "targetBytesPerSecond", "offeredBytesPerSecond", "acceptedBytesPerSecond", "committedBytesPerSecond", "recordsPerSecond", "variance", "originals", "bytes", "records", "errors", "timeouts", "backlogBytes", "backlogItems", "oldestAgeMs", "drainMs", "watermarks"],
+      "properties": {
+        "phase": { "$ref": "#/$defs/id" },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "targetBytesPerSecond": { "$ref": "#/$defs/measure" },
+        "offeredBytesPerSecond": { "$ref": "#/$defs/measure" },
+        "acceptedBytesPerSecond": { "$ref": "#/$defs/measure" },
+        "committedBytesPerSecond": { "$ref": "#/$defs/measure" },
+        "recordsPerSecond": { "$ref": "#/$defs/measure" },
+        "variance": { "$ref": "#/$defs/measure" },
+        "originals": { "$ref": "#/$defs/counts" },
+        "bytes": { "$ref": "#/$defs/counts" },
+        "records": { "$ref": "#/$defs/counts" },
+        "errors": { "$ref": "#/$defs/count" },
+        "timeouts": { "$ref": "#/$defs/count" },
+        "backlogBytes": { "$ref": "#/$defs/count" },
+        "backlogItems": { "$ref": "#/$defs/count" },
+        "oldestAgeMs": { "$ref": "#/$defs/count" },
+        "drainMs": { "$ref": "#/$defs/count" },
+        "watermarks": { "$ref": "#/$defs/artifact" }
+      }
+    },
+    "distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["samples", "misses", "exclusions", "p50Ms", "p95Ms", "p99Ms", "maxMs"],
+      "properties": {
+        "samples": { "$ref": "#/$defs/count" },
+        "misses": { "$ref": "#/$defs/count" },
+        "exclusions": { "$ref": "#/$defs/count" },
+        "p50Ms": { "$ref": "#/$defs/measure" },
+        "p95Ms": { "$ref": "#/$defs/measure" },
+        "p99Ms": { "$ref": "#/$defs/measure" },
+        "maxMs": { "$ref": "#/$defs/measure" }
+      }
+    }
+  }
+}
