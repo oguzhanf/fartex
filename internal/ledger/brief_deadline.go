@@ -16,6 +16,9 @@ func (db *DB) clockTx(ctx context.Context, c, a string, fn func(func(string, any
 		if err := lockCase(ctx, tx, c); err != nil {
 			return err
 		}
+		if err := checkBriefRequest(ctx, tx, c, a); err != nil {
+			return err
+		}
 		return fn(func(op string, in, out any) error {
 			data, err := json.Marshal(in)
 			if err != nil || len(data) > 1<<20 {

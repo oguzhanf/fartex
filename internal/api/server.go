@@ -40,9 +40,12 @@ type Server struct {
 // without a backend still serves the M0 routes; every other API route answers
 // 401.
 type Backend struct {
-	Auth     *auth.Service
-	Ledger   *ledger.DB
-	Evidence *evidence.Store
+	// Optional isolated fixture lane. Neither capability is provisioned by default.
+	BriefLane *ledger.DB
+	BriefKey  []byte
+	Auth      *auth.Service
+	Ledger    *ledger.DB
+	Evidence  *evidence.Store
 	// ImportStaging and BrokeredEvidence are independent optional capabilities.
 	ImportStaging    *ImportStaging
 	BrokeredEvidence *evidence.Store

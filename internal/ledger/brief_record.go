@@ -20,6 +20,9 @@ func (db *DB) briefCommand(ctx context.Context, actor, caseID, action string, in
 		if err := lockCase(ctx, tx, caseID); err != nil {
 			return err
 		}
+		if err := checkBriefRequest(ctx, tx, caseID, actor); err != nil {
+			return err
+		}
 		var body []byte
 		if err := tx.QueryRow(ctx, "SELECT brief_command($1,$2,$3,$4)", caseID, actor, action, data).Scan(&body); err != nil {
 			return err

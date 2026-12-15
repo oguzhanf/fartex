@@ -16,6 +16,8 @@ import (
 // Only the isolated NOLOGIN ledger lane can perform these operations.
 // No access, delivery or signing capabilities are installed at startup.
 type briefAuthority struct {
+	Previous                             *briefs.IssuedBaseline
+	queue                                bool
 	Record                               briefs.Record
 	Work, Revision                       int64
 	Proposer, Approver, Key, Incarnation string
@@ -204,7 +206,7 @@ func (db *DB) ApproveBriefRelease(ctx context.Context, actor string, cmd briefs.
 		if err = writeAudit(ctx, tx, a.At, actor, "brief.issue", "brief", issued.ID, detail); err != nil {
 			return err
 		}
-		return writeCaseEvent(ctx, tx, c, a.At, "brief.issued", map[string]string{"id": issued.ID})
+		return writeCaseEvent(ctx, tx, c, a.At, "brief.issued", map[string]string{})
 	})
 	if err != nil {
 		return briefs.Release{}, ErrNotFound
@@ -218,13 +220,18 @@ func issuedBrief(ctx context.Context, tx pgx.Tx, id, recipient string) (briefs.R
 	var r briefs.Release
 	var file briefs.Artifact
 	var a briefAuthority
-	err := tx.QueryRow(ctx, `SELECT r.issued,p.artifact FROM brief_releases r JOIN brief_previews p ON p.id=r.preview_id
- JOIN brief_visibility v ON v.release_id=r.id WHERE r.id=$1 AND v.recipient=$2`, id, recipient).Scan(&r, &file)
+	err := tx.QueryRow(ctx, `SELECT r.issued,p.artifact FROM brief_releases r JOIN brief_previews p
+ ON p.id=r.preview_id AND p.case_id=r.case_id AND p.audience=r.audience
+ JOIN brief_visibility v ON v.release_id=r.id WHERE r.id=$1 AND v.recipient=$2
+ AND r.issued->>'id'=r.id::text AND r.issued#>>'{view,record,case_id}'=r.case_id::text
+ AND r.issued#>>'{view,audience,id}'=r.audience AND r.issued->>'version'=r.version::text
+ AND r.issued->'view'=p.preview->'view' AND r.issued->'artifacts'=p.preview->'artifacts'
+ AND r.issued->>'binding_digest'=p.preview->>'binding_digest'`, id, recipient).Scan(&r, &file)
 	if err != nil {
 		return r, file, a, err
 	}
 	a, err = loadBriefAuthority(ctx, tx, r.View.Record.CaseID, r.View.Audience.ID, &r.View.Record.Revision)
-	if err != nil || !slices.Contains(a.Recipients, recipient) || !sameBrief(a.audience(r.View.Audience.ID), r.View.Audience) ||
+	if err != nil || a.Record.Key != r.View.Record || !slices.Contains(a.Recipients, recipient) || !sameBrief(a.audience(r.View.Audience.ID), r.View.Audience) ||
 		len(r.Artifacts) != 1 || file.Ref != r.Artifacts[0] || !file.Intact() || file.Ref.ContentDigest != r.View.Digest {
 		return r, file, a, ErrNotFound
 	}
@@ -239,38 +246,72 @@ func issuedBrief(ctx context.Context, tx pgx.Tx, id, recipient string) (briefs.R
 }
 
 func (db *DB) ReadIssuedBriefFile(ctx context.Context, c, id, actor, format string) (briefs.Artifact, error) {
+	file, _, err := db.DownloadBrief(ctx, c, id, actor, format)
+	return file, err
+}
+
+func (db *DB) DownloadBrief(ctx context.Context, c, id, actor, format string) (briefs.Artifact, int64, error) {
 	var file briefs.Artifact
+	var version int64
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
 		r, f, a, err := issuedBrief(ctx, tx, id, actor)
 		if err != nil || c != r.View.Record.CaseID || format != "txt" {
 			return ErrNotFound
 		}
 		file = f
+		version = r.Version
+		if err := writeAudit(ctx, tx, a.At, actor, "brief.download", "brief", id, map[string]any{"case_id": c, "byte_digest": f.Ref.ByteDigest, "version": version, "format": format}); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO brief_delivery VALUES ($1,$2,$3,'downloaded',$2,$4)`, id, actor, NewID(), a.At)
 		return err
 	})
 	if err != nil {
-		return briefs.Artifact{}, ErrNotFound
+		return briefs.Artifact{}, 0, ErrNotFound
 	}
-	return file, nil
+	return file, version, nil
 }
 
 func (db *DB) RecordBriefDelivery(ctx context.Context, actor string, r briefs.DeliveryReceipt) error {
-	if r.Channel != "portal" || r.Status != "unknown" && r.Status != "unavailable" || r.Basis != nil || !r.At.IsZero() || len(r.IdempotencyKey) == 0 || len(r.IdempotencyKey) > 128 {
+	if !r.At.IsZero() {
+		return ErrNotFound
+	}
+	return db.recordBriefDelivery(ctx, "", actor, r)
+}
+
+// Only authenticated retrieval establishes a successful portal download.
+// Synthetic manual receipts can record ambiguity or failure, never success.
+func (db *DB) RecordCaseBriefDelivery(ctx context.Context, c, actor string, r briefs.DeliveryReceipt) error {
+	if c == "" || r.At.IsZero() {
+		return ErrNotFound
+	}
+	r.At = r.At.UTC().Truncate(time.Microsecond)
+	if r.Status == "failed" {
+		r.Status = "unavailable"
+	}
+	return db.recordBriefDelivery(ctx, c, actor, r)
+}
+
+func (db *DB) recordBriefDelivery(ctx context.Context, c, actor string, r briefs.DeliveryReceipt) error {
+	if r.Channel != "portal" || r.Status != "unknown" && r.Status != "unavailable" || r.Basis != nil || len(r.IdempotencyKey) == 0 || len(r.IdempotencyKey) > 128 {
 		return ErrNotFound
 	}
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
-		_, _, a, err := issuedBrief(ctx, tx, r.ReleaseID, r.RecipientID)
-		if err != nil || actor != a.Approver {
+		issued, _, a, err := issuedBrief(ctx, tx, r.ReleaseID, r.RecipientID)
+		if err != nil || actor != a.Approver || c != "" && (issued.View.Record.CaseID != c || r.At.Before(issued.IssuedAt) || r.At.After(a.At)) {
 			return ErrNotFound
 		}
+		at := a.At
+		if c != "" {
+			at = r.At
+		}
 		token := "receipt-" + briefHash([]byte(r.IdempotencyKey))
-		_, err = tx.Exec(ctx, `INSERT INTO brief_delivery VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, r.ReleaseID, r.RecipientID, token, r.Status, actor, a.At)
+		_, err = tx.Exec(ctx, `INSERT INTO brief_delivery VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, r.ReleaseID, r.RecipientID, token, r.Status, actor, at)
 		if err != nil {
 			return err
 		}
 		var ok bool
-		return tx.QueryRow(ctx, `SELECT true FROM brief_delivery WHERE release_id=$1 AND token=$2 AND recipient=$3 AND status=$4 AND actor=$5`, r.ReleaseID, token, r.RecipientID, r.Status, actor).Scan(&ok)
+		return tx.QueryRow(ctx, `SELECT true FROM brief_delivery WHERE release_id=$1 AND token=$2 AND recipient=$3 AND status=$4 AND actor=$5 AND ($6 OR at=$7)`, r.ReleaseID, token, r.RecipientID, r.Status, actor, c == "", at).Scan(&ok)
 	})
 	if err != nil {
 		return ErrNotFound

@@ -107,6 +107,10 @@ var (
 	linkBreak = strings.NewReplacer(".", "[U+002E]", "。", "[U+3002]", "．", "[U+FF0E]", "｡", "[U+FF61]", ":", "[U+003A]")
 )
 
+// DisplayText applies the same inert rendering to pending work and citations
+// as to reviewed claims. Oversized or invalid input yields an empty string.
+func DisplayText(s string) string { return display(s) }
+
 func display(s string) string {
 	p, err := safetext.Project(s, 4096, 4096*10)
 	if err != nil || p.Truncated {

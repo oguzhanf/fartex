@@ -23,6 +23,7 @@ func (s *Server) registerRoutes() {
 	rt.add("POST", "/api/v1/session/login", true, s.login)
 
 	// Everything else needs a session.
+	s.registerBriefRoutes()
 	rt.add("GET", "/api/v1/session", false, s.getSession)
 	rt.add("POST", "/api/v1/session/logout", false, s.logout)
 

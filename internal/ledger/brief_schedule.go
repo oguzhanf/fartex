@@ -40,8 +40,10 @@ func (db *DB) ConfigureBriefSchedule(ctx context.Context, actor string, s briefs
 		}
 		previous := s.Revision
 		s.Revision++
-		if s.ID == "" && previous == 0 {
-			s.ID = NewID()
+		if previous == 0 {
+			if s.ID == "" {
+				s.ID = NewID()
+			}
 			_, err = tx.Exec(ctx, `INSERT INTO brief_schedules VALUES ($1,$2,$3,$4,$5,$6,$7)`, s.ID, s.CaseID, s.AudienceID, s.Revision, actor, s, due)
 		} else {
 			err = tx.QueryRow(ctx, `UPDATE brief_schedules SET revision=$4,operator_id=$5,config=$6,next_due=$7,retry_after=clock_timestamp()
@@ -66,16 +68,22 @@ func scheduledView(ctx context.Context, tx pgx.Tx, a briefAuthority, s briefs.Sc
 	if !s.Enabled || s.AudienceRevision != a.Revision || !slices.Equal(s.RecipientIDs, a.Recipients) {
 		return briefs.ProductView{}, ErrNotFound
 	}
-	previous, err := latestBrief(ctx, tx, s.CaseID, s.AudienceID, "scheduled_update")
-	if err != nil {
-		return briefs.ProductView{}, err
+	baseline := a.Previous
+	if baseline == nil && !a.queue {
+		previous, err := latestBrief(ctx, tx, s.CaseID, s.AudienceID, "scheduled_update")
+		if err != nil {
+			return briefs.ProductView{}, err
+		}
+		if previous.ID != "" {
+			baseline = &briefs.IssuedBaseline{ID: previous.ID, View: previous.View}
+		}
 	}
-	var baseline *briefs.IssuedBaseline
-	if previous.ID != "" {
-		if !sameBrief(previous.View.Audience, a.audience(s.AudienceID)) {
+	var previousID string
+	if baseline != nil {
+		if !sameBrief(baseline.View.Audience, a.audience(s.AudienceID)) {
 			return briefs.ProductView{}, ErrNotFound
 		}
-		baseline = &briefs.IssuedBaseline{ID: previous.ID, View: previous.View}
+		previousID = baseline.ID
 	}
 	// Only standing status and blocker sections persist across no-change
 	// issues. A reason must itself be a reviewed, visible scheduled claim.
@@ -86,7 +94,7 @@ func scheduledView(ctx context.Context, tx pgx.Tx, a briefAuthority, s briefs.Sc
 		}
 	}
 	var reasons map[string]briefs.ClaimKey
-	if previous.ID == s.ReasonBaseline {
+	if previousID == s.ReasonBaseline {
 		reasons = s.Reasons
 	}
 	delta, err := briefs.DiffUpdate(baseline, a.Record, keys, reasons, next)
@@ -94,6 +102,15 @@ func scheduledView(ctx context.Context, tx pgx.Tx, a briefAuthority, s briefs.Sc
 		return briefs.ProductView{}, err
 	}
 	return briefs.Project(a.Record, "scheduled_update", a.audience(s.AudienceID), keys, &delta)
+}
+
+func loadBriefQueue(ctx context.Context, tx pgx.Tx, c, stream string) (briefAuthority, error) {
+	var a briefAuthority
+	err := tx.QueryRow(ctx, "SELECT brief_queue($1,$2)", c, stream).Scan(&a)
+	a.queue = true
+	a.At = a.At.UTC()
+	slices.Sort(a.Recipients)
+	return a, err
 }
 
 func (db *DB) ClaimBriefUpdate(ctx context.Context, worker string) (*briefs.Slot, error) {
@@ -117,7 +134,7 @@ func (db *DB) ClaimBriefUpdate(ctx context.Context, worker string) (*briefs.Slot
 			return err
 		}
 		blocked = true
-		a, err := loadBriefAuthority(ctx, tx, c, stream, nil)
+		a, err := loadBriefQueue(ctx, tx, c, stream)
 		if err != nil {
 			return err
 		}
@@ -176,7 +193,15 @@ func (db *DB) ClaimBriefUpdate(ctx context.Context, worker string) (*briefs.Slot
 
 func (db *DB) CompleteBriefUpdate(ctx context.Context, worker string, slot briefs.Slot, view briefs.ProductView) error {
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
-		a, err := loadBriefAuthority(ctx, tx, slot.CaseID, slot.AudienceID, nil)
+		// An exact retry may arrive after advancing next_due. It needs no
+		// renewed access to the record and performs no second transition.
+		var done bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM brief_slots j JOIN brief_schedules s ON s.id=j.schedule_id AND s.revision=j.revision
+ WHERE j.schedule_id=$1 AND j.revision=$2 AND j.due_at=$3 AND j.worker=$4 AND j.slot=$5 AND j.draft=$6)`,
+			slot.ScheduleID, slot.ScheduleRevision, slot.DueAt, worker, slot, view).Scan(&done); err != nil || done {
+			return err
+		}
+		a, err := loadBriefQueue(ctx, tx, slot.CaseID, slot.AudienceID)
 		if err != nil {
 			return err
 		}

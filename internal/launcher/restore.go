@@ -609,6 +609,8 @@ func allowedDumpObject(object string) bool {
 	switch fields[0] {
 	case "FUNCTION":
 		switch name {
+		case "brief_access(uuid, uuid, text)", "brief_snapshot(uuid, uuid)", "brief_support(uuid, uuid, jsonb)", "brief_queue(uuid, text)", "brief_invalidate()":
+			return true
 		case "brief_authority(uuid, text, bigint)", "brief_clock(uuid, uuid, text, jsonb)", "brief_base_ref(uuid, jsonb, timestamp with time zone)", "brief_command(uuid, uuid, text, jsonb)", "brief_ref(uuid, jsonb, timestamp with time zone)", "brief_claim(uuid, jsonb, timestamp with time zone)":
 			return true
 		}

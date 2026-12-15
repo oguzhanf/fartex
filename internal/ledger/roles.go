@@ -31,7 +31,8 @@ const (
 	RoleNormalizer = "fartex_normalizer"
 	RoleScanner    = "fartex_scanner"
 	// RoleBriefs is a fixture-only NOLOGIN role. Never provision a password.
-	RoleBriefs = "fartex_briefs"
+	RoleBriefs      = "fartex_briefs"
+	RoleBriefWorker = "fartex_brief_worker"
 )
 
 // ServiceRoles lists the roles of the services.

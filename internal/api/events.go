@@ -233,6 +233,14 @@ func (state *analysisStreamState) changed(current analysis.Progress, now time.Ti
 }
 
 func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {
+	if event.Type == "brief.invalidated" || event.Type == "brief.issued" {
+		// Even historical frames are invalidations only. Never forward an
+		// issuance identifier or replay content after a membership change.
+		if registered || s.backend.BriefLane == nil || s.backend.Ledger.AuthorizeBrief(ctx, event.CaseID, actor, "read") != nil {
+			return "", nil, nil
+		}
+		return "brief.invalidated", []byte("{}"), nil
+	}
 	if event.Type == "graph.changed" {
 		// Never forward an event payload, including on historical replay.
 		if _, err := s.backend.Ledger.GraphAccessScope(ctx, event.CaseID, actor); err != nil {

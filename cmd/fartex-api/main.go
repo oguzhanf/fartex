@@ -20,6 +20,7 @@ import (
 	assets "github.com/oguzhanf/fartex/deploy/collector"
 	"github.com/oguzhanf/fartex/internal/api"
 	"github.com/oguzhanf/fartex/internal/auth"
+	"github.com/oguzhanf/fartex/internal/briefs"
 	"github.com/oguzhanf/fartex/internal/collector"
 	"github.com/oguzhanf/fartex/internal/detect/evtx"
 	"github.com/oguzhanf/fartex/internal/evidence"
@@ -78,6 +79,47 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	return runWithBriefs(ctx, briefResources{})
+}
+
+// Provisional, awaiting owner. Fixture callers own the two NOLOGIN role
+// pools and key. The kit provisions none of these resources.
+type briefResources struct {
+	lane, queue *ledger.DB
+	key         []byte
+}
+
+func (b briefResources) validate(ctx context.Context) error {
+	if b.lane == nil && b.queue == nil && len(b.key) == 0 {
+		return nil
+	}
+	hasRole := func(db *ledger.DB, role string) bool {
+		var current string
+		return db != nil && db.Pool != nil && db.QueryRow(ctx, "SELECT current_user").Scan(&current) == nil && current == role
+	}
+	if len(b.key) < sha256.Size || !hasRole(b.lane, ledger.RoleBriefs) ||
+		!hasRole(b.queue, ledger.RoleBriefWorker) || b.lane.Pool == b.queue.Pool {
+		return errors.New("Fartex requires separate brief and queue roles and a signing key.")
+	}
+	return nil
+}
+
+func projectUpdate(ctx context.Context, slot briefs.Slot) (briefs.ProductView, error) {
+	if err := ctx.Err(); err != nil {
+		return briefs.ProductView{}, err
+	}
+	// Claim projected the view against the current stream. Verify its seal
+	// and plain draft before handing it back for the ledger's recheck.
+	if _, err := briefs.DraftPlain(slot.View); err != nil {
+		return briefs.ProductView{}, err
+	}
+	return slot.View, nil
+}
+
+func runWithBriefs(ctx context.Context, resources briefResources) error {
+	if err := resources.validate(ctx); err != nil {
+		return err
+	}
 	startedAt := time.Now()
 	databaseURL := os.Getenv("FARTEX_DB_URL")
 	if databaseURL == "" {
@@ -147,6 +189,8 @@ func run(ctx context.Context) error {
 	handler.SetBackend(api.Backend{
 		Auth:             &auth.Service{Store: database},
 		Ledger:           database,
+		BriefLane:        resources.lane,
+		BriefKey:         resources.key,
 		Evidence:         store,
 		ImportStaging:    staging,
 		BrokeredEvidence: brokeredStore,
@@ -200,6 +244,19 @@ func run(ctx context.Context) error {
 				return err
 			}
 			bootstrapDone = nil
+			if resources.queue != nil {
+				workerDone := make(chan struct{})
+				go func() {
+					defer close(workerDone)
+					if err := briefs.RunUpdateWorker(startupCtx, resources.queue, projectUpdate, ledger.NewID()); err != nil && startupCtx.Err() == nil {
+						log.Print("Scheduled brief drafts are unavailable.")
+					}
+				}()
+				defer func() {
+					cancelStartup()
+					<-workerDone
+				}()
+			}
 		}
 	}
 }

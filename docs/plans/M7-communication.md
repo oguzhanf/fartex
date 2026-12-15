@@ -293,6 +293,10 @@ func DraftBrief(ctx context.Context, g Gateway, in gateway.BriefContext, timeout
 
 **Container commands.** `docker run --rm --network none fxm7-db:dev go test ./internal/agents ./internal/gateway -count=1 -run '^TestM7Draft'` and `docker run --rm --network "$FXM7_NET" -e FARTEX_TEST_DB_URL fxm7-db:dev go test ./internal/ledger -count=1 -p 1 -run '^TestM7Draft'`
 
+**As-built (provisional, awaiting owner).** A single typed snapshot produces bounded topic, certainty and coverage codes with local handles. A single-use in-memory fake or recorded response must match the exact request and pass the same M5 wire and structured-output validators. Suggestions remain pending review. The default is deterministic. No provider, model mapping, production worker path, cache, credential or deployment switch was added. Live M6 adapters, M5 provider qualification, durable routing and replay integration, side-by-side review UI and live verification remain open.
+
+Both named tests failed against stubs with an invalid scoped projection. The existing drafting identity already denied protected reads. Final targeted runs passed 3 package tests across 2 test names, with 0 failures and 0 skips. All 9 mutations were caught and restored. The allowlist test caught a foreign handle, negative count and stale digest. The fallback test caught an unknown response handle, oversized wording and replay request drift. The database regression test caught grants to read each of `brief_sources`, `brief_releases` and `agent_model_cases`. The fixture pairs each pending suggestion with display-safe canonical wording and its exact private claim revision, including when suggestions arrive out of order.
+
 ### Task 4. Track notification clocks from recorded events
 
 **Goals and requirements.** DG-20, DG-21, requirements 13–15 and the M7 tracker scope. Deadline calculations can start alongside Task 1. Final adapter consumes Task 1, M3 Task 1 **Define event identity, coverage and time**, M3 Task 9 **Show events, clock uncertainty and processing lag in the case** and M4 Task 5 **Replay incident time and recorded case knowledge**. No lab or live model for proof. Owner and disclosure delegate required to activate a rule profile.
@@ -614,6 +618,23 @@ export interface BriefApi {
 - [ ] Hook the versioned handlers and safe invalidate-only SSE events into the existing case lifecycle. Build typed DTOs from scoped reviewed projections. Citation links resolve by authorized object identity, and expose a sanitized supporting record or reviewed judgement. Use the Task 7 download headers and record authenticated retrieval with the artifact digest. Serve exact bytes only after current case, release and recipient checks. Use existing request authentication, not caller-supplied actor information.
 
 **Container commands.** `docker run --rm --network "$FXM7_NET" -e FARTEX_TEST_DB_URL fxm7-db:dev go test ./internal/api ./internal/briefs -count=1 -p 1 -run '^TestM7HTTP'` and `docker run --rm --network none fxm7-portal:dev npm test -- src/workspace/briefApi.test.ts`
+
+**As-built (provisional, awaiting owner).** The API registers all eleven routes and a scoped citation lookup. Each requires a session, an active investigator and a current fixture assignment on an open case outside Reach. Under `/api/v1/cases/{id}/briefs` the permissions are as follows.
+
+| Permission | Routes |
+|---|---|
+| Read as assigned proposer, approver or recipient | GET root and GET `/citations/{kind}/{ref}` with revision and digest. Only visible claim, preview or release references resolve. |
+| Review as proposer | POST `/reviews`, `/judgements`, `/records`, `/previews`, `/triggers`, `/deadlines` and PUT `/schedules/{schedule}`. Preview and schedule target the assigned audience. |
+| Approve as the named audience approver | POST `/releases` and `/releases/{release}/receipts`. The approver is distinct from the proposer. Manual portal receipts record unknown or failed status only. |
+| Download as a currently entitled issued recipient | GET `/releases/{release}/files/txt` with authenticated retrieval audit and byte digest. |
+
+Case events invalidate with an empty payload. Migration `0036_brief_portal.sql` adds six triggers and five functions with pinned search paths and no PUBLIC execution. The API and briefs roles can execute `brief_access`. Only the briefs role can execute `brief_snapshot` and `brief_support` among service roles. The briefs and queue roles can execute `brief_queue`. Only triggers invoke `brief_invalidate`. The new NOLOGIN `fartex_brief_worker` role can read schedules, update due and retry times, read and insert slots and update lease, generation, worker, slot and draft columns. It cannot issue. The API composition root accepts separate fixture pools and a release key. The default kit supplies none. No kit change, automatic release, outbound delivery or renderer. TXT only.
+
+The three named HTTP tests failed on missing routes (404) and passed after wiring. All nine mutations were caught and restored. Scope caught leaked SSE payload, inline disposition and incorrect byte digest. Stale and safe response caught excessive body size, noncanonical revisions and a mismatched case. Admission caught PDF acceptance, wrong approver and wrong binding. The worker loop also caught a wrong claimant, lost lease and wrong completion identity. The named TypeScript test failed under `tsc` against stub types and then passed. It caught numeric revisions, an actor field and a missing case URL segment. Vitest's existing transport assertions passed even with stub types. Only wire types ship. The runtime client, screens and browser checks remain open for Task 9.
+
+The integrated checks passed 62/0/0 including 30 M7 tests and subtests, role matrix, upgrade and backup checks. Portal tests passed 1,020/0/0 with a 189,421-byte entry chunk. The seeded 0035 to 0036 upgrade applied one migration and zero on repeat. The same-cluster custom dump and restore matched 96 tables and sequences, 150 routines, 90 triggers and 1,221 grants after the Task 5–7 comparison normalizations. Task 0, live M6 adapters, authority and credential provisioning, deployment, confirmed delivery, other formats and live qualification remain open.
+
+**Integrated proof for Tasks 3 and 8 (provisional, awaiting owner).** Linux Go 1.26.12 with PostgreSQL 17.12 recorded 2,756 passed, 0 failed and 27 skipped by default and 2,771 passed, 0 failed and 27 skipped with `fartex_fake`. Both include all 30 M7 checks and subtests. The Git index check passed separately in both configurations with a read-only index. The other 26 fixture and infrastructure checks remain open. API race tests passed 225/0/0. Linux vet, gofmt on 28 Go files, TypeScript and portal size checks passed. No live model or deployed worker was exercised.
 
 ### Task 9. Review claims, approve releases and show clocks in the portal
 

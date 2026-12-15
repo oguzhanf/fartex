@@ -269,6 +269,7 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		ledger.RoleScanner:    func(decision) spec { return none },
 		"fartex_gateway":      func(decision) spec { return none },
 		ledger.RoleBriefs:     func(decision) spec { return none },
+		"fartex_brief_worker": func(decision) spec { return none },
 	}
 	for _, table := range tables {
 		decided, ok := matrix[table]
@@ -283,6 +284,14 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 			want := pick(decided)
 			if role == ledger.RoleBriefs {
 				want = briefsMatrix[table]
+			}
+			if role == "fartex_brief_worker" {
+				switch table {
+				case "brief_schedules":
+					want = colU("S", "next_due", "retry_after")
+				case "brief_slots":
+					want = briefsMatrix[table]
+				}
 			}
 			for _, op := range []struct {
 				letter byte
