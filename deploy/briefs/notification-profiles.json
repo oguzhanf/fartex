@@ -1,0 +1,216 @@
+{
+  "status": "provisional, awaiting owner",
+  "enabled": false,
+  "rules": [
+    {
+      "ref": {
+        "id": "gdpr_notice",
+        "revision": "1"
+      },
+      "regime": "GDPR Article 33(1)",
+      "recipient_kind": "supervisory_authority",
+      "trigger_kind": "controller_awareness",
+      "window_kind": "elapsed_hours",
+      "amount": 72,
+      "exceptions": [
+        "unlikely_risk",
+        "late_reason"
+      ],
+      "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32016R0679",
+      "zone": "UTC",
+      "tz_revision": "fixed",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "nis2_early",
+        "revision": "1"
+      },
+      "regime": "NIS2 Article 23(4)",
+      "recipient_kind": "competent_authority_or_csirt",
+      "trigger_kind": "significant_awareness",
+      "window_kind": "elapsed_hours",
+      "amount": 24,
+      "exceptions": [],
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng",
+      "zone": "UTC",
+      "tz_revision": "fixed",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "nis2_notice",
+        "revision": "1"
+      },
+      "regime": "NIS2 Article 23(4)",
+      "recipient_kind": "competent_authority_or_csirt",
+      "trigger_kind": "significant_awareness",
+      "window_kind": "elapsed_hours",
+      "amount": 72,
+      "exceptions": [],
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng",
+      "zone": "UTC",
+      "tz_revision": "fixed",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "nis2_trust_notice",
+        "revision": "1"
+      },
+      "regime": "NIS2 Article 23(4)",
+      "recipient_kind": "competent_authority_or_csirt",
+      "trigger_kind": "significant_awareness",
+      "window_kind": "elapsed_hours",
+      "amount": 24,
+      "exceptions": [],
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng",
+      "zone": "UTC",
+      "tz_revision": "fixed",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "nis2_final",
+        "revision": "1"
+      },
+      "regime": "NIS2 Article 23(4)",
+      "recipient_kind": "competent_authority_or_csirt",
+      "trigger_kind": "submission",
+      "window_kind": "calendar_months",
+      "amount": 1,
+      "exceptions": [],
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng",
+      "zone": "",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "nis2_progress",
+        "revision": "1"
+      },
+      "regime": "NIS2 Article 23(4)",
+      "recipient_kind": "competent_authority_or_csirt",
+      "trigger_kind": "submission",
+      "window_kind": "calendar_months",
+      "amount": 1,
+      "exceptions": [],
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng",
+      "zone": "",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "nis2_after_handling",
+        "revision": "1"
+      },
+      "regime": "NIS2 Article 23(4)",
+      "recipient_kind": "competent_authority_or_csirt",
+      "trigger_kind": "handling_completed",
+      "window_kind": "calendar_months",
+      "amount": 1,
+      "exceptions": [],
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng",
+      "zone": "",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "nis2_requested",
+        "revision": "1"
+      },
+      "regime": "NIS2 Article 23(4)",
+      "recipient_kind": "competent_authority_or_csirt",
+      "trigger_kind": "authority_request",
+      "window_kind": "confirmed",
+      "amount": 0,
+      "exceptions": [],
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng",
+      "zone": "",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "sec_determination",
+        "revision": "1"
+      },
+      "regime": "Form 8-K Item 1.05",
+      "recipient_kind": "internal",
+      "trigger_kind": "discovery",
+      "window_kind": "manual",
+      "amount": 0,
+      "exceptions": [],
+      "source_url": "https://www.sec.gov/files/form8-k.pdf",
+      "zone": "America/New_York",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "sec_filing",
+        "revision": "1"
+      },
+      "regime": "Form 8-K Item 1.05",
+      "recipient_kind": "commission",
+      "trigger_kind": "materiality_determination",
+      "window_kind": "business_days",
+      "amount": 4,
+      "exceptions": [],
+      "source_url": "https://www.sec.gov/files/form8-k.pdf",
+      "zone": "America/New_York",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null,
+      "count_convention": "next_business_day_is_one",
+      "calendar_revision": "",
+      "cutoff_local": ""
+    },
+    {
+      "ref": {
+        "id": "sec_delay",
+        "revision": "1"
+      },
+      "regime": "Form 8-K Item 1.05",
+      "recipient_kind": "commission",
+      "trigger_kind": "documented_delay",
+      "window_kind": "manual",
+      "amount": 0,
+      "exceptions": [],
+      "source_url": "https://www.sec.gov/files/form8-k.pdf",
+      "zone": "America/New_York",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null
+    },
+    {
+      "ref": {
+        "id": "sec_amendment",
+        "revision": "1"
+      },
+      "regime": "Form 8-K Item 1.05",
+      "recipient_kind": "commission",
+      "trigger_kind": "amendment_obligation",
+      "window_kind": "manual",
+      "amount": 0,
+      "exceptions": [],
+      "source_url": "https://www.sec.gov/files/form8-k.pdf",
+      "zone": "America/New_York",
+      "tz_revision": "",
+      "effective_from": null,
+      "effective_until": null
+    }
+  ]
+}

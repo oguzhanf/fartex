@@ -608,6 +608,10 @@ func allowedDumpObject(object string) bool {
 	name := strings.Join(fields[2:len(fields)-1], " ")
 	switch fields[0] {
 	case "FUNCTION":
+		switch name {
+		case "brief_clock(uuid, uuid, text, jsonb)", "brief_base_ref(uuid, jsonb, timestamp with time zone)", "brief_command(uuid, uuid, text, jsonb)", "brief_ref(uuid, jsonb, timestamp with time zone)", "brief_claim(uuid, jsonb, timestamp with time zone)":
+			return true
+		}
 		// PostgreSQL lists the input types in each function's TOC identity.
 		// Match those types as well as the name to exclude other overloads.
 		switch name {

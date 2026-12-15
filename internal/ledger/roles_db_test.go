@@ -87,6 +87,15 @@ type decision struct{ api, collector, detect, agents spec }
 // not here fails the test, so a future migration cannot add a table without
 // deciding who may touch it.
 var matrix = map[string]decision{
+	"brief_clock_choices":  {},
+	"brief_triggers":       {},
+	"brief_deadlines":      {},
+	"brief_sources":        {},
+	"brief_work":           {},
+	"brief_claims":         {},
+	"brief_decisions":      {},
+	"brief_judgements":     {},
+	"brief_records":        {},
 	"schema_migrations":    {api: tbl("S"), collector: tbl("S"), detect: tbl("S")},
 	"ledger_meta":          {api: tbl("S"), collector: tbl("SIU"), detect: tbl("SIU")},
 	"operators":            {api: tbl("S"), collector: none, detect: none},
