@@ -29,6 +29,7 @@ const startupTimeout = 180 * time.Second
 var pollInterval = time.Second
 
 type Launcher struct {
+	custody  CaseCustody
 	runner   Runner
 	out      io.Writer
 	runtime  containerRuntime
@@ -73,6 +74,9 @@ func New(runner Runner, out io.Writer) *Launcher {
 func (l *Launcher) Execute(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "evidence":
+			// Independent restore has no source installation or runtime.
+			return l.evidenceCommand(ctx, args[1:])
 		case "install", "up", "down", "status", "doctor", "login-link", "preflight", "update", "backup", "restore", "model", "uninstall", "connect", "operator", "analysis":
 			home, err := stateHome()
 			var access *stateAccessError
@@ -172,6 +176,7 @@ func (l *Launcher) usage() int {
 		"Look after it:\n"+
 		"  operator add|list|disable|link                                      manage local operator identities\n"+
 		"  update [--check]   backup   restore FILE   uninstall [--remove-data]\n"+
+		"  evidence export --out PATH | evidence verify-restore --input PATH --target EMPTY-DIR\n"+
 		"  bundle create|verify   model set|status|check|remove   preflight   version")
 	return 2
 }

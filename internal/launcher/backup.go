@@ -522,6 +522,10 @@ func readBackup(path, dir string) (backupMeta, error) {
 	return meta, nil
 }
 
+func validSnapshotPart(size, limit int64, digest string) bool {
+	return size >= 0 && size <= limit && validSHA256(digest)
+}
+
 func validBackupManifest(meta backupMeta) bool {
 	if !validImageTag.MatchString(meta.Version) || meta.Project != projectName || meta.Created.IsZero() {
 		return false
@@ -534,7 +538,7 @@ func validBackupManifest(meta backupMeta) bool {
 	want[partCollected], want[partRestricted] = want[partEvidence], want[partEvidence]
 	for _, part := range meta.Parts {
 		cap, ok := want[part.Name]
-		if !ok || part.Size < 0 || part.Size > cap || !validSHA256(part.SHA256) {
+		if !ok || !validSnapshotPart(part.Size, cap, part.SHA256) {
 			return false
 		}
 		delete(want, part.Name)

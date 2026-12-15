@@ -87,6 +87,7 @@ type decision struct{ api, collector, detect, agents spec }
 // not here fails the test, so a future migration cannot add a table without
 // deciding who may touch it.
 var matrix = map[string]decision{
+	"custody_grants":       {},
 	"brief_schedules":      {},
 	"brief_slots":          {},
 	"brief_audiences":      {},

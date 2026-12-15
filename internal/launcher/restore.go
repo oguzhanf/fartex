@@ -514,6 +514,12 @@ func validateCustodyFile(file, prefix string) error {
 	return validateOriginals(file, &prefix)
 }
 
+func matchesSnapshotPart(r io.Reader, size int64, hash string) bool {
+	digest := sha256.New()
+	n, err := io.Copy(digest, r)
+	return err == nil && n == size && hex.EncodeToString(digest.Sum(nil)) == hash
+}
+
 func validateOriginals(file string, custodyPrefix *string) error {
 	data, err := os.Open(file)
 	if err != nil {
@@ -549,8 +555,7 @@ func validateOriginals(file string, custodyPrefix *string) error {
 			if !evidence.ValidHash(hash) || name != *custodyPrefix+evidence.StoredPath(hash) {
 				return errors.New("the custody archive contains a misplaced original")
 			}
-			digest := sha256.New()
-			if n, err := io.Copy(digest, tr); err != nil || n != h.Size || hex.EncodeToString(digest.Sum(nil)) != hash {
+			if !matchesSnapshotPart(tr, h.Size, hash) {
 				return errors.New("the custody original does not match its recorded digest")
 			}
 		}
