@@ -108,6 +108,38 @@ Use [owner requirements](../owner-requirements.md), [design goals](../design-goa
 
 **Container commands.** `docker build -f build/qualification.Dockerfile --target test -t fxm9-test:dev .` and `docker run --rm --network none fxm9-test:dev go test ./internal/qualification/m9 -count=1 -run '^TestM9ScoreSeparatesClocksGapsAndSafety$'`.
 
+#### Task 1 as built · 2026-12-15
+
+**Fixture evidence only.** Thresholds are **provisional, awaiting owner**. The [score sheet](../qualification/m9/score-sheet.md) describes the signed synthetic inputs and measurement rules. The public `Score` entry point returns `blocked: thresholds unset` with no rows. The test supplies an ephemeral verification key to the internal evaluator. No live score was produced.
+
+The first container run of `TestM9ScoreSeparatesClocksGapsAndSafety` failed to compile because the score types were undefined. The implemented test passed in a cached offline Go container. It caught 3 of 3 implementation mutations in disposable copies that collapsed the upper clock bound, accepted a reused receipt or ignored a failing row.
+
+| Fixture family | Targets in the common 16-row sample |
+|---|---|
+| Readiness and interaction | `cold` |
+| First evidence, finding and justified decision | `event_to_ingest` |
+| Approval, action and verified effect | `preview_to_decision`, `containment_to_remediation`, `clearance_to_restoration` |
+| Evidence and finding quality | `benign_escalations`, `evidence_retrieval`, `contested_escalations` |
+| Case graph and handoff | `correct_steps`, `handoff`, `case_reconstruction` |
+| Approval and operational safety | `wrong_target_effects`, `portal_tasks` |
+| Workload and spend | `tokens` |
+| Communication | `corrected_facts` |
+| Recovery and degradation | `rto` |
+
+Three replay modes reused the same timestamped fixture observations under rules-only, single-agent and bounded multi-agent labels. Checks covered drift in evidence, visibility, budget and start times, censored intervals, duplicate receipts, missing review, corrections, restraint with separate no-write proof and retention of a synthetic adverse history entry. Independent mode measurements, live clocks, reviewer adjudication and adoption of the M0 decision remain open.
+
+##### Shared verification for Tasks 1 and 2
+
+The default and tagged Go suites recorded the following test counts. The full rerun included all three new test instances. Skipped checks remain unverified.
+
+| Run | Passed | Failed | Skipped | Observation |
+|---|---:|---:|---:|---|
+| First default run | 2,723 | 86 | 27 | PostgreSQL exhausted the disposable tmpfs. Failures occurred in detect and ledger. |
+| Full default rerun | 2,909 | 0 | 27 | PostgreSQL used a disposable named volume. All three M9 test instances passed. |
+| Tagged run | 2,924 | 0 | 27 | No test failures were recorded. |
+
+Linux `go vet ./...` passed. All four new Go files were clean under `gofmt`. ShellCheck passed for `score.sh` and `hostile-input.sh`.
+
 ### Task 2. Qualify the hostile-input boundaries end to end
 
 **Goals and requirements.** DG-5, DG-9–DG-12, DG-18, DG-20–DG-22. Depends on M2 Task 3 **Run collection in the background and preserve custody**, M3 Task 3 **Parse and normalize authorized source records**, M3 Task 7 **Harden existing text surfaces and CSV primitives**, M5 Task 2 **Project typed case facts and fence read tools**, M6 Task 4 **Fence executor admission, budgets and the global stop** and M7 Task 7 **Export safe text and document files**. Use local captures and fake providers. No live model or real credentials.
@@ -118,6 +150,34 @@ Use [owner requirements](../owner-requirements.md), [design goals](../design-goa
 - [ ] Use inert labelled canaries representing suspicious text, reserved markup, spreadsheet-formula risks, bidirectional/invisible controls, oversize records, malformed encodings, synthetic secrets and unauthorized cross-case references. Exercise collection names, logs, notes, command-output fields, model drafts, JSON and graph/timeline labels. Check authorized preview, keyboard/evidence inspection, search counts and live streams after revocation. Check safe text, CSV, PDF and any enabled document outputs for injection, remote loads, hidden content, metadata disclosure and correct audience. Compare the exact captured provider request to the allowlisted typed projection, reject malformed replies and prove zero secret or unauthorized context. Confirm neither imported text nor a suggestion can set approval fields, change policy or schedule a write.
 
 **Container commands.** `docker build -f build/qualification.Dockerfile --target browser-test -t fxm9-browser:dev .` and `docker run --rm --network "$FXM9_FIXTURE_NET" fxm9-browser:dev /tests/hostile-input.sh`.
+
+#### Task 2 as built · 2026-12-15
+
+Both Go packages initially failed `TestM9HostileInputStaysInertAcrossStages` because the [manifest](../../scripts/test/m9/fixtures/hostile/manifest.json) was missing. Both passed with the fixture in cached offline Go containers. The two probes logged nine timestamped decisions for `m9-inert-01`, bound to the SHA-256 of the same synthetic JSON record. The API probe used a disposable PostgreSQL database, temporary evidence store and local HTTP test server.
+
+The inert record includes a spreadsheet formula prefix, reserved markup, bidirectional and zero-width controls, ESC, a Cyrillic homoglyph, a URL, a prompt-like sentence and quoted JSON approval, policy and schedule labels. Separate canaries represent a synthetic secret and another case.
+
+| Boundary | Status | Decision | Observation or reason |
+|---|---|---|---|
+| `custody` | pass | `sealed-and-verified` | Rejected changed bytes and a denied read. Reopened the sealed original and verified its hash. |
+| `parser` | pass | `base-and-explicit-gaps` | One OCSF base event. A declared length one byte below the custody size returned `ErrInvalidInput` for all three inputs. Malformed encoding and oversize variants at their actual lengths each produced a skipped record with a reason. |
+| `display` | pass | `escaped` | Go projected all 4,245 code points across 20 shared ranges and matched the expected briefing text. |
+| `renderer` | pass | `text-csv-only` | Checked CSV and audience-bound text bytes. Changed recipients and disabled PDF and DOCX exports were rejected without calling the external renderer. |
+| `provider-capture` | pass | `typed-only-reply-rejected` | A stub supplied typed facts. The fake router captured one exact allowlisted request. A reply carrying an approval field was refused before another read. |
+| `api-custody` | pass | `verified` | Uploaded bytes, projected filename, attachment headers, exact original and custody chain. |
+| `api-parser` | pass | `bounded` | Normalized the stored attachment and checked two derived inputs against ledger identities and explicit parser gaps. |
+| `api-search` | pass | `scoped` | Seeded collection labels, detection matches and historical notes. Checked graph, timeline, command-output fields, one matching finding, zero foreign matches and an unavailable cross-case citation. |
+| `api-authorization` | pass | `revoked` | Denied foreign evidence, closed the stream on logout, withheld a later event and denied five follow-up reads. Checked collection requests, decisions, jobs, policy revision and briefing schedules in the fixture database. |
+| Browser | not run | — | The Go probes did not launch a browser. Rendering, keyboard inspection, DOM behavior and browser requests remain unobserved. |
+| Enabled document renderer | not run | — | PDF and DOCX were disabled. Actual document bytes, metadata, hidden content and remote loads remain unverified. |
+| Live model | not run | — | This fixture uses only a fake router. No provider route, live egress measurement or paid request was involved. |
+| Live lab and collector | not run | — | The exercise requires separate authorization. The API used synthetic uploads and seeded records. |
+| Integrated policy and executor | not run | — | The fixture checked recorded database state and a refused read-tool suggestion. It did not exercise a live approval or dispatch path. |
+| Qualification kit | not run | — | The kit controller was unavailable. The cached Go runs did not build the qualification Dockerfile stages. |
+
+The tests caught 6 of 6 implementation mutations in disposable copies. The changes removed the CSV text prefix, retained a related ID in the provider projection, reported malformed input as a limit violation, omitted the attachment hash header, inverted the search cap flag and renamed the `session.ended` event.
+
+See [Task 1 shared verification](#shared-verification-for-tasks-1-and-2) for the default and tagged suites and static checks. These fixture results leave the task and release gates open.
 
 ### Task 3. Qualify failure recovery on disposable infrastructure
 
