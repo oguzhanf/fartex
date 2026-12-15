@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "lane": "provisional-fixture",
+  "drills": [
+    {
+      "id": "database-loss",
+      "baseline": ["case-evidence-custody", "committed-checkpoint", "authenticated-backup", "queued-job", "pending-approval"],
+      "degraded": ["ledger-empty", "dispatch-fenced"],
+      "recovered": ["case-evidence-custody", "restore-authenticated", "graph-continuity", "findings-continuity", "checkpoint-reconciled", "fresh-incarnation", "replica-check", "stale-job-denied", "stale-approval-denied", "clean-verifier-linked-finding"]
+    },
+    {
+      "id": "full-disk",
+      "baseline": ["case-evidence-custody", "dedicated-volume", "intake", "query", "backup"],
+      "degraded": ["intake-refused", "pressure-read", "pressure-backup", "visible-pressure", "no-false-ack", "bounded-backlog"],
+      "recovered": ["case-evidence-custody", "capacity-restored", "retry-stored", "backlog-drained", "intake-reconciled"]
+    },
+    {
+      "id": "model-outage",
+      "baseline": ["case-evidence-custody", "gateway-healthy", "policy-active"],
+      "degraded": ["gateway-offline", "collection", "search", "graph", "human-upload", "human-response", "agent-pause-visible", "policy-active", "bounded-retries"],
+      "recovered": ["case-evidence-custody", "gateway-healthy", "no-duplicate-decisions"]
+    },
+    {
+      "id": "engine-restart",
+      "baseline": ["case-evidence-custody", "ingest-active", "response-admitted", "lease-held"],
+      "degraded": ["daemon-offline", "effect-uncertainty-recorded"],
+      "recovered": ["case-evidence-custody", "daemon-restarted", "startup-reconciled", "volumes-intact", "stable-case-refs", "old-lease-fenced", "single-effect-bound", "disputed-state-visible"]
+    },
+    {
+      "id": "interrupted-update",
+      "baseline": ["case-evidence-custody", "pinned-predecessor", "candidate-signature", "untrusted-refused-before-change", "downgrade-refused-before-change"],
+      "degraded": ["journal-interrupted", "migration-interrupted", "rollback-interrupted"],
+      "recovered": ["case-evidence-custody", "healthy-trusted-version", "compatible-data", "m1e-boundaries-verified"]
+    },
+    {
+      "id": "lost-approval-key",
+      "baseline": ["case-evidence-custody", "disposable-clone", "installation-authority", "release-trust"],
+      "degraded": ["approval-unavailable", "invalid-key-denied", "no-new-grant", "collection-fenced", "containment-fenced", "communication-fenced"],
+      "recovered": ["case-evidence-custody", "approved-protected-recovery", "old-generation-fenced", "effects-reconciled", "fresh-preview", "fresh-approval", "output-redacted", "release-trust", "distribution-trust"]
+    },
+    {
+      "id": "expired-credentials",
+      "baseline": ["case-evidence-custody", "scoped-access", "work-queued", "work-in-flight"],
+      "degraded": ["expiry-elapsed", "refusal-or-gap", "uncertain-effects-bounded", "no-old-handle", "no-fallback-authority"],
+      "recovered": ["case-evidence-custody", "revision-advanced", "fresh-scoped-authorization", "old-access-denied", "operator-access"]
+    }
+  ]
+}

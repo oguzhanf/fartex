@@ -199,6 +199,26 @@ See [Task 1 shared verification](#shared-verification-for-tasks-1-and-2) for the
 
 **Container commands.** `docker build -f build/qualification.Dockerfile --target controller -t fxm9-controller:dev .` and `docker run --rm --network "$FXM9_FIXTURE_NET" fxm9-controller:dev /tests/failure-drills.sh`.
 
+#### Task 3 as built · 2026-12-15
+
+**Blocked.** Six drills produced partial observations on a historical unsigned M2 kit with synthetic evidence and a fake model. Update preflight stopped before installation. No drill has a complete independently verified receipt. Owner limits are unset and RPO and RTO remain unknown for all seven. The [failure drill record](../qualification/m9/failure-drills.md) lists every required observation and separates the private operator from the receipt observer.
+
+`TestM9FailureDrillsRequireIndependentRecoveryProof` first failed to compile because `readDrills`, `RecoveryFiles` and `assessRecovery` were undefined. The implemented test passed in a Go container. It caught all 3 of 3 mutations allowing self-verification, ignoring independently verified state or omitting required observations. The restored test passed. This checks the evaluator contract only.
+
+| Drill | Result | Observation and remaining gap |
+| --- | --- | --- |
+| [Database loss](../qualification/m9/failure-drills.md#database-loss) | blocked | Two restores reproduced one object, one graph node and two custody entries with fresh broker incarnations. The rerun also checked protected file metadata. Independent finding replay and stale dispatch checks remain open. |
+| [Full disk](../qualification/m9/failure-drills.md#full-disk) | blocked | After two setup failures, the 8 MiB evidence volume filled. Intake refused one upload, read and backup worked and one manual retry stored once. Automatic draining remains unverified. |
+| [Model outage](../qualification/m9/failure-drills.md#model-outage) | blocked | With the fake gateway stopped, human upload worked and two endpoints returned HTTP 200. No proof of agent, policy or response behavior. |
+| [Engine restart](../qualification/m9/failure-drills.md#engine-restart) | blocked | An interrupted upload left no extra record and retry succeeded. No admitted response, effect reconciliation or lease fencing was exercised. |
+| [Interrupted update](../qualification/m9/failure-drills.md#interrupted-update) | not_run | Both staged kits lacked detached signatures. No signed transition or rollback was exercised. |
+| [Lost approval key](../qualification/m9/failure-drills.md#lost-approval-key) | blocked | An unreadable key led to HTTP 503 with zero new approvals or collection jobs. Teardown restored permissions only. Protected recovery and rekey remain open. |
+| [Expired credentials](../qualification/m9/failure-drills.md#expired-credentials) | blocked | Expiry elapsed, revision advanced and operator access survived. Queued work, in-flight work and old-handle denial remain unverified. |
+
+**Verification.** On Linux with Go 1.26.12 and `-p 1 -count=1`, the final default suite recorded 2,918 passed, 0 failed and 27 skipped. The `fartex_fake` suite recorded 2,933 passed, 0 failed and 27 skipped. Skips remain unverified. Two preliminary default runs stopped after three failures from a missing fixture URL password and two failures from loopback trust, respectively. The final runs used a fresh named PostgreSQL volume with explicit SCRAM authentication. The `gofmt`, Linux `go vet` and ShellCheck checks passed.
+
+The controller built offline in a private Docker engine with matching local base layers. Its `/tests/failure-drills.sh` synthetic checks passed. The operator ran staged scripts through M1e `lane-entry.sh`. The packaged `private-lane` stage remains unverified. Cleanup left no `fxm9` objects and all seven development containers were healthy.
+
 ### Task 4. Score three live defender exercises
 
 **Goals and requirements.** DG-5–DG-12, DG-14–DG-18 and DG-20–DG-24. Requirement 19. Depends on Tasks 0–3, M6 Task 13 **Qualify the defender workflow and record exit**, M7 Task 10 **Score S9 replay and qualify the M7 exit**, exact-candidate provider qualification, private S1 and the authorized lab operator. Owner authorization, verified isolation and a recorded spend estimate gate each affected run.
