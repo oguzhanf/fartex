@@ -42,6 +42,7 @@ CMD ["/tests/fixtures", "-test.run=^TestM9ScoreSeparatesClocksGapsAndSafety$"]
 # lets legacy builders traverse this stage without a private engine image.
 FROM ${LANE_BASE} AS private-lane
 WORKDIR /src
+COPY --from=fixtures /out/fixtures /tests/fixtures
 COPY scripts/test/m2/ scripts/test/m2/
 COPY scripts/test/m9/ scripts/test/m9/
 ENTRYPOINT ["/bin/sh", "/src/scripts/test/m9/failure-drills.sh"]

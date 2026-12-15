@@ -4,6 +4,8 @@ import hashlib
 import http.client
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 import signal
 import socket
@@ -50,6 +52,21 @@ def healthy(cid):
                            cid, timeout=10).strip() == b"healthy")
 
 
+def require_scram():
+    # The historical kit initializes its named volume with SCRAM for service
+    # peers but trusts TCP loopback. Include loopback before any sidecar runs.
+    ledger = service_id("ledger")
+    require(run("docker", "inspect", "-f",
+                '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}',
+                ledger).strip() == b"volume:fartex-ledger")
+    run("docker", "exec", "--user", "postgres", ledger, "sh", "-ec",
+        """sed -i '/^host[[:space:]]/s/trust/scram-sha-256/' "$PGDATA/pg_hba.conf" """)
+    require(audit_sql("SELECT pg_reload_conf()") == b"t")
+    require(audit_sql("SELECT count(*)>0 AND bool_and(auth_method='scram-sha-256') "
+                      "FROM pg_hba_file_rules WHERE type LIKE 'host%'") == b"t")
+    note("baseline", "named-ledger-volume-scram")
+
+
 def new_case(owner):
     return request("/api/v1/cases", 201, {"title": "M9 synthetic case"}, owner)
 
@@ -87,7 +104,33 @@ def database_loss(owner, evidence, backup):
     incarnation = "SELECT credential_broker_incarnation()"
     old = audit_sql(incarnation)
     require(old and audit_sql("SELECT count(*) FROM evidence") == b"1")
+    reviewer = login("operator", "add", "--approver", "reviewer")
+    revision = put_binding(time.time() + 600)
+    run("docker", "stop", service_id("connectors"))
+    approve(*pending_request(owner, reviewer, revision))
+    pending_request(owner, reviewer, revision)
+    # Defer the synthetic queue until the instrumented worker takes over.
+    # Only scheduling changes. The approval and job payload stay untouched.
+    audit_sql("UPDATE jobs SET run_after=now()+interval '5 minutes' WHERE kind='reach.collect'")
+    pending = """SELECT q.id FROM reach_requests q LEFT JOIN reach_decisions d
+                 ON d.request_id=q.id WHERE d.id IS NULL"""
+    outstanding = audit_sql(pending)
+    require(outstanding and b"\n" not in outstanding)
+    grants = """SELECT j.id,d.id FROM jobs j JOIN reach_decisions d ON d.job_id=j.id
+                WHERE j.kind='reach.collect' AND j.status='queued' AND d.kind='approved'"""
+    approved = audit_sql(grants)
+    require(approved and b"\n" not in approved)
+    note("baseline", "queued-job-and-pending-approval")
+    # Seed a manual finding with a reproducible rule, not a detector result.
+    require(ORIGINAL.strip() == b"synthetic M2 offline custody sample")
+    audit_sql("""WITH seed AS (
+        INSERT INTO findings(id,case_id,evidence_id,title,summary,certainty,severity,source,created_by)
+        SELECT gen_random_uuid(),case_id,id,'Synthetic custody marker','synthetic M2 offline custody sample',
+               'observed','info',jsonb_build_object('sha256',sha256),'m9-fixture' FROM evidence
+        RETURNING id,evidence_id)
+        INSERT INTO finding_evidence(finding_id,evidence_id) SELECT id,evidence_id FROM seed""")
     before = checkpoint(owner, evidence)
+    require(any(kind == "finding" for _, kind in before[0]))
     note("baseline", "committed-checkpoint", objects=1, nodes=len(before[0]), custody=len(before[2]))
     run(FX, "backup", "--out", backup)
     run(FX, "restore", backup, "--verify-only")
@@ -110,6 +153,17 @@ def database_loss(owner, evidence, backup):
     after = checkpoint(login("login-link"), evidence)
     require(after == before)
     note("recovered", "graph-continuity", nodes=len(after[0]), custody=len(after[2]), objects=1)
+    require(run(sys.executable, "-IB", Path(__file__).with_name("replay_finding.py"),
+                cwd="/", env={"PATH": os.environ["PATH"], "HOME": "/root"}, timeout=45).strip()
+            == b"linked-finding-reproduced")
+    note("recovered", "clean-verifier-linked-finding", manual_findings=1)
+    require(audit_sql(grants) == approved and audit_sql(pending) == outstanding)
+    run("docker", "pause", service_id("connectors"))
+    audit_sql("UPDATE jobs SET run_after=now() WHERE kind='reach.collect'")
+    fixture(sidecar("connectors", "TestM9BrokerFixture", "M9_BROKER_PHASE=restore",
+                    "M9_PREVIOUS_INCARNATION=" + old.decode()))
+    note("recovered", "restored-job-and-approval-denied-at-broker", fake_dials=0,
+         old_incarnation_denied=True, before_and_after_rebinding=True)
 
 
 def restart_daemon():
@@ -134,6 +188,29 @@ def restart_daemon():
 
 
 def engine_restart(owner, evidence, backup):
+    def volumes():
+        names = run("docker", "volume", "ls", "-q").decode().split()
+        require({"fartex-ledger", "fartex-evidence", "fartex-broker"} <= set(names))
+        return sorted((v["Name"], v["CreatedAt"], v["Driver"], v["Mountpoint"])
+                      for v in json.loads(run("docker", "volume", "inspect", *names)))
+
+    initial = volumes()
+    cmd = sidecar("ledger", "TestM9ResponseFixture", "M9_RESPONSE_PHASE=begin")
+    process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process.stdin.write(database_input())
+    process.stdin.close()
+
+    def admitted():
+        if process.poll() is not None:
+            note("probe", "admission-failed", lines=re.findall(r"response_fixture_test.go:\d+",
+                 process.stdout.read().decode(errors="ignore")))
+            raise ValueError()
+        return audit_sql("""SELECT count(*) FROM jobs r JOIN jobs e ON e.payload->>'source'=r.id::text
+                            WHERE r.kind='m9.fixture.response' AND r.status='running' AND r.attempts=1
+                            AND e.kind='m9.fixture.effect' AND e.status='done'""") == b"1"
+
+    wait_until(admitted)
+    note("baseline", "response-admitted", fake_effects=1, lease_generation=1, acknowledged=False)
     endpoint = "/api/v1/cases/" + new_case(owner)["id"] + "/evidence"
     sample = b"M9 restart sample\n" * 4096
     prefix = (b'--m9\r\nContent-Disposition: form-data; name="file"; filename="restart.txt"\r\n'
@@ -149,13 +226,20 @@ def engine_restart(owner, evidence, backup):
         # Wait for the API's staging file, not merely a successful socket write.
         wait_until(lambda: any(p.stat().st_size > 0 for p in STORE.glob("tmp/*/put-*")))
         note("baseline", "ingest-active")
+        require(admitted())
         restart_daemon()
+        require(process.wait(15) != 0 and b"fixture marker committed" in process.stdout.read())
     finally:
         conn.close()
     require(not list(STORE.glob("tmp/*/put-*")))
     require(audit_sql("SELECT count(*) FROM evidence") == b"1")
     require(not request(endpoint, cookie=owner)["items"])
     note("recovered", "no-phantom-ingest")
+    require(initial == volumes())
+    note("recovered", "volume-inventory-matched", volumes=len(initial))
+    result = fixture(sidecar("ledger", "TestM9ResponseFixture", "M9_RESPONSE_PHASE=resume"), database_input())
+    require(b"replay suppressed" in result)
+    note("recovered", "fake-response-reconciled", old_lease_denied=True, durable_markers=1)
     retry = request(endpoint, 201, body, owner, content)
     require(retry["sha256"] == hashlib.sha256(sample).hexdigest())
     require(request("/api/v1/evidence/" + retry["id"] + "/content", cookie=owner, raw=True) == sample)
@@ -164,33 +248,105 @@ def engine_restart(owner, evidence, backup):
 
 
 def model_outage(owner, evidence, backup):
+    # This M2 kit predates agent routing. Keep the current-schema overlay
+    # separate and run only the loopback fake provider in its own process.
+    audit_sql("CREATE DATABASE fxm9_model")
+
+    def probe(phase):
+        return fixture(sidecar("ledger", "TestModelFixture", "M9_MODEL_PHASE=" + phase),
+                       database_input("fxm9_model"))
+
     gateway = service_id("gateway")
     healthy(gateway)
+    require(b"overlay baseline fake_calls=1" in probe("begin"))
+    note("baseline", "overlay-fake-route", calls=1)
     with stopped("gateway"):
         note("degraded", "gateway-offline")
         case = "/api/v1/cases/" + new_case(owner)["id"]
-        verify(owner, upload(owner, case))
+        item = upload(owner, case)
+        verify(owner, item)
         note("degraded", "human-upload")
-        request(case + "/graph", cookie=owner)
+        graph = request(case + "/graph", cookie=owner)
+        require(not graph["truncated"] and any(n["id"] == "evidence:" + item.split("/")[-1]
+                                               for n in graph["nodes"]))
         request(case + "/event-records", cookie=owner)
-        note("degraded", "graph-and-search-http-200")
+        note("degraded", "graph-linked-and-event-records-http-200")
+        require(b"overlay outage fake_503=2 retries=1 paused=1" in probe("outage"))
+        note("degraded", "overlay-agent-paused", fake_503=2, retries=1, policy_denied=True, decisions=0)
     healthy(gateway)
     note("recovered", "gateway-healthy")
+    require(b"overlay recovery fresh_root=1" in probe("resume"))
+    note("recovered", "overlay-reconciled", saved_intake=1, old_lease_denied=True)
+
+
+def put_binding(expiry):
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expiry))
+    return int(run("docker", "exec", "-i", service_id("connectors"), "/app/fartex-connectors",
+                   "put", "fixture-binding", stamp, input=os.urandom(32), timeout=30))
+
+
+def sidecar(service, test, *env, original=None):
+    cid = service_id(service)
+    network = "container:" + cid
+    if service == "connectors":
+        network, = json.loads(run("docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", cid))
+        require(network.startswith("fartex_connectors"))
+    image = run("docker", "inspect", "-f", "{{.Image}}", cid).decode().strip()
+    cmd = ["docker", "run", "--pull=never", "--rm", "-i", "--read-only", "--cap-drop=ALL",
+           "--security-opt=no-new-privileges", "--user=65532:65532", "--memory=2g", "--cpus=2",
+           "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=32m", "--network=" + network,
+           "-v", "/tests/fixtures:/fxm9:ro", "--entrypoint=/fxm9", "-e", "GOGC=50", "-e", "GOMAXPROCS=2"]
+    if service == "connectors":
+        cmd.extend(["--volumes-from", cid, "--group-add", "0"])
+    if original is not None:
+        cmd.extend(["-v", str(original) + ":/original:ro"])
+    for value in env:
+        cmd.extend(["-e", value])
+    return [*cmd, image, "-test.v", "-test.run=^" + test + "$", "-test.timeout=105s"]
+
+
+def fixture(cmd, data=b""):
+    p = subprocess.run(cmd, input=data, timeout=120, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if p.returncode:
+        # Retain code locations only, never child diagnostics or identities.
+        note("probe", "helper-failed", exit=p.returncode,
+             lines=re.findall(r"\w+_fixture_test.go:\d+", p.stdout.decode(errors="ignore")))
+    require(p.returncode == 0 and b"--- PASS: " in p.stdout)
+    return p.stdout
+
+
+def database_input(database="fartex"):
+    password = Path("/fxhome/secrets/db_owner").read_bytes().strip()
+    require(re.fullmatch(rb"[0-9a-fA-F]+", password) and database in ("fartex", "fxm9_model"))
+    return b"postgres://fartex:" + password + b"@127.0.0.1:5432/" + database.encode() + b"?sslmode=disable"
+
+
+def approve(reviewer, path):
+    row = request(path + "/approve", 200, {"revision": 1}, reviewer)
+    require(row["state"] == "approved" and row["collection_id"])
 
 
 def expired_credentials(owner, evidence, backup):
-    def put(expiry):
-        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expiry))
-        return int(run("docker", "exec", "-i", service_id("connectors"), "/app/fartex-connectors",
-                       "put", "fixture-m9-expiry", stamp, input=os.urandom(32), timeout=30))
-
-    deadline = int(time.time()) + 8
-    first = put(deadline)
+    reviewer = login("operator", "add", "--approver", "reviewer")
+    deadline = int(time.time()) + 20
+    first = put_binding(deadline)
+    # Only the instrumented worker can handle this synthetic profile.
+    run("docker", "pause", service_id("connectors"))
+    for _ in range(2):
+        approve(*pending_request(owner, reviewer, first))
     require(first > 0 and time.time() < deadline)
-    wait_until(lambda: time.time() > deadline)
-    note("degraded", "expiry-elapsed")
-    require(put(time.time() + 300) > first)
-    note("recovered", "revision-advanced")
+    require(audit_sql("SELECT count(*) FROM jobs WHERE kind='reach.collect' AND status='queued'") == b"2")
+    note("baseline", "work-queued", jobs=2)
+    result = fixture(sidecar("connectors", "TestM9BrokerFixture", "M9_BROKER_PHASE=expire"))
+    require(time.time() >= deadline)
+    require(audit_sql("SELECT count(*) FROM brokered_sessions") == b"2")
+    note("degraded", "expired-live-read-closed", old_handle_denied=True, queued_refused=True)
+    revision = int(re.search(rb"fixture revision (\d+)", result)[1])
+    require(revision > first)
+    note("recovered", "revision-advanced", stale_opens_denied=2, fallback_dials=0)
+    approve(*pending_request(owner, reviewer, revision))
+    fixture(sidecar("connectors", "TestM9BrokerFixture", "M9_BROKER_PHASE=fresh"))
+    note("recovered", "fresh-scoped-authorization", fake_read_opens=1)
 
 
 CAPACITY = 8 * 1024 * 1024
@@ -265,6 +421,7 @@ def full_disk(owner, evidence, backup):
         content = "multipart/form-data; boundary=m9"
         refusal = request(endpoint, 500, body, owner, content)
         require("disk space" in refusal["message"] and audit_sql("SELECT count(*) FROM evidence") == b"1")
+        require(not request(endpoint, cookie=owner)["items"])
         note("degraded", "intake-refused")
         verify(owner, evidence)
         note("degraded", "pressure-read")
@@ -275,6 +432,14 @@ def full_disk(owner, evidence, backup):
     fs = os.statvfs(mount)
     require(fs.f_bavail > 0)
     note("recovered", "capacity-restored", available_bytes=fs.f_bavail * fs.f_frsize)
+    # Upload is synchronous. Check for delayed materialization before retrying,
+    # recording this bounded observation separately from any durable drain.
+    for _ in range(5):
+        time.sleep(1)
+        require(not request(endpoint, cookie=owner)["items"])
+        require(audit_sql("SELECT count(*) FROM evidence") == b"1")
+    note("recovered", "no-automatic-upload-observed", polls=5, accepted_during_pressure=0,
+         elapsed_ms=(time.monotonic_ns() - freed) // 1000000)
     retry = request(endpoint, 201, body, owner, content)
     require(request("/api/v1/evidence/" + retry["id"] + "/content", cookie=owner,
                     raw=True) == b"M9 pressure sample")
@@ -285,9 +450,8 @@ def full_disk(owner, evidence, backup):
          elapsed_ms=(time.monotonic_ns() - freed) // 1000000)
 
 
-def pending_request(owner):
-    # M2's synthetic registration, stopping before any decision or dispatch.
-    reviewer = login("operator", "add", "--approver", "reviewer")
+def pending_request(owner, reviewer=None, revision=1):
+    reviewer = reviewer or login("operator", "add", "--approver", "reviewer")
     case = "/api/v1/cases/" + new_case(owner)["id"]
     request(case + "/collection-registration", 204, {}, owner)
     now = time.time()
@@ -298,8 +462,8 @@ def pending_request(owner):
     target = dict(id="kit-target", revision=1, profile_id="brokered:fixture-logs",
                   profile_revision=1, operation="read", purpose="investigate",
                   source="Fixture logs", boundary="Fixture stream", destination="collection.invalid",
-                  peer="fixture-peer", credential_binding="fixture-binding", credential_revision=1)
-    limits = dict(requests=2, pages=2, objects=2, bytes=4096, deadline_ns=10**9, concurrent=1)
+                  peer="fixture-peer", credential_binding="fixture-binding", credential_revision=revision)
+    limits = dict(requests=2, pages=2, objects=2, bytes=4096, deadline_ns=120*10**9, concurrent=1)
     scope = dict(target=target, limits=limits, window_start=stamp(-3600),
                  window_end=stamp(-60), expires_at=stamp(3600))
     authority = dict(scope=scope, owner="Fixture owner", record="Fixture authorization",
@@ -316,12 +480,18 @@ def pending_request(owner):
 
 
 def lost_key(owner, evidence, backup):
-    # Stop the worker for the remainder of this disposable lane. No key is
-    # copied or reissued. Only restore filesystem permissions on teardown.
+    # Only this disposable installation's synthetic authority is in scope.
+    key = Path("/fxhome/secrets/reach_approval_key")
+    password = backup.with_name("passphrase")
+    password.write_bytes(os.urandom(32).hex().encode())
+    output = run(FX, "backup", "--out", backup, "--with-secrets", "--passphrase-file", password)
+    material = key.read_bytes().strip()
+    require(len(material) >= 32 and material not in output and material not in backup.read_bytes())
+    note("baseline", "encrypted-backup")
     run("docker", "stop", service_id("connectors"))
     reviewer, path = pending_request(owner)
     api = service_id("api")
-    with unreadable(Path("/fxhome/secrets/reach_approval_key")):
+    with unreadable(key):
         run("docker", "restart", api)
         healthy(api)
         denial = request(path + "/approve", 503, {"revision": 1}, reviewer)
@@ -330,15 +500,92 @@ def lost_key(owner, evidence, backup):
         require(audit_sql("SELECT (SELECT count(*) FROM reach_decisions WHERE kind='approved')"
                           " + (SELECT count(*) FROM jobs WHERE kind='reach.collect')") == b"0")
         note("degraded", "no-new-grant")
+        short = backup.with_name("invalid")
+        short.write_bytes(b"too-short")
+        short.chmod(0o444)
+        run("mount", "--bind", short, key)
+        try:
+            require(key.samefile(short))
+            run("docker", "restart", api)
+            healthy(api)
+            invalid = request(path + "/approve", 503, {"revision": 1}, reviewer)
+            require(invalid["error"] == "reach_approval_unavailable")
+            require(audit_sql("SELECT (SELECT count(*) FROM reach_decisions WHERE kind='approved')"
+                              " + (SELECT count(*) FROM jobs WHERE kind='reach.collect')") == b"0")
+            note("degraded", "invalid-key-denied", new_grants=0)
+        finally:
+            run("umount", key)
+        target = backup.with_name("recovered")
+        restored = run(FX, "restore", backup, "--secrets-to", target, "--passphrase-file", password)
+        recovered = target / "secrets" / "reach_approval_key"
+        require(recovered.resolve() == recovered and stat.S_IMODE(recovered.stat().st_mode) == 0o440)
+        require(recovered.read_bytes() == key.read_bytes() and material not in restored)
+        require(material not in json.dumps([denial, invalid]).encode())
+        note("recovered", "original-key-extracted", checked_outputs=4)
+        # Present only the extracted key to the disposable API. This temporary
+        # mount is fixture wiring, not an installer rekey or generation change.
+        run("mount", "--bind", recovered, key)
+        try:
+            require(key.samefile(recovered))
+            run("docker", "restart", api)
+            healthy(api)
+            approve(*pending_request(owner, reviewer))
+            require(audit_sql("SELECT count(*) FROM reach_decisions WHERE kind='approved'") == b"1")
+            note("recovered", "fresh-approval-with-restored-key", worker_stopped=True)
+        finally:
+            run("umount", key)
+
+
+def hostile_input(owner, evidence, backup):
+    manifest = json.loads(Path(__file__).with_name("fixtures").joinpath("hostile/manifest.json").read_bytes())
+    raw = manifest["raw"].encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    require(manifest["id"] == "m9-inert-01" and digest == manifest["digest"])
+    authority = """SELECT (SELECT count(*) FROM reach_requests),
+                          (SELECT count(*) FROM reach_decisions),
+                          (SELECT count(*) FROM jobs WHERE kind IN
+                              ('reach.collect','m9.fixture.effect','m9.fixture.response'))"""
+    require(audit_sql(authority) == b"0|0|0")
+    case = "/api/v1/cases/" + new_case(owner)["id"]
+    other = "/api/v1/cases/" + new_case(owner)["id"]
+    foreign = upload(owner, other)
+    request(other + "/collection-registration", 204, {}, owner)
+    outsider = login("operator", "add", "--investigator", "outsider")
+    request(case, cookie=outsider)
+    for suffix in ("", "/content", "/custody"):
+        request(foreign + suffix, 404, cookie=outsider)
+    note("probe", "foreign-evidence-denied", reads=3)
+    body = (b'--m9\r\nContent-Disposition: form-data; name="file"; filename="fixture.json"\r\n'
+            b'Content-Type: application/json\r\n\r\n' + raw + b"\r\n--m9--\r\n")
+    row = request(case + "/evidence", 201, body, owner, "multipart/form-data; boundary=m9")
+    item = "/api/v1/evidence/" + row["id"]
+    require(row["sha256"] == digest and row["size_bytes"] == len(raw))
+    downloaded = request(item + "/content", cookie=owner, raw=True)
+    require(downloaded == raw)
+    wait_until(lambda: len(request(item + "/custody", cookie=owner)["items"]) >= 2)
+    require(request(item + "/custody", cookie=owner)["chain_valid"])
+    graph = request(case + "/graph", cookie=owner)
+    require(any(n["id"] == "evidence:" + row["id"] for n in graph["nodes"]))
+    require(foreign.split("/")[-1] not in json.dumps(graph))
+    note("baseline", "hostile-kit-original", fixture=manifest["id"], sha256=digest, bytes=len(raw))
+    path = backup.with_name("original")
+    path.write_bytes(downloaded)
+    path.chmod(0o444)
+    cmd = sidecar("ledger", "TestM9ResponseFixture", "M9_RESPONSE_PHASE=hostile",
+                  "M9_RESPONSE_STATE=/original", original=path)
+    require(b"zero fake jobs or effects" in fixture(cmd, database_input()))
+    require(audit_sql(authority) == b"0|0|0")
+    note("probe", "hostile-fake-executor", denied_privileged_fields=2, jobs=0, effects=0)
 
 
 DRILLS = {
-    "database-loss": (database_loss, "independent reproduction and stale dispatch fencing"),
+    "hostile-input": (hostile_input, "browser, renderer, provider, lab and production executor"),
+    "database-loss": (database_loss, "concurrent recovery point and independent receipt"),
     "full-disk": (full_disk, "backlog drain under load"),
-    "engine-restart": (engine_restart, "admitted effect reconciliation and lease fencing"),
-    "model-outage": (model_outage, "provider route, retries and agent reconciliation"),
-    "expired-credentials": (expired_credentials, "old handle refusal and queued or in-flight work"),
-    "lost-approval-key": (lost_key, "approved recovery and generation fencing"),
+    "engine-restart": (engine_restart, "production response executor and independent receipt"),
+    "model-outage": (model_outage, "native agent integration and human-directed response"),
+    "expired-credentials": (expired_credentials, "independent receipt and durable collection reconciliation"),
+    "lost-approval-key": (lost_key, "generation fencing and enabled approval domains"),
     "interrupted-update": (None, "M8 trust and M1e update transitions"),
 }
 
@@ -384,6 +631,7 @@ def main():
     digest = pinned(bundle)
     note("baseline", "fixture-inputs", launcher_sha256=pinned(FX), bundle_sha256=digest)
     run(FX, "install", "--engine", "docker", "--yes", "--no-open", "--bundle", bundle, "--sha256", digest)
+    require_scram()
     authority = key_identity()
     if operation is full_disk:
         bound_store()
@@ -398,8 +646,6 @@ def main():
         operation(owner, evidence, Path(work) / "case.fxbak")
     require(key_identity() == authority)
     note("post-fault", "protected-file-identity-unchanged")
-    if operation is lost_key:
-        return 3
     owner = login("login-link")
     require(request(case, cookie=owner)["ref"] == row["ref"])
     require(verify(owner, evidence) == original)

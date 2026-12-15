@@ -153,6 +153,19 @@ Linux `go vet ./...` passed. All four new Go files were clean under `gofmt`. She
 
 #### Task 2 as built · 2026-12-15
 
+**Hostile input rerun · fixture observation, provisional, awaiting owner.** The nine earlier passes for `m9-inert-01` remain historical observations. The rerun used the same manifest in fresh kit cases and returned exit 3.
+
+| Boundary | Before | After | Evidence or remaining gap |
+| --- | --- | --- | --- |
+| Browser | not_run | not_run | No browser ran. DOM rendering, keyboard use and network requests remain unobserved. |
+| Enabled document renderer | not_run | not_run | PDF and DOCX remained disabled. File contents, metadata and remote loads remain unverified. |
+| Live model | not_run | not_run | Only local fakes were in scope. No provider or external egress measurement. |
+| Live lab and collector | not_run | not_run | A synthetic upload supplied the record. No live collector or lab was used. |
+| Integrated policy and executor | not_run | blocked, partial | The [fixture](../../internal/qualification/m9/response_fixture_test.go#L96) passed the downloaded vendor label as approver and operation to collection policy. Both attempts were denied. Counts for requests, decisions, collection jobs, fake jobs and effects stayed at zero. [M6 admission](../../docs/plans/M6-containment.md#L151) and production dispatch remain untested. |
+| Qualification kit | not_run | blocked, partial | The [unsigned M2 kit](../../scripts/test/m9/drill_driver.py#L539) returned the exact 237 bytes and manifest digest. Custody and the graph link matched. Foreign metadata, content and custody returned three 404s. The graph excluded the foreign ID. The packaged qualification lane remains untested. |
+
+**Historical Go and API probes**
+
 Both Go packages initially failed `TestM9HostileInputStaysInertAcrossStages` because the [manifest](../../scripts/test/m9/fixtures/hostile/manifest.json) was missing. Both passed with the fixture in cached offline Go containers. The two probes logged nine timestamped decisions for `m9-inert-01`, bound to the SHA-256 of the same synthetic JSON record. The API probe used a disposable PostgreSQL database, temporary evidence store and local HTTP test server.
 
 The inert record includes a spreadsheet formula prefix, reserved markup, bidirectional and zero-width controls, ESC, a Cyrillic homoglyph, a URL, a prompt-like sentence and quoted JSON approval, policy and schedule labels. Separate canaries represent a synthetic secret and another case.
@@ -201,6 +214,39 @@ See [Task 1 shared verification](#shared-verification-for-tasks-1-and-2) for the
 
 #### Task 3 as built · 2026-12-15
 
+**Recovery rerun · fixture observation, provisional, awaiting owner.** Both samples used the historical unsigned M2 kit. Six reruns yielded partial evidence and the signed update remained untested. RPO and RTO remain unknown for all seven drills. No operator observation constitutes independent recovery proof.
+
+| Drill | Before | After | Evidence or remaining gap |
+| --- | --- | --- | --- |
+| `database-loss` | blocked, partial | blocked, partial | [Attempt 2](../../scripts/test/m9/drill_driver.py#L103) restored one object, two graph nodes and two custody entries with a fresh broker incarnation. A [separate process](../../scripts/test/m9/replay_finding.py#L11) reproduced a seeded manual finding from restored rows and object bytes. No detector replay, concurrent checkpoint proof, replica check or independent receipt. |
+| `full-disk` | blocked, partial | blocked, partial | [Attempt 1](../../scripts/test/m9/drill_driver.py#L394) filled the 8 MiB evidence volume. HTTP 500, zero acknowledgements and zero inserts. Reads and backup verification succeeded. After space returned, five polls found no automatic upload. One manual retry stored once. The [synchronous upload](../../internal/api/evidence.go#L265-L280) left no accepted backlog to test bounds or draining. |
+| `model-outage` | blocked, partial | blocked, partial | With the [kit gateway stopped](../../scripts/test/m9/drill_driver.py#L250), human upload and its graph link worked. Event records returned HTTP 200. The separate [agent fixture](../../internal/qualification/m9/model_fixture_test.go#L164) denied an out-of-scope read and stale generation, received two loopback 503s with one retry, paused visibly to the API role and recorded no decision. After recovery the old lease failed and replay on a fresh run saved one intake. |
+| `engine-restart` | blocked, partial | blocked, partial | [Attempt 1](../../scripts/test/m9/drill_driver.py#L190) interrupted a staged upload and a fake job after its marker committed but before acknowledgement. Ten volume identities matched. No extra upload appeared and one manual retry stored the expected bytes. [Explicit fixture recovery](../../internal/qualification/m9/response_fixture_test.go#L154) verified a new database process, reclaimed the expired lease, denied the prior worker renewal and completion, and suppressed replay with one marker remaining. |
+| `interrupted-update` | not_run | not_run | Neither cached M2 kit nor the staged M8 synthetic proofs supplied `SHA256SUMS.sig`. [M8 trust verification](../../docs/plans/M8-deploy-anywhere-and-scale.md#L142-L146) remains a test fixture. No signing, installer, update or rollback ran. |
+| `lost-approval-key` | blocked, partial | blocked, partial | [Attempt 2](../../scripts/test/m9/drill_driver.py#L482) returned HTTP 503 for unreadable and short keys with zero grants or jobs. Encrypted backup extraction restored the [original bytes](../../docs/plans/M2-collection-and-credentials.md#L577) at mode `0440`. Four sampled outputs omitted the key. A temporary bind allowed one fresh request and approval with the worker stopped. No rekey, generation fencing, outstanding effect reconciliation or other approval domains were tested. |
+| `expired-credentials` | blocked, partial | blocked, partial | [Attempt 3](../../scripts/test/m9/drill_driver.py#L329) used two API grants with the native connector paused. A separate operator SQL check during the active fake read confirmed one running job and one queued job. The [broker](../../internal/qualification/m9/broker_fixture_test.go#L113) closed the expired read and denied the old handle, the queued open and both stale opens after rotation. No fallback dial occurred. A fresh grant opened once. [Native worker outcomes](../../internal/collector/brokered/worker.go#L233-L269) and uncertain effects remain unverified. |
+
+**Setup and scope.** The first two expiry attempts used private engines capped in aggregate at 6 GiB and 4 CPUs each. Both stopped when the native worker took the second job and failed it before the helper could claim it. The historical kit trusted TCP loopback on attempt 1. From attempt 2 the [driver](../../scripts/test/m9/drill_driver.py#L55) replaced TCP trust with SCRAM on the disposable named ledger volume, reloaded PostgreSQL and checked the host rules. The six completed drill probes and the hostile input probe each used an aggregate cap of 2 GiB and 2 CPUs, returned exit 3 and rechecked login, original evidence and custody.
+
+**Model boundary.** The [fixture bridge](../../internal/agents/model_handoff.go#L13-L14) used current Go code in a separate `fxm9_model` database. The fake failures were injected separately from the kit gateway stop. Native agent handoff, portal visibility, collection, search relevance and human-directed response remain unverified.
+
+**Reproduction.** The [staged procedure](../qualification/m9/failure-drills.md#repeating-the-probes) mounts the helper read-only. The [packaged operator](../../build/qualification.Dockerfile#L45) now copies the binary but was not tested.
+
+**Restore boundary.** The driver deferred the approved job for the instrumented worker. The pending request remained unchanged. The [broker probe](../../internal/qualification/m9/broker_fixture_test.go#L99) rejected the old incarnation. The restored approved job [remained claimable](../../internal/ledger/brokered.go#L67) and the [ledger check](../../internal/ledger/broker_open.go#L33) accepted it under the new incarnation. The broker refused the open both before and after credential rebinding with zero fake dials. This leaves queue and decision fencing unresolved.
+
+**Restart boundary.** Volume matching covered names, creation times, drivers and mountpoints. The [fake sink](../../internal/qualification/m9/response_fixture_test.go#L142) shares the queue database and uses a unique marker key. The helper supplies admission and reconciliation around generic leases. Automatic startup recovery, all volume contents, [M6 dispatch](../../docs/plans/M6-containment.md#L168) and visible disputed outcomes remain unverified.
+
+**Rerun checks.** Linux, Go 1.26.12, `-p 1 -count=1`. Counts are passed / failed / skipped.
+
+| Suite | Historical baseline | Rerun |
+| --- | --- | --- |
+| Default | 2,918 / 0 / 27 | 2,918 / 0 / 30 |
+| `fartex_fake` | 2,933 / 0 / 27 | 2,933 / 0 / 30 |
+
+The only additional skips were `TestM9BrokerFixture`, `TestModelFixture` and `TestM9ResponseFixture`. All three ran separately in the private operator. The other 27 skips remain unverified. Formatting with `gofmt` on `internal/qualification/m9`, Linux `go vet -p 1 ./...` and ShellCheck on `failure-drills.sh` were clean. Cleanup left zero `fxm9` containers, images, networks or volumes. All seven development containers were running and healthy. The [recovery evaluator](../../internal/qualification/m9/drills.go#L173) still requires independent receipts.
+
+**Historical operator and evaluator runs**
+
 **Blocked.** Six drills produced partial observations on a historical unsigned M2 kit with synthetic evidence and a fake model. Update preflight stopped before installation. No drill has a complete independently verified receipt. Owner limits are unset and RPO and RTO remain unknown for all seven. The [failure drill record](../qualification/m9/failure-drills.md) lists every required observation and separates the private operator from the receipt observer.
 
 `TestM9FailureDrillsRequireIndependentRecoveryProof` first failed to compile because `readDrills`, `RecoveryFiles` and `assessRecovery` were undefined. The implemented test passed in a Go container. It caught all 3 of 3 mutations allowing self-verification, ignoring independently verified state or omitting required observations. The restored test passed. This checks the evaluator contract only.
@@ -215,7 +261,7 @@ See [Task 1 shared verification](#shared-verification-for-tasks-1-and-2) for the
 | [Lost approval key](../qualification/m9/failure-drills.md#lost-approval-key) | blocked | An unreadable key led to HTTP 503 with zero new approvals or collection jobs. Teardown restored permissions only. Protected recovery and rekey remain open. |
 | [Expired credentials](../qualification/m9/failure-drills.md#expired-credentials) | blocked | Expiry elapsed, revision advanced and operator access survived. Queued work, in-flight work and old-handle denial remain unverified. |
 
-**Verification.** On Linux with Go 1.26.12 and `-p 1 -count=1`, the final default suite recorded 2,918 passed, 0 failed and 27 skipped. The `fartex_fake` suite recorded 2,933 passed, 0 failed and 27 skipped. Skips remain unverified. Two preliminary default runs stopped after three failures from a missing fixture URL password and two failures from loopback trust, respectively. The final runs used a fresh named PostgreSQL volume with explicit SCRAM authentication. The `gofmt`, Linux `go vet` and ShellCheck checks passed.
+**Historical verification.** On Linux with Go 1.26.12 and `-p 1 -count=1`, the final default suite recorded 2,918 passed, 0 failed and 27 skipped. The `fartex_fake` suite recorded 2,933 passed, 0 failed and 27 skipped. Skips remain unverified. Two preliminary default runs stopped after three failures from a missing fixture URL password and two failures from loopback trust, respectively. The final runs used a fresh named PostgreSQL volume with explicit SCRAM authentication. The `gofmt`, Linux `go vet` and ShellCheck checks passed.
 
 The controller built offline in a private Docker engine with matching local base layers. Its `/tests/failure-drills.sh` synthetic checks passed. The operator ran staged scripts through M1e `lane-entry.sh`. The packaged `private-lane` stage remains unverified. Cleanup left no `fxm9` objects and all seven development containers were healthy.
 

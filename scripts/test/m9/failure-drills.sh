@@ -16,7 +16,7 @@ if [ "$#" = 0 ]; then
 fi
 [ "$#" = 1 ] || refuse
 case "$1" in
-    database-loss|full-disk|model-outage|engine-restart|interrupted-update|lost-approval-key|expired-credentials) ;;
+    database-loss|full-disk|model-outage|engine-restart|interrupted-update|lost-approval-key|expired-credentials|hostile-input) ;;
     *) refuse ;;
 esac
 [ -f /.dockerenv ] && [ -f /usr/local/share/fartex-m1e-test-lane ] &&
