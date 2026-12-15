@@ -248,6 +248,14 @@ func CompareOutbriefs(executive, medium, extreme ProductView) error
 
 **Container command.** `docker run --rm --network none fxm7-db:dev go test ./internal/briefs -count=1 -run '^TestM7Projection'`
 
+**As-built (provisional, awaiting owner).** The five products share a reviewed record and cutoff. `Project` selects fixed topic codes by product and audience allowlist, removes locators and renders inert display text with `internal/safetext`. The portal DTO and UTF-8 draft retain claim and support identities, qualifiers, bounded times and visible gaps. `DraftPlain` requires an unchanged in-memory projection. Reproject stored data before rendering. Scheduled drafts use a supplied delta and next due time. `DraftCandidates` preserves private stage inputs from typed fixtures. No schema or grant changes.
+
+All five projection tests failed against stubs and then passed with 0 failures and 0 skips. Seven isolated mutations were caught. `TestM7ProjectionFiveProducts` caught a wall-clock cutoff, unsorted recipients and blank qualifiers. `TestM7ProjectionOutbriefParity` caught skipped impact comparison, missing medium-to-extreme comparison, a renamed gap label and a suppressed gap message. The unchanged sources passed again.
+
+Linux Go 1.26.12 with PostgreSQL 17.12 recorded 2,735 passed, 0 failed and 27 skipped by default and 2,750 passed, 0 failed and 27 skipped with `fartex_fake`, including subtests. All 12 M7 tests and subtests passed in each. The 27th skip, `TestRunnableScriptsHaveExecutableIndexMode`, lacked a Git index in the source export and passed separately in both configurations with a read-only index. The other 26 fixture and infrastructure skips remain open. Linux vet and gofmt on the three Go files passed.
+
+Task 0, live M6 adapters and topic mapping, model drafting, release staging and entitlement rechecks, issued-baseline verification, portal integration, PDF, DOCX and live qualification remain open. No new dependencies. Auto-release is off, with no active schedule or delivery channel.
+
 ### Task 3. Offer a bounded draft-only gateway path
 
 **Goals and requirements.** DG-20, DG-21 and requirements 13–15. Depends on Tasks 1–2, M5 Tasks 1 **Enforce durable case and run budgets**, 2 **Project typed case facts and fence read tools**, 7A **Route attempts and hand off provider failures**, 7B **Replay recorded investigations without provider calls** and 8 **Gate each role on recorded provider qualification**. Fixture proof requires no lab/model/owner. Live enablement requires an owner-approved route and separately qualified live model.
