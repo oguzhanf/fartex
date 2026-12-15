@@ -205,7 +205,7 @@ Compile vetted YAML with the existing `go.yaml.in/yaml/v4` pin during pack prepa
 
 - [ ] `analysisPagination.test.ts` verifies stale filter/case replies cannot overwrite current rows, cursor cancellation restores focus, and committed SSE invalidation refreshes only affected state.
 - [ ] `analysisChronology.test.ts` verifies explicit zone, overlap across cursor pages, unknown time, DST fixtures and out-of-order arrivals. Use accessible text cues and semantic severity/state color, no decorative motion.
-- [ ] `analysis.browser.mjs` times user input to responsive paint (100 ms), common request to presented result (1 s) and committed finding to paint (2 s), checks state changes, density at 13-inch viewport, and evidence pivot, and confirms a stalled search leaves case and portal controls usable. Log individual timings along with p50/p95 and the worst observed value in the tested workload.
+- [x] `analysis.browser.mjs` times user input to responsive paint (100 ms), common request to presented result (1 s) and committed finding to paint (2 s), checks state changes, density at 13-inch viewport, and evidence pivot, and confirms a stalled search leaves case and portal controls usable. Log individual timings along with p50/p95 and the worst observed value in the tested workload. See Gate C in the [synthetic browser rerun](#as-built--synthetic-browser-rerun-15-december-2026) for the fixture samples and percentiles.
 
 **Container commands.** `docker run --rm fxm3-portal:dev npm test -- analysisPagination analysisChronology` and `docker run --rm --network "$FXM3_NET" -e FXM3_PORTAL_URL fxm3-browser:dev node /tests/analysis.browser.mjs`. Build `fxm3-portal:dev` from the `portal` stage of `build/api.Dockerfile` using the reviewed future implementation snapshot.
 
@@ -229,6 +229,8 @@ Compile vetted YAML with the existing `go.yaml.in/yaml/v4` pin during pack prepa
 
 - [ ] `TestM3ExitReconciliation` requires an independent ground-truth record for each required source and matches parser outcomes, Lake presence, search and chronological display, source locators and hashes. Catch unexplained missing sensors/events, duplicates and mislabeled temporal precedence.
 - [ ] `TestM3ExitRejectsReplayAsLive` fails if the receipt is missing, names a different case or fixture mode, lacks valid scope attestation or has stale isolation. Keep isolated qualification reports and distinguish an exercise stimulus receipt from any detector assertion.
+
+**Known gap (2026-12-16).** Despite the separate Gate C timings, [receipt.mjs:50–55](../../scripts/test/m3/receipt.mjs#L50-L55) hardcodes `skip` for `hostileBrowser`, `chronologyBrowser`, `paintTimings` and `arm64`. The controller reports `incomplete` and `milestone: false`.
 
 **Container commands.** `docker run --rm fxm3-testdb:dev go test ./internal/analysis/m3exit -count=1 -run '^TestM3Exit'` and `sh scripts/test/m3-exit.sh synthetic` in the disposable test controller before attempting the owner-authorized `live` lane.
 
@@ -552,7 +554,8 @@ The tests-first run failed to collect the two suites because the new API and pro
 
 - [x] `analysisPagination.test.ts` passed 14 tests.
 - [x] `analysisChronology.test.ts` passed 11 tests.
-- [ ] `analysis.browser.mjs` was outside the authorized file scope. Browser execution was unavailable, so visual, end-to-end evidence pivot and latency qualification remain open.
+- [ ] Complete visual and latency qualification. The original run excluded `analysis.browser.mjs`.
+  2026-12-16: fixture part passed (see As-built); still open: full visual and latency qualification. Gate C verified the evidence pivot and all three timing targets. Gate D captured 16/16 eligible views across both themes. [The harness](../../scripts/test/browser/run.mjs#L195-L196) skipped Investigator for lack of fixture runs and notes, and Agents and Briefs for lack of routes.
 
 Each mutation failed its named test and was restored in the private container copy.
 
