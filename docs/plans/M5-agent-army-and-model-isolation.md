@@ -179,6 +179,16 @@ The paired canary test uses a keyless loopback HTTP recorder and the compatible 
 
 **Container command.** `docker run --rm --network none fxm5-db:dev go test ./internal/gateway/anthropic ./cmd/fartex-gateway -count=1 -p 1 -run '^TestM5ClaudeWire'`
 
+**As-built · provisional, awaiting owner.** The three named tests first failed to compile without fixture configuration. With declarations alone each failed because the legacy constructor required a credential file. The final Linux Go 1.26.12 run passed **25 / 0 / 0** including subtests. Independent review identified rounding of fractional usage and block indexes. Both added cases failed before exact integer decoding and passed afterward. Each named test caught 3 of 3 distinct mutations, 9 of 9 total, repeated after review.
+
+| TestM5ClaudeWire suffix | Mutations caught |
+|---|---|
+| ModelMatrix | Changed Sonnet default effort to low, removed the output clamp, changed the version header |
+| StructuredAndCache | Disabled strict tools, ignored the static system match, bypassed final schema validation |
+| StreamTerminal | Replaced the result ID, skipped the prefix digest comparison, accepted a different served model |
+
+The keyless recorder measured SDK v1.84.0 sending `2023-06-01` by default and `2026-10-21` with an explicit override. The new Messages path uses standard library HTTP and only accepts literal loopback fixtures. The provider file cannot select it. Static cache markers require an exact system and tool match. Up to 64 opaque continuation handles per fixture instance expire after ten minutes. The two adapters share a closed, all-required schema subset and reject unsupported keywords. No dependency, SDK pin or database change. WIF is unavailable and cannot select file authentication. S3, S11, the M5 decisions, SDK selection, live identity, cache eligibility, retention, spend, mappings, qualification and lab checks remain open. See Task 4 for combined suites.
+
 ### Task 4. Extend the hosted and self-hosted compatible adapter
 
 **Depends on.** Task 3, then can run alongside Task 6. No key or lab. **Coverage.** DG-22, DG-24 · requirements 4, 26 · Review Focus 4, 7.
@@ -191,6 +201,20 @@ The paired canary test uses a keyless loopback HTTP recorder and the compatible 
 - [ ] Translate only Chat Completions profiles. Require canonical JSON objects, stable unambiguous tool IDs and strict local schema validation. Record a known capability gap even if the remote endpoint returns HTTP success. Verify configured transport identity and destination on connection. Allow a private local inference route only with an explicit egress policy and authenticated or isolated transport. Never forward credentials across route changes. Give missing counts an independently qualified conservative upper bound or deny the live role.
 
 **Container command.** `docker run --rm --network none fxm5-db:dev go test ./internal/gateway/openaicompat ./cmd/fartex-gateway -count=1 -p 1 -run '^TestM5CompatibleWire'`
+
+**As-built · provisional, awaiting owner.** Missing FixtureProfile prevented compilation first. With declarations alone RoundTrip failed on request shape and usage, FailClosed returned dispatchable invalid calls and Egress accepted mismatched destinations. After resolving a name collision the three tests passed 31 checks. Independent review added four failing cases for missing output capabilities, supplementary usage details and two ignored schemas. All passed after correction. Final targeted result **35 / 0 / 0** including subtests. Each named test caught 3 of 3 distinct mutations, 9 of 9 total, repeated after review.
+
+| TestM5CompatibleWire suffix | Mutations caught |
+|---|---|
+| RoundTrip | Disabled strict functions, requested storage, replaced the tool result ID |
+| FailClosed | Allowed reused IDs, accepted a stream without DONE, bypassed the final schema check |
+| Egress | Ignored endpoint mismatch, dropped weights from identity, allowed the insecure HTTP override |
+
+Synthetic Chat Completions profiles use a pinned TLS loopback peer or explicitly isolated keyless loopback HTTP with server, weight, quantization, template and parser revisions. The transport checks the actual socket and rejects redirects. The fixture accepts one choice and single-line SSE data records. Strict schema failures have a distinct sanitized error. Missing counts deny completion. No live configuration selects these profiles.
+
+Combined Linux Go 1.26.12 suites for Tasks 3 and 4 finished at **2,627 passed / 0 failed / 26 skipped** default and **2,641 / 0 / 26** with `fartex_fake`. Each added 60 passes and skipped the same 26 checks, none M5. The initial passwordless disposable database failed three migration command tests. Those incomplete runs were stopped and both suites rerun with authenticated PostgreSQL 17.12. gofmt and Linux vet passed. No schema change required separate role, upgrade or dump/restore checks. All fxm5 resources were removed and seven dev containers remained running.
+
+The skipped checks, real transport and provider behavior, route qualification, actual self-hosted revisions, counting bounds, live authentication, retention, spend, mappings and lab acceptance remain unverified. S3, S11 and the M5 decisions remain open. Live role admission stays disabled.
 
 ### Task 5. Define versioned incident-response playbooks
 

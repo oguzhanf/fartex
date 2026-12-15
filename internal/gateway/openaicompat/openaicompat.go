@@ -44,6 +44,7 @@ var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
 // Config holds the adapter settings. Only the path of the credential file is
 // given here, never the credential.
 type Config struct {
+	Fixture *FixtureProfile `json:"-"`
 	// CredentialFile is optional: some local servers need no key.
 	CredentialFile string
 	// BaseURL is the API root, for example https://api.example.com/v1.
@@ -59,15 +60,27 @@ type Config struct {
 	MaxResponseBytes int64
 }
 
+// FixtureProfile describes a synthetic loopback peer only. It is deliberately
+// absent from gateway configuration files and never takes a credential.
+type FixtureProfile struct {
+	Endpoint                                        string
+	Capabilities                                    gateway.RouteCapabilities
+	CertificateDER                                  []byte
+	IsolatedLocal                                   bool
+	Server, Weights, Quantization, Template, Parser string
+}
+
 // Provider is the OpenAI-compatible adapter.
 type Provider struct {
-	client      *http.Client
-	baseURL     string
-	model       string
-	key         string
-	tokensField string
-	timeout     time.Duration
-	identity    gateway.ProviderIdentity
+	fixture       *gateway.RouteCapabilities
+	responseLimit int64
+	client        *http.Client
+	baseURL       string
+	model         string
+	key           string
+	tokensField   string
+	timeout       time.Duration
+	identity      gateway.ProviderIdentity
 }
 
 var (
@@ -78,6 +91,9 @@ var (
 
 // New reads the credential file, if one is configured, and builds the client.
 func New(cfg Config) (*Provider, error) {
+	if cfg.Fixture != nil && (cfg.CredentialFile != "" || cfg.AllowInsecureHTTP) {
+		return nil, errors.New("Fixture routes require keyless, restricted transport.")
+	}
 	var key string
 	if cfg.CredentialFile != "" {
 		var err error
@@ -111,7 +127,7 @@ func New(cfg Config) (*Provider, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxResponseBytes
 	}
-	return &Provider{
+	p := &Provider{
 		client:      gateway.NewHTTPClient(gateway.HTTPClientOptions{MaxResponseBytes: maxBytes}),
 		baseURL:     base.String(),
 		model:       cfg.Model,
@@ -120,7 +136,13 @@ func New(cfg Config) (*Provider, error) {
 		timeout:     timeout,
 		identity: gateway.NewProviderIdentity(Family, base.String(), cfg.Model,
 			"max_tokens_field="+tokensField, fmt.Sprintf("allow_insecure_http=%t", cfg.AllowInsecureHTTP)),
-	}, nil
+	}
+	if cfg.Fixture != nil {
+		if err := p.bindFixture(*cfg.Fixture, maxBytes); err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
 }
 
 func (*Provider) Name() string { return Family }
@@ -145,7 +167,7 @@ func (p *Provider) Probe(ctx context.Context) error {
 }
 
 func (p *Provider) deadline(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, ok := ctx.Deadline(); ok {
+	if _, ok := ctx.Deadline(); ok && p.fixture == nil {
 		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, p.timeout)
@@ -163,6 +185,9 @@ func (p *Provider) do(ctx context.Context, method, path string, body []byte) ([]
 		return nil, nil, gateway.ErrBadRequest{Message: "The provider request could not be built."}
 	}
 	request.Header.Set("Accept", "application/json")
+	if p.fixture != nil && p.fixture.Streaming && body != nil {
+		request.Header.Set("Accept", "text/event-stream")
+	}
 	request.Header.Set("User-Agent", "fartex-gateway")
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
@@ -178,7 +203,20 @@ func (p *Provider) do(ctx context.Context, method, path string, body []byte) ([]
 	if response.StatusCode != http.StatusOK {
 		detail, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
 		retryAfter := gateway.ParseRetryAfter(response.Header.Get("Retry-After"), time.Now())
+		if p.fixture != nil {
+			return nil, nil, gateway.ErrorForStatus(response.StatusCode, retryAfter, "", nil)
+		}
 		return nil, nil, gateway.ErrorForStatus(response.StatusCode, retryAfter, errorMessage(detail), p.Secrets())
+	}
+	if p.fixture != nil {
+		data, err := io.ReadAll(io.LimitReader(response.Body, p.responseLimit+1))
+		if int64(len(data)) > p.responseLimit {
+			err = gateway.ErrResponseTooLarge
+		}
+		if err != nil {
+			return data, response.Header, gateway.NotRetryable(gateway.ErrorForTransport(ctx, err), nil)
+		}
+		return data, response.Header, nil
 	}
 	data, err := io.ReadAll(response.Body)
 	if err != nil {
@@ -227,12 +265,18 @@ type chatTool struct {
 }
 
 type chatFunction struct {
+	Strict      bool            `json:"strict,omitempty"`
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	Parameters  json.RawMessage `json:"parameters"`
 }
 
 func (p *Provider) buildBody(req gateway.TurnRequest) ([]byte, error) {
+	if p.fixture != nil {
+		if err := validateCapabilities(req, *p.fixture); err != nil {
+			return nil, err
+		}
+	}
 	messages, err := buildMessages(req)
 	if err != nil {
 		return nil, err
@@ -243,11 +287,24 @@ func (p *Provider) buildBody(req gateway.TurnRequest) ([]byte, error) {
 		"stream":   false,
 	}
 	body[p.tokensField] = req.MaxOutputTokens
+	if p.fixture != nil {
+		body["store"] = false
+		if p.fixture.Streaming {
+			body["stream"] = true
+			body["stream_options"] = map[string]bool{"include_usage": true}
+		}
+		if len(req.OutputSchema) != 0 {
+			body["response_format"] = map[string]any{
+				"type":        "json_schema",
+				"json_schema": map[string]any{"name": "result", "strict": true, "schema": req.OutputSchema},
+			}
+		}
+	}
 	if len(req.Tools) > 0 {
 		tools := make([]chatTool, 0, len(req.Tools))
 		for _, tool := range req.Tools {
 			tools = append(tools, chatTool{Type: "function", Function: chatFunction{
-				Name: tool.Name, Description: tool.Description, Parameters: tool.Schema,
+				Name: tool.Name, Description: tool.Description, Parameters: tool.Schema, Strict: p.fixture != nil,
 			}})
 		}
 		body["tools"] = tools
@@ -370,6 +427,9 @@ func (p *Provider) GenerateTurn(ctx context.Context, req gateway.TurnRequest) (g
 	ctx, cancel := p.deadline(ctx)
 	defer cancel()
 	data, header, err := p.do(ctx, http.MethodPost, "/chat/completions", body)
+	if p.fixture != nil && (err == nil || len(data) != 0) {
+		return p.fixtureResult(ctx, req, data, header, err)
+	}
 	if err != nil {
 		return gateway.TurnResult{}, err
 	}

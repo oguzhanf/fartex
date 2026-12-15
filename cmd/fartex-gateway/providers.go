@@ -29,6 +29,9 @@ const maxProviderFileBytes = 64 << 10
 // model must not be selectable by an environment variable of a running gateway.
 var loadFake func(path string) (gateway.Provider, error)
 
+// Keep this legacy file format closed. Neither a fixture policy nor a
+// credential source can be selected here. DisallowUnknownFields rejects
+// those settings before loading any file credential.
 type providerConfig struct {
 	Family            string `json:"family"`
 	BaseURL           string `json:"base_url"`
@@ -122,7 +125,10 @@ func loadProvider(cfg config) (gateway.Provider, error) {
 		}
 		return provider, nil
 	case openaicompat.Family:
+		// Only tests construct the synthetic Chat Completions profile.
+		// The deployment file retains the legacy adapter contract.
 		provider, err := openaicompat.New(openaicompat.Config{
+			Fixture:        nil,
 			CredentialFile: pc.CredentialFile, BaseURL: pc.BaseURL, Model: pc.Model,
 			AllowInsecureHTTP: pc.AllowInsecureHTTP, MaxTokensField: pc.MaxTokensField,
 		})

@@ -1,5 +1,6 @@
 // Package anthropic is the gateway adapter for the Anthropic Messages API. It
-// uses the official Go SDK.
+// uses the official Go SDK for deployed providers. The separate synthetic
+// fixture path exercises the proposed Messages contract with net/http.
 //
 // What the adapter promises:
 //   - The credential is read from a file and sent only in the auth header. The
@@ -54,9 +55,22 @@ const (
 // keeps a bad id from reaching it at all.
 var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
+// FixtureConfig is the synthetic, loopback-only Messages wire policy. It has
+// no live credentials and cannot be selected from a gateway provider file.
+type FixtureConfig struct {
+	APIVersion, Thinking, RouteID string
+	AllowedEfforts                []gateway.Effort
+	MaxOutputTokens               int
+	IdleTimeout                   time.Duration
+	CacheSystem                   string
+	CacheTools                    []gateway.Tool
+}
+
 // Config holds the adapter settings. Only the path of the credential file is
 // given here, never the credential.
 type Config struct {
+	Fixture           *FixtureConfig
+	CredentialSource  string
 	CredentialFile    string
 	BaseURL           string // default DefaultBaseURL
 	Model             string // default DefaultModel
@@ -71,6 +85,7 @@ type Config struct {
 
 // Provider is the Anthropic adapter.
 type Provider struct {
+	fixture  *fixtureWire
 	client   sdk.Client
 	model    string
 	key      string
@@ -86,6 +101,12 @@ var (
 
 // New reads the credential file and builds the client.
 func New(cfg Config) (*Provider, error) {
+	if cfg.Fixture != nil {
+		return newFixture(cfg)
+	}
+	if cfg.CredentialSource != "" && cfg.CredentialSource != "file" {
+		return nil, errors.New("Unsupported Anthropic credential source.")
+	}
 	key, err := gateway.ReadSecretFile(cfg.CredentialFile)
 	if err != nil {
 		return nil, err
@@ -151,11 +172,19 @@ func (*Provider) Name() string { return Family }
 func (p *Provider) Identity() (gateway.ProviderIdentity, bool) { return p.identity, true }
 
 // Secrets returns the credential, so the gateway can redact and refuse it.
-func (p *Provider) Secrets() []string { return []string{p.key} }
+func (p *Provider) Secrets() []string {
+	if p.fixture != nil {
+		return nil
+	}
+	return []string{p.key}
+}
 
 // Probe checks the credential and the model id with the free model lookup. It
 // spends no tokens.
 func (p *Provider) Probe(ctx context.Context) error {
+	if p.fixture != nil {
+		return gateway.ErrUnavailable{Message: "Synthetic fixtures do not support live probes."}
+	}
 	ctx, cancel := p.deadline(ctx)
 	defer cancel()
 	if _, err := p.client.Models.Get(ctx, p.model, sdk.ModelGetParams{}); err != nil {
@@ -172,6 +201,9 @@ func (p *Provider) deadline(ctx context.Context) (context.Context, context.Cance
 }
 
 func (p *Provider) GenerateTurn(ctx context.Context, req gateway.TurnRequest) (gateway.TurnResult, error) {
+	if p.fixture != nil {
+		return p.generateFixture(ctx, req)
+	}
 	params, err := p.buildParams(req)
 	if err != nil {
 		return gateway.TurnResult{}, err
