@@ -4,9 +4,45 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestM8NodeBuilderPinned(t *testing.T) {
+	data, err := os.ReadFile("../../build/api.Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
+			continue
+		}
+		for _, ref := range fields[1:] {
+			if strings.HasPrefix(ref, "node:") {
+				found = true
+				tag, digest, _ := strings.Cut(ref, "@")
+				if !digestPattern.MatchString(digest) {
+					t.Errorf("unpinned Node builder in build/api.Dockerfile: %s", ref)
+					continue
+				}
+				m := InventoryComponent{Name: "node", Version: strings.TrimPrefix(tag, "node:"), Digest: digest, License: "MIT"}
+				if RegisteredMaterial(m.Name, m.Version) != m.License || !validMaterialPin(m) {
+					t.Errorf("unregistered Node builder: %s", ref)
+				}
+				m.Digest = "sha256:" + strings.Repeat("0", 64)
+				if validMaterialPin(m) {
+					t.Error("accepted substituted Node digest")
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing Node builder in build/api.Dockerfile")
+	}
+}
 
 func m8Fixture(t *testing.T) (Inventory, map[string]string) {
 	t.Helper()
@@ -147,6 +183,12 @@ func TestM8InventoryRequiresExactCoverage(t *testing.T) {
 		func(m *InventoryComponent) { m.License = "MIT" },
 		func(m *InventoryComponent) { m.Digest = base.Source },
 		func(m *InventoryComponent) { m.Name, m.Version, m.Digest = "golang", "1.26.12", base.Builder },
+		func(m *InventoryComponent) {
+			m.Name, m.Version, m.Digest, m.License = "golang", "1.26.12-bookworm", base.Builder, "BSD-3-Clause"
+		},
+		func(m *InventoryComponent) {
+			m.Name, m.Version, m.License = "go.opentelemetry.io/otel", "v1.47.0", "Apache-2.0 AND BSD-3-Clause"
+		},
 	} {
 		m := base.Materials[0]
 		edit(&m)

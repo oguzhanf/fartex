@@ -127,7 +127,7 @@ func generate(out string, synthetic bool) error {
 				}
 				revision = pin(files[offer], "Upstream version: "+regexp.QuoteMeta(version)+", commit ([a-f0-9]{7,40}),")
 			}
-			meta.Materials = append(meta.Materials, release.InventoryComponent{Name: name, Version: version, Revision: revision, Digest: digest, License: componentLicense(files[register], name, version)})
+			meta.Materials = append(meta.Materials, release.InventoryComponent{Name: name, Version: version, Revision: revision, Digest: digest, License: imageLicense(files[register], name, version, digest)})
 		}
 	}
 	if !synthetic {
@@ -242,10 +242,48 @@ func goModules(files map[string]string) ([]release.InventoryComponent, error) {
 	return modules, nil
 }
 
+// A classified S4 row takes precedence over earlier prose, including when it
+// withholds clearance. An ambiguous match is never a grant. The image table
+// binds its review to the Dockerfile digest as well as the tag.
+func classifiedLicense(s4, name, version, digest string, image bool) (string, bool) {
+	columns, classification := 9, 7
+	if image {
+		columns, classification = 8, 6
+	}
+	var license string
+	for _, row := range strings.Split(s4, "\n") {
+		cells := strings.Split(row, "|")
+		if len(cells) != columns+2 || strings.TrimSpace(cells[1]) != "`"+name+"`" || strings.TrimSpace(cells[2]) != "`"+version+"`" {
+			continue
+		}
+		if license != "" || strings.TrimSpace(cells[classification]) != "clear" {
+			return "", true
+		}
+		if image && strings.TrimSpace(cells[4]) != "`"+digest+"`" {
+			return "", true
+		}
+		license = strings.Trim(strings.TrimSpace(cells[3]), "`")
+		if license == "" {
+			return "", true
+		}
+	}
+	return license, license != ""
+}
+
+func imageLicense(s4, name, version, digest string) string {
+	if license, found := classifiedLicense(s4, name, version, digest, true); found {
+		return license
+	}
+	return componentLicense(s4, name, version)
+}
+
 // Only recognize explicit, version-matched grants in S4. A link to a
 // repository or a different release is insufficient. Unrecognized prose
 // remains an open finding rather than inferring terms from a related module.
 func moduleLicense(s4, name, version string) string {
+	if license, found := classifiedLicense(s4, name, version, "", false); found {
+		return license
+	}
 	for _, row := range strings.Split(s4, "\n") {
 		cells := strings.Split(row, "|")
 		if len(cells) != 5 {

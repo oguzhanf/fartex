@@ -174,6 +174,7 @@ func RegisteredMaterial(name, version string) string {
 	case [2]string{"golang.org/x/crypto", "v0.56.0"}, [2]string{"golang.org/x/sys", "v0.48.0"}, [2]string{"github.com/google/uuid", "v1.6.0"}, [2]string{"YARA-X", "1.25.0"}:
 		return "BSD-3-Clause"
 	case [2]string{"github.com/anthropics/anthropic-sdk-go", "v1.84.0"},
+		[2]string{"node", "22.16.0-bookworm-slim"},
 		[2]string{"github.com/duckdb/duckdb-go/v2", "v2.20001.0"},
 		[2]string{"github.com/duckdb/duckdb-go-bindings", "v0.20001.0"},
 		[2]string{"github.com/go-viper/mapstructure/v2", "v2.5.0"},
@@ -183,6 +184,40 @@ func RegisteredMaterial(name, version string) string {
 		return "GPL-3.0-only"
 	case [2]string{"Velociraptor", "0.77.4"}:
 		return "AGPL-3.0-only"
+	// S4 M8 module rows classified clear. Owner decisions remain unresolved.
+	case [2]string{"github.com/andybalholm/brotli", "v1.3.0"}:
+		return "MIT AND BSD-3-Clause"
+	case [2]string{"github.com/bahlo/generic-list-go", "v0.2.0"},
+		[2]string{"golang.org/x/sync", "v0.22.0"},
+		[2]string{"golang.org/x/text", "v0.41.0"},
+		[2]string{"google.golang.org/protobuf", "v1.36.12"}:
+		return "BSD-3-Clause"
+	case [2]string{"github.com/buger/jsonparser", "v1.1.2"},
+		[2]string{"github.com/cespare/xxhash/v2", "v2.3.0"},
+		[2]string{"github.com/invopop/jsonschema", "v0.14.0"},
+		[2]string{"github.com/jackc/pgpassfile", "v1.0.0"},
+		[2]string{"github.com/jackc/pgservicefile", "v0.0.0-20240606120523-5a60cdf6a761"},
+		[2]string{"github.com/jackc/pgx/v5", "v5.9.2"},
+		[2]string{"github.com/jackc/puddle/v2", "v2.2.2"},
+		[2]string{"github.com/parquet-go/jsonlite", "v1.5.7"},
+		[2]string{"github.com/standard-webhooks/standard-webhooks/libraries", "v0.0.1"},
+		[2]string{"github.com/tidwall/gjson", "v1.18.0"},
+		[2]string{"github.com/tidwall/match", "v1.1.1"},
+		[2]string{"github.com/tidwall/pretty", "v1.2.1"},
+		[2]string{"github.com/tidwall/sjson", "v1.2.5"}:
+		return "MIT"
+	case [2]string{"github.com/go-logr/logr", "v1.4.4"},
+		[2]string{"github.com/go-logr/stdr", "v1.2.2"},
+		[2]string{"github.com/parquet-go/bitpack", "v1.1.1"},
+		[2]string{"github.com/pb33f/ordered-map/v2", "v2.3.1"},
+		[2]string{"go.opentelemetry.io/auto/sdk", "v1.2.1"}:
+		return "Apache-2.0"
+	case [2]string{"github.com/klauspost/compress", "v1.20.5"}:
+		return "BSD-3-Clause AND Apache-2.0 AND MIT"
+	case [2]string{"github.com/pierrec/lz4/v4", "v4.1.35"}:
+		return "BSD-3-Clause AND BSD-2-Clause"
+	case [2]string{"github.com/twpayne/go-geom", "v1.6.1"}:
+		return "BSD-2-Clause"
 	}
 	return ""
 }
@@ -191,6 +226,8 @@ var fixtureRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func validMaterialPin(m InventoryComponent) bool {
 	switch m.Name {
+	case "node":
+		return m.Digest == "sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34" && m.Revision == "" && m.SourceDigest == ""
 	case "DuckDB", "YARA-X":
 		return digestPattern.MatchString(m.Digest) && fixtureRevision.MatchString(m.Revision) && m.SourceDigest == ""
 	case "Velociraptor":

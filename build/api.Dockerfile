@@ -29,7 +29,7 @@ RUN go vet ./... && go test ./...
 FROM testsrc AS dbtest
 CMD ["go", "test", "./...", "-count=1", "-p", "1"]
 
-FROM node:22.16.0-bookworm-slim AS portal
+FROM node:22.16.0-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34 AS portal
 WORKDIR /src/web/portal
 ENV CI=true
 COPY web/portal/package.json web/portal/package-lock.json ./
