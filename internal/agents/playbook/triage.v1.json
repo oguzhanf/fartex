@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "id": "triage",
+  "version": 1,
+  "entry_step": "intake",
+  "steps": [
+    {
+      "id": "intake",
+      "role": "lead",
+      "objective": "assess_visibility",
+      "read_tools": ["case_summary", "list_findings", "get_finding", "list_occurrences", "timeline", "list_evidence", "list_collections", "list_collection_targets", "search_events", "get_event_summary", "get_entity", "neighbours", "list_assertions"],
+      "child_steps": [],
+      "limits": {
+        "pages": 12,
+        "turns": 10,
+        "seconds": 150
+      },
+      "required_evidence": ["case"],
+      "completion": "gaps_recorded",
+      "handoff": "visibility_gap",
+      "next_steps": ["preserve"]
+    },
+    {
+      "id": "preserve",
+      "role": "lead",
+      "objective": "check_preservation",
+      "read_tools": ["case_summary", "list_findings", "get_finding", "list_occurrences", "timeline", "list_evidence", "list_collections", "list_collection_targets", "search_events", "get_event_summary", "get_entity", "neighbours", "list_assertions"],
+      "child_steps": [],
+      "limits": {
+        "pages": 10,
+        "turns": 9,
+        "seconds": 120
+      },
+      "required_evidence": ["evidence", "collection"],
+      "completion": "custody_checked",
+      "handoff": "preservation_gap",
+      "next_steps": ["review"]
+    },
+    {
+      "id": "review",
+      "role": "lead",
+      "objective": "coordinate_review",
+      "read_tools": ["case_summary", "list_findings", "get_finding", "list_occurrences", "timeline", "list_evidence", "search_events", "get_event_summary", "get_entity", "neighbours", "list_assertions"],
+      "child_steps": ["identity", "chronology"],
+      "limits": {
+        "pages": 8,
+        "turns": 8,
+        "seconds": 110
+      },
+      "required_evidence": ["evidence"],
+      "completion": "reviews_joined",
+      "handoff": "review_blocked",
+      "next_steps": ["findings"]
+    },
+    {
+      "id": "identity",
+      "role": "analysis",
+      "objective": "review_identity",
+      "read_tools": ["get_entity", "neighbours", "list_assertions", "list_evidence"],
+      "child_steps": [],
+      "limits": {
+        "pages": 4,
+        "turns": 4,
+        "seconds": 50
+      },
+      "required_evidence": ["entity", "assertion"],
+      "completion": "identity_reviewed",
+      "handoff": "identity_uncertain",
+      "next_steps": []
+    },
+    {
+      "id": "chronology",
+      "role": "bulk_extraction",
+      "objective": "review_chronology",
+      "read_tools": ["search_events", "get_event_summary", "timeline", "list_evidence"],
+      "child_steps": [],
+      "limits": {
+        "pages": 4,
+        "turns": 4,
+        "seconds": 50
+      },
+      "required_evidence": ["event", "evidence"],
+      "completion": "chronology_reviewed",
+      "handoff": "clock_uncertain",
+      "next_steps": []
+    },
+    {
+      "id": "findings",
+      "role": "lead",
+      "objective": "link_findings",
+      "read_tools": ["list_findings", "get_finding", "list_evidence"],
+      "child_steps": [],
+      "limits": {
+        "pages": 5,
+        "turns": 5,
+        "seconds": 80
+      },
+      "required_evidence": ["finding", "evidence"],
+      "completion": "citations_checked",
+      "handoff": "evidence_gap",
+      "next_steps": ["recommend"]
+    },
+    {
+      "id": "recommend",
+      "role": "lead",
+      "objective": "recommend_response",
+      "read_tools": ["list_findings", "get_finding", "list_evidence"],
+      "child_steps": [],
+      "limits": {
+        "pages": 3,
+        "turns": 3,
+        "seconds": 70
+      },
+      "required_evidence": ["finding"],
+      "completion": "recommendation_pending",
+      "handoff": "human_decision",
+      "next_steps": ["handoff"]
+    },
+    {
+      "id": "handoff",
+      "role": "lead",
+      "objective": "verify_recovery",
+      "read_tools": ["list_findings", "get_finding", "list_evidence"],
+      "child_steps": [],
+      "limits": {
+        "pages": 2,
+        "turns": 2,
+        "seconds": 60
+      },
+      "required_evidence": ["finding", "evidence"],
+      "completion": "handoff_ready",
+      "handoff": "verify_response_and_recovery",
+      "next_steps": []
+    }
+  ]
+}

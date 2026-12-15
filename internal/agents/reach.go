@@ -111,7 +111,10 @@ func toolRequestReachScope(ctx context.Context, env *Env, a Args) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			if scope.CaseID != env.CaseID || choice != reachChoiceFor(env.reachKey, scope.Target) {
+			// Never widen a model proposal to the authority's default window.
+			// M2 rechecks expiry against database time at proposal and decision.
+			if scope.CaseID != env.CaseID || choice != reachChoiceFor(env.reachKey, scope.Target) ||
+				!scope.WindowStart.Equal(start) || !scope.WindowEnd.Equal(end) || end.After(scope.ExpiresAt) {
 				return nil, reach.ErrDenied
 			}
 			request, err := env.reachRequests.RequestReach(ctx, scope, env.reachActor, "")

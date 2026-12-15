@@ -47,6 +47,9 @@ const (
 )
 
 type ServerOptions struct {
+	// FixtureProjection makes this server projection-only. It has no live
+	// provider configuration and never retries an admitted request.
+	FixtureProjection FixtureAdmission
 	// MaxTimeout is the ceiling for the per-request deadline, and the deadline
 	// of a request whose caller sets none. Zero means DefaultMaxTimeout.
 	MaxTimeout time.Duration
@@ -57,11 +60,12 @@ type ServerOptions struct {
 }
 
 type Server struct {
-	registry   *Registry
-	keyHash    [sha256.Size]byte
-	maxTimeout time.Duration
-	retry      RetryOptions
-	secrets    []string
+	fixtureProjection FixtureAdmission
+	registry          *Registry
+	keyHash           [sha256.Size]byte
+	maxTimeout        time.Duration
+	retry             RetryOptions
+	secrets           []string
 	// authDelay is the pause after a failed authentication.
 	authDelay time.Duration
 	// stateKey signs provider state. It is derived from the gateway key.
@@ -89,13 +93,14 @@ func NewServer(registry *Registry, keyFile string, options ServerOptions) (*Serv
 	stateMAC := hmac.New(sha256.New, []byte(key))
 	stateMAC.Write([]byte(stateKeyLabel))
 	return &Server{
-		registry:   registry,
-		keyHash:    sha256.Sum256([]byte(key)),
-		maxTimeout: options.MaxTimeout,
-		retry:      options.Retry,
-		secrets:    append([]string{key}, options.Secrets...),
-		authDelay:  defaultAuthFailureDelay,
-		stateKey:   stateMAC.Sum(nil),
+		fixtureProjection: options.FixtureProjection,
+		registry:          registry,
+		keyHash:           sha256.Sum256([]byte(key)),
+		maxTimeout:        options.MaxTimeout,
+		retry:             options.Retry,
+		secrets:           append([]string{key}, options.Secrets...),
+		authDelay:         defaultAuthFailureDelay,
+		stateKey:          stateMAC.Sum(nil),
 	}, nil
 }
 
@@ -239,7 +244,16 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := RetryProvider(provider, s.retry).GenerateTurn(r.Context(), req)
+	var result TurnResult
+	var err error
+	if s.fixtureProjection != nil {
+		result, err = s.projectedCall(r.Context(), provider, req)
+	} else if req.System == projectedSystem {
+		s.writeError(w, http.StatusBadRequest, "bad_request", "Projection admission required.")
+		return
+	} else {
+		result, err = RetryProvider(provider, s.retry).GenerateTurn(r.Context(), req)
+	}
 	if err != nil {
 		s.writeProviderError(w, secrets, err)
 		return
@@ -411,6 +425,10 @@ func marshalTurnResult(result TurnResult) ([]byte, error) {
 }
 
 func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
+	if s.fixtureProjection != nil {
+		s.writeNotConfigured(w)
+		return
+	}
 	provider := s.registry.Provider()
 	if provider == nil {
 		s.writeNotConfigured(w)

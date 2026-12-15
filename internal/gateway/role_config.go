@@ -145,12 +145,6 @@ type RunReference struct {
 	LeaseGeneration        int64
 }
 
-// ContextPage is limited to the empty synthetic projection until the ledger
-// supplies typed facts and provenance checks.
-type ContextPage struct {
-	Revision uint32 `json:"revision"`
-}
-
 type RoutedTurn struct {
 	Run        RunReference `json:"-"`
 	Role       AgentRole    `json:"-"`
@@ -166,12 +160,19 @@ func (c RoleConfig) FixtureTurn(run RunReference, role AgentRole, body []byte) (
 		!runIDPattern.MatchString(run.CaseID) || len(body) > MaxRequestBytes {
 		return RoutedTurn{}, errors.New("invalid fixture assignment")
 	}
-	turn := RoutedTurn{Run: run, Role: role}
+	// The caller can request an empty fixture only. New projection fields
+	// belong to the trusted reader, never to this input contract.
+	var turn struct {
+		TurnID     string `json:"turn_id"`
+		Projection struct {
+			Revision uint32 `json:"revision"`
+		} `json:"projection"`
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&turn) != nil || dec.Decode(new(any)) != io.EOF ||
 		!runIDPattern.MatchString(turn.TurnID) || turn.Projection.Revision != 1 {
 		return RoutedTurn{}, errors.New("invalid fixture turn")
 	}
-	return turn, nil
+	return RoutedTurn{Run: run, Role: role, TurnID: turn.TurnID, Projection: ContextPage{Revision: 1}}, nil
 }

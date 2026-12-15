@@ -8,6 +8,12 @@ import (
 	"github.com/oguzhanf/fartex/internal/reach"
 )
 
+// ProjectionStore is deliberately smaller than the legacy Store. The
+// projected reader has no fallback to the legacy text-bearing reads.
+type ProjectionStore interface {
+	AgentModelProjection(context.Context, ledger.AgentRunLease, ledger.AgentReadQuery) (ledger.AgentReadPage, error)
+}
+
 // Store is what the investigator needs of the ledger. *ledger.DB implements it,
 // and in the service it is connected as the investigator role. The reads are
 // scoped to a case: the case id comes from the run, never from the model.
@@ -45,4 +51,5 @@ type JobStore interface {
 }
 
 var _ Store = (*ledger.DB)(nil)
+var _ ProjectionStore = (*ledger.DB)(nil)
 var _ JobStore = (*ledger.DB)(nil)

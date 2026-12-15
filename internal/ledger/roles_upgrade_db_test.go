@@ -298,6 +298,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 	}
 	t.Run("fresh", func(t *testing.T) {
 		checkGraphPrivileges(t, fresh)
+		checkModelProjectionPrivileges(t, fresh)
 		checkReachSearchPaths(t, fresh)
 		checkKitRegistryPrivileges(t, fresh)
 		checkBrokeredPrivileges(t, fresh)
@@ -326,11 +327,30 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 				}
 			}
 			checkGraphPrivileges(t, old)
+			checkModelProjectionPrivileges(t, old)
 			checkReachSearchPaths(t, old)
 			checkKitRegistryPrivileges(t, old)
 			checkBrokeredPrivileges(t, old)
 			checkReachRoles(t, ledgertest.RolesFor(t, old))
 		})
+	}
+}
+
+func checkModelProjectionPrivileges(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	for name, gateway := range map[string]bool{
+		"agent_model_projection(jsonb,jsonb)": true,
+		"agent_model_ref(uuid,text,text)":     false,
+	} {
+		if count(t, db, `SELECT count(*) FROM pg_proc p WHERE p.oid=$1::regprocedure
+			AND p.prosecdef=$2 AND p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())]
+			AND has_function_privilege('fartex_gateway',p.oid,'EXECUTE')=$2
+			AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+				WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
+			AND NOT EXISTS (SELECT FROM pg_roles u WHERE u.rolname LIKE 'fartex\_%' AND u.rolname<>'fartex_gateway'
+				AND has_function_privilege(u.oid,p.oid,'EXECUTE'))`, name, gateway) != 1 {
+			t.Errorf("unexpected model projection grants for %s", name)
+		}
 	}
 }
 

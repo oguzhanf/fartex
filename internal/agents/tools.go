@@ -95,6 +95,51 @@ func Tools() []Tool {
 	return append(legacyTools(), reachTools()...)
 }
 
+// ModelReads excludes local mutations and every legacy handler. A validated
+// selector can only enter the lease-checked projection reader.
+func ModelReads() []string { return gateway.ProjectionReads() }
+
+func modelReadArgs(call gateway.Block) (Args, error) {
+	fields := gateway.ReadSelectors(call.Name)
+	if len(fields) == 0 || call.Kind != gateway.BlockToolUse || call.ID == "" || len(call.ID) > 256 ||
+		len(call.Arguments) > 4096 || len(call.State) != 0 || len(call.Result) != 0 || call.Text != "" || call.ToolUseID != "" {
+		return nil, errModelRead
+	}
+	tool := Tool{Name: call.Name}
+	for _, field := range fields {
+		p := param{Name: field.Name, Required: field.Required, Min: 1, Max: field.Maximum, Enum: field.Choices}
+		switch field.Kind {
+		case "ref":
+			p.Kind = pReachID
+		case "utc":
+			p.Kind = pUTCTime
+		case "enum":
+			p.Kind = pEnum
+		case "integer":
+			p.Kind = pInt
+		default:
+			return nil, errModelRead
+		}
+		tool.Params = append(tool.Params, p)
+	}
+	args, err := tool.Validate(call.Arguments)
+	if err != nil {
+		return nil, errModelRead
+	}
+	// Legacy validation accepts optional nulls and quoted numbers. Neither
+	// belongs to the projected schema.
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(call.Arguments, &raw) != nil || len(raw) != len(args) {
+		return nil, errModelRead
+	}
+	for key, value := range args {
+		if _, number := value.(int64); number && raw[key][0] == '"' {
+			return nil, errModelRead
+		}
+	}
+	return args, nil
+}
+
 func legacyTools() []Tool {
 	return []Tool{
 		{Name: "case_summary", Description: "Start here. Counts of what the case holds (findings by severity, entities by kind, evidence, collections, analyses) and the graph version that this investigation reads.",

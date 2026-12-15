@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Offline incident triage playbook",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "version", "entry_step", "steps"],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "const": "triage"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "entry_step": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      },
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role", "objective", "read_tools", "child_steps", "limits", "required_evidence", "completion", "handoff", "next_steps"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+        },
+        "role": {
+          "enum": ["lead", "analysis", "bulk_extraction"]
+        },
+        "objective": {
+          "enum": ["assess_visibility", "check_preservation", "coordinate_review", "review_identity", "review_chronology", "link_findings", "recommend_response", "verify_recovery"]
+        },
+        "read_tools": {
+          "type": "array",
+          "items": {
+            "enum": ["case_summary", "list_findings", "get_finding", "list_occurrences", "timeline", "list_evidence", "list_collections", "list_collection_targets", "search_events", "get_event_summary", "get_entity", "neighbours", "list_assertions"]
+          },
+          "minItems": 1,
+          "maxItems": 13,
+          "uniqueItems": true
+        },
+        "child_steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pages", "turns", "seconds"],
+          "properties": {
+            "pages": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "turns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 600
+            }
+          }
+        },
+        "required_evidence": {
+          "type": "array",
+          "items": {
+            "enum": ["case", "finding", "occurrence", "evidence", "collection", "event", "entity", "assertion"]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "completion": {
+          "enum": ["gaps_recorded", "custody_checked", "reviews_joined", "identity_reviewed", "chronology_reviewed", "citations_checked", "recommendation_pending", "handoff_ready"]
+        },
+        "handoff": {
+          "enum": ["visibility_gap", "preservation_gap", "review_blocked", "identity_uncertain", "clock_uncertain", "evidence_gap", "human_decision", "verify_response_and_recovery"]
+        },
+        "next_steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "enum": ["analysis", "bulk_extraction"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "read_tools": {
+                "not": { "contains": { "const": "list_collection_targets" } }
+              },
+              "child_steps": {
+                "maxItems": 0
+              },
+              "limits": {
+                "properties": {
+                  "pages": {
+                    "maximum": 16
+                  },
+                  "turns": {
+                    "maximum": 16
+                  },
+                  "seconds": {
+                    "maximum": 300
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

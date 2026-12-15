@@ -16,22 +16,30 @@ import (
 func parseCitations(raw json.RawMessage) ([]ledger.Citation, error) {
 	bad := func(message string) ([]ledger.Citation, error) { return nil, ToolError{message} }
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var list []ledger.Citation
-	if err := decoder.Decode(&list); err != nil {
+	var items []json.RawMessage
+	if err := decoder.Decode(&items); err != nil {
 		return bad(`The argument "citations" must be a list of objects with a "kind" and an "id".`)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		return bad(`The argument "citations" must be a list of objects with a "kind" and an "id".`)
 	}
-	if len(list) == 0 {
+	if len(items) == 0 {
 		return bad("A note needs at least one citation. Cite the findings, occurrences, evidence or entities that it rests on.")
 	}
-	if len(list) > ledger.MaxNoteCitations {
+	if len(items) > ledger.MaxNoteCitations {
 		return bad(fmt.Sprintf("A note may cite at most %d items.", ledger.MaxNoteCitations))
 	}
-	for i := range list {
+	// Use the same exact-key, duplicate-rejecting parser as tool calls.
+	// Unmarshalling straight into Citation accepts both id and ID.
+	shape := Tool{Name: "citation", Params: []param{{Name: "kind", Kind: pString, Required: true}, {Name: "id", Kind: pString, Required: true}}}
+	list := make([]ledger.Citation, len(items))
+	for i, item := range items {
+		args, err := shape.Validate(item)
+		if err != nil {
+			return bad(`The argument "citations" must be a list of objects with a "kind" and an "id".`)
+		}
 		c := &list[i]
+		c.Kind, c.ID = args.str("kind"), args.str("id")
 		switch c.Kind {
 		case ledger.CiteFinding, ledger.CiteOccurrence, ledger.CiteEvidence, ledger.CiteEntity:
 		default:

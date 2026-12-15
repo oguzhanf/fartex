@@ -150,6 +150,22 @@ Only the synthetic fixture route runs. One synthetic unit per token and attempt 
 
 **Container command.** `docker run --rm --network "$FXM5_NET" -e FARTEX_TEST_DB_URL fxm5-db:dev go test ./internal/agents ./internal/gateway ./internal/ledger -count=1 -p 1 -run '^TestM5Projection'`
 
+**As-built · provisional, awaiting owner.** Migration `0029_agent_model_allowlist.sql` supersedes the proposed slot above. The only new objects are two functions with pinned search paths and no PUBLIC execute. The NOLOGIN `fartex_gateway` role receives execute on the SECURITY DEFINER function `agent_model_projection(jsonb,jsonb)`. The invoker helper `agent_model_ref(uuid,text,text)` has no service grant. Both signatures are in the restore allowlist. The projection checks the frozen lease, live grants, ordinary custody, M2 exclusion and graph lineage. The fixture gateway reconstructs the request digest and rechecks the page after reservation before consuming the permit.
+
+The tests first failed to compile without the projection types and readers. Against schema 28, CanariesNoEgress and NoTargetWrites reported unavailable reads and ScopeAndLineage reported missing `agent_model_projection` (42883). The first migration run exposed a missing run ID column in the legacy view. The corrected join and restored implementation passed 7 checks including subtests, with 0 failures and 0 skips. Each named test caught 3 of 3 mutations, 9 of 9 total.
+
+| TestM5Projection suffix | Mutations caught |
+|---|---|
+| CanariesNoEgress | Bypassed the request digest comparison, enabled adapter retries, truncated an opaque ID |
+| ScopeAndLineage | Removed the source allowlist, replaced the earliest clock bound with the event estimate, forced the case count to zero |
+| NoTargetWrites | Registered execute, returned an approved state for a pending proposal, removed the note's run ID |
+
+The role matrix, upgrades and launcher restore checks passed 114/0/0. PostgreSQL 17.12 custom dump and restore returned schema 29 on both sides. All 205 comparison records matched after accounting for omitted default ACLs, including effective grants and function settings.
+
+The full Linux Go 1.26.12 suites for Tasks 2 and 5 finished with 2,562 passed / 0 failed / 26 skipped (default) and 2,576 / 0 / 26 (`fartex_fake`). Each suite added 10 passes over the Task 1 baseline, comprising 7 projection checks, 2 playbook checks and `TestM2RolesAndUpgrade/upgraded_from_28`. No required test skipped. The 26 skipped checks remain unverified. Both gofmt and Linux vet passed.
+
+The paired canary test uses a keyless loopback HTTP recorder and the compatible adapter. M3 uses published Parquet, the private broker and a synthetic query engine. M4 reads revisioned, evidence-backed assertions with scoped entity endpoints and one-hop neighbours. Migration 0028 excludes reach cases, so the M5 target catalogue reports unavailable. Pending proposals remain on the separate M2 lease. The legacy runtime remains separate. Retry, fallback and token-count egress checks remain open for Task 7A. No live model, lab, runtime rollout or provider qualification was exercised.
+
 ### Task 3. Qualify the native Claude wire contract with fixtures
 
 **Depends on.** Task 0 and owner approval of the SDK choice before a new pin. No key or lab. **Coverage.** DG-22, DG-24 · requirements 4, 5, 26 · Review Focus 3, 7.
@@ -190,6 +206,19 @@ Only the synthetic fixture route runs. One synthetic unit per token and attempt 
 - [ ] Load only reviewed versioned release data. Reject oversize files and unknown fields, validate graph edges and acyclicity, and clamp step caps against deployment limits. The triage playbook covers intake and visibility gaps, evidence preservation checks, parallel identity and event chronology review, evidence-linked findings, pending response recommendations, and human handoff for response/recovery verification. Use fixed labels for objective and handoff codes. A new playbook revision affects newly started runs after validation.
 
 **Container command.** `docker run --rm --network none fxm5-db:dev go test ./internal/agents/playbook -count=1 -p 1 -run '^TestM5Playbook'`
+
+**As-built · provisional, awaiting owner.** The embedded triage v1 release contains eight ordered steps with parallel identity and chronology branches. The loader bounds input at 65,536 bytes, validates closed objects, enum values and graph edges, and checks a canonical SHA-256 digest against the release manifest. It checks parent tool and budget limits, including combined child pages and turns. Deployment ceilings clamp individual steps. The catalog pins a copy of the release per root for its process lifetime. Only the test manifest adds a synthetic v2. No migration 0030 was needed.
+
+Both tests first failed to compile without the loader and catalog types. Both then failed to open the missing triage release. The restored Go 1.26.12 run passed 2 checks, with 0 failures and 0 skips. Each caught 3 of 3 mutations, 6 of 6 total.
+
+The [Task 2 As-built entry](#task-2-project-typed-case-facts-and-fence-read-tools) records the combined full-suite counts, formatting and Linux vet results for Tasks 2 and 5.
+
+| TestM5Playbook suffix | Mutations caught |
+|---|---|
+| ValidTriage | Reversed the page clamp, returned shared step slices, discarded the root pin |
+| RejectsAuthority | Doubled the input size limit, accepted duplicate keys, removed the parent tool subset check |
+
+Durable pinning across restarts and scheduling within shared remaining budgets remain open for orchestration. The playbook grants no live authority. S3, S11, the M5 decisions table, accounts, credentials, retention, role mappings, qualification thresholds, spend limits and lab scope remain open.
 
 ### Task 6. Run the lead and durable scoped sub-agents
 
