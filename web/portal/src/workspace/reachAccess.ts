@@ -1,4 +1,19 @@
-import type { ReachRequest } from "../api";
+import type { ReachEvidence, ReachRequest } from "../api";
+
+export interface GuidedJob { id: string; request: ReachRequest }
+export interface GuidedReceipt extends ReachEvidence { request: ReachRequest }
+
+/** Only admitted jobs have a collection id. Receipts are custody records, never ordinary downloadable files. */
+export function guidedRows(caseId: string, rows: ReachRequest[] | null) {
+  const collections: GuidedJob[] = [];
+  const evidence: GuidedReceipt[] = [];
+  for (const request of rows ?? []) {
+    if (request.case_id !== caseId || !request.collection_id) continue;
+    collections.push({ id: request.collection_id, request });
+    for (const item of request.evidence) evidence.push({ ...item, request });
+  }
+  return { collections, evidence };
+}
 
 export type ReachNotice =
   | { type: "update"; requestId: string; revoked: boolean }

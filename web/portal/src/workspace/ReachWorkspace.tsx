@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ReachEvidence, ReachRequest } from "../api";
 import { useCommand, useModal } from "../commands";
@@ -23,9 +23,11 @@ interface Props {
   live: LiveState;
   subscribeReach: CaseData["subscribeReach"];
   onEvidence: (receipt: ReachEvidence | null) => void;
+  view: RequestView;
+  setView: Dispatch<SetStateAction<RequestView>>;
 }
 
-interface RequestView {
+export interface RequestView {
   rows: ReachRequest[] | null;
   fetchedAt: Date | null;
   error: string | null;
@@ -72,9 +74,8 @@ function DecisionPanel({ onClose, children }: { onClose: () => void; children: R
 }
 
 /** Keeps the header and evidence receipt current while the collection panel is closed. */
-export default function ReachWorkspace({ caseId, operatorId, caseOpen, live, subscribeReach, onEvidence }: Props) {
+export default function ReachWorkspace({ caseId, operatorId, caseOpen, live, subscribeReach, onEvidence, view, setView }: Props) {
   const now = useNow();
-  const [view, setView] = useState<RequestView>({ rows: null, fetchedAt: null, error: null });
   const [accessEpoch, setAccessEpoch] = useState(0);
   const [open, setOpen] = useState(false);
   const [openRequestId, setOpenRequestId] = useState<string | null>(null);
@@ -118,7 +119,7 @@ export default function ReachWorkspace({ caseId, operatorId, caseOpen, live, sub
     forgetReceipt();
     setOpenRequestId(null);
     setView({ rows: null, fetchedAt: null, error: denied ? "You no longer have access to guided collection in this case." : null });
-  }, [forgetReceipt]);
+  }, [forgetReceipt, setView]);
 
   const handleNotice = useCallback((notice: ReachNotice) => {
     const current = fence.current;
@@ -138,7 +139,7 @@ export default function ReachWorkspace({ caseId, operatorId, caseOpen, live, sub
     }
     setView((previous) => ({ ...previous, rows: rows.current }));
     refetch.current?.request();
-  }, [clearAccess, forgetReceipt]);
+  }, [clearAccess, forgetReceipt, setView]);
   const retry = useCallback(() => refetch.current?.request(), []);
   const denyAccess = useCallback(() => clearAccess(true), [clearAccess]);
 
@@ -180,7 +181,7 @@ export default function ReachWorkspace({ caseId, operatorId, caseOpen, live, sub
       reader.cancel();
       refetch.current = null;
     };
-  }, [caseId, clearAccess, forgetReceipt, handleNotice, subscribeReach]);
+  }, [caseId, clearAccess, forgetReceipt, handleNotice, subscribeReach, setView]);
 
   const pending = view.rows?.filter((row) => row.state === "pending" && Date.parse(row.scope.expires_at) > now.getTime()) ?? [];
   const oldest = pending.at(-1);
@@ -242,10 +243,13 @@ export default function ReachWorkspace({ caseId, operatorId, caseOpen, live, sub
   return (
     <>
       {slot && createPortal(
-        <button type="button" ref={action} className="btn" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? "guided-collection-panel" : undefined}
+        <button type="button" ref={action} className={oldest ? "btn guided-pending" : "btn"} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? "guided-collection-panel" : undefined}
           title={showText(oldest ? `Next decision for ${oldest.scope.source}` : "Open guided collection (r)", 100)} onClick={show}>
           <Icon name="collection" size={14} />
-          {oldest ? <>{pending.length} pending · <Safe text={oldest.scope.source || oldest.scope.target_id} max={24} /> <span><Time iso={oldest.at} relative={false} /> UTC</span></> : "Guided collection"} <kbd>r</kbd>
+          {oldest ? <>
+            <span>{pending.length} pending · <Safe text={oldest.scope.source || oldest.scope.target_id} max={24} /></span>
+            <span><Time iso={oldest.at} relative={false} /> UTC</span>
+          </> : "Guided collection"} <kbd>r</kbd>
         </button>,
         slot,
       )}

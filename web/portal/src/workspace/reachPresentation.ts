@@ -114,6 +114,29 @@ export function gapWords(kind: string): { label: string; next: string } {
   return Object.hasOwn(GAP_WORDS, key) ? GAP_WORDS[key] : GAP_WORDS.unknown_coverage;
 }
 
+export function reportedGap(request: ReachRequest): string | null {
+  const { coverage, outcome } = request;
+  if (outcome === "empty" && coverage?.state !== "verified") return "unknown_coverage";
+  if (outcome && outcome !== "complete") return outcome;
+  if (request.state === "denied") return "denied";
+  if (request.job_status === "failed" && request.state !== "revoked") return "failed";
+  if (coverage?.state === "partial") return "partial";
+  if (coverage?.state === "unknown" || (request.job_status === "done" && !coverage)) return "unknown_coverage";
+  return null;
+}
+
+export function coverageLabel(request: ReachRequest): string {
+  if (request.state === "revoked" && !request.coverage) return "";
+  const gap = reportedGap(request);
+  return gap ? gapWords(gap).label : request.coverage?.state === "verified" ? "Verified coverage" : "";
+}
+
+export function coverageSummary(request: ReachRequest): string {
+  const label = coverageLabel(request);
+  const reasons = request.coverage?.gaps.map((entry) => gapWords(entry.reason).label) ?? [];
+  return [...new Set([label, ...reasons])].filter(Boolean).join(" · ");
+}
+
 export interface ReachPreview {
   id: string;
   revision: number;

@@ -266,7 +266,7 @@ export function App() {
     else if (route.name === "case") {
       inner = (
         <Suspense fallback={<p className="ws-message" role="status">Loading the case...</p>}>
-          <CaseWorkspace key={route.id} caseId={route.id} section={route.section} operatorId={operator.id} />
+          <CaseWorkspace key={`${operator.id}:${route.id}`} caseId={route.id} section={route.section} operatorId={operator.id} investigator={operator.investigator} />
         </Suspense>
       );
     } else {

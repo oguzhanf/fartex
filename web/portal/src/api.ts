@@ -5,6 +5,7 @@ import type { ProjectedText } from "./text";
 export interface Operator {
   id: string;
   name: string;
+  investigator?: boolean;
 }
 export interface SessionInfo {
   operator: Operator;

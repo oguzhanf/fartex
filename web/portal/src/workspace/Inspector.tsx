@@ -8,7 +8,6 @@ import {
   type CustodyEntry,
   type Endpoint,
   type EvidenceItem,
-  type ReachEvidence,
 } from "../api";
 import { canCancel, collectionForEvidence, formatProgress, statusWords } from "../collections";
 import { describeCustody } from "../custody";
@@ -35,6 +34,10 @@ import { FindingInspector } from "./FindingInspector";
 import { Head, Link, Prop, Props, Raw, Related } from "./inspectorParts";
 import type { CaseData } from "./useCaseData";
 import type { InvestigationsData } from "./useInvestigations";
+import type { guidedRows } from "./reachAccess";
+import { reachState, reachTone } from "./reachPresentation";
+
+const ReachRequestDetails = lazy(() => import("./ReachApproval").then((m) => ({ default: m.ReachRequestDetails })));
 
 // A run opens in the inspector only from the Investigator tab or a note: its code loads then, apart from the case chunk.
 const RunInspector = lazy(() => import("./RunInspector").then((m) => ({ default: m.RunInspector })));
@@ -51,7 +54,7 @@ const ACTION: Record<CustodyEntry["action"], string> = {
 export interface InspectorProps {
   selection: Selection;
   data: CaseData;
-  reachReceipt?: ReachEvidence | null;
+  guided: ReturnType<typeof guidedRows>;
   onSelect: (s: Selection) => void;
   onClose: () => void;
   onCollect: (endpointId?: string) => void;
@@ -436,7 +439,7 @@ function CaseView({ k, data, p }: { k: CaseItem; data: CaseData; p: InspectorPro
               <button type="button" className="related-link" onClick={() => p.onGoto("evidence")}>
                 <Icon name="evidence" size={14} />
                 <span className="related-text">Evidence</span>
-                <span className="mono muted">{data.evidence?.length ?? "…"}</span>
+                <span className="mono muted">{data.evidence ? data.evidence.length + p.guided.evidence.length : "…"}</span>
               </button>
             </li>
             <li>
@@ -450,7 +453,7 @@ function CaseView({ k, data, p }: { k: CaseItem; data: CaseData; p: InspectorPro
               <button type="button" className="related-link" onClick={() => p.onGoto("collections")}>
                 <Icon name="collection" size={14} />
                 <span className="related-text">Collections</span>
-                <span className="mono muted">{data.collections?.length ?? "…"}</span>
+                <span className="mono muted">{data.collections ? data.collections.length + p.guided.collections.length : "…"}</span>
               </button>
             </li>
           </Related>
@@ -463,7 +466,7 @@ function CaseView({ k, data, p }: { k: CaseItem; data: CaseData; p: InspectorPro
 
 export function Inspector(p: InspectorProps) {
   const { selection: s, data } = p;
-  const receipt = s.kind === "evidence" && p.reachReceipt?.id === s.id ? p.reachReceipt : null;
+  const receipt = s.kind === "evidence" ? p.guided.evidence.find((r) => r.id === s.id) : null;
   let body: ReactNode = null;
   if (s.kind === "evidence") {
     const item = data.evidence?.find((e) => e.id === s.id);
@@ -478,13 +481,30 @@ export function Inspector(p: InspectorProps) {
               <Prop name="Size">{formatBytes(receipt.size_bytes)} <span className="muted mono">({receipt.size_bytes} bytes)</span></Prop>
             </Props>
             <p className="muted small">This view shows the verified receipt. The original remains in custody.</p>
+            {receipt.request.collection_id && (
+              <button type="button" className="linkish" onClick={() => p.onSelect({ kind: "collection", id: receipt.request.collection_id! })}>
+                View collection and coverage
+              </button>
+            )}
           </Section>
         </div>
       </>
     );
   } else if (s.kind === "collection") {
     const c = data.collections?.find((x) => x.id === s.id);
+    const request = p.guided.collections.find((x) => x.id === s.id)?.request;
     if (c) body = <CollectionView c={c} data={data} p={p} />;
+    else if (request) body = (
+      <>
+        <Head icon="collection" kind="Guided collection" name={request.scope.source || request.scope.target_id}
+          meta={<StatusPill info={reachTone(reachState(request, new Date()))} />} onClose={p.onClose} />
+        <div className="insp-body">
+          <Suspense fallback={<Skeleton rows={4} />}>
+            <ReachRequestDetails request={request} onEvidence={(id) => p.onSelect({ kind: "evidence", id })} />
+          </Suspense>
+        </div>
+      </>
+    );
   } else if (s.kind === "endpoint") {
     body = <EndpointView id={s.id} data={data} p={p} />;
   } else if (s.kind === "finding") {

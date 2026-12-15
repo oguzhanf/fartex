@@ -19,6 +19,7 @@ export const ALL_REFRESH: RefreshPlan = { evidence: true, collections: true, fin
 
 const PLANS: Record<string, Partial<RefreshPlan>> = {
   "graph.updated": { graph: true },
+  "graph.changed": { graph: true },
   "evidence.added": { evidence: true, collections: true, graph: true },
   "finding.recorded": { findings: true, timeline: true, graph: true },
   "finding.updated": { findings: true, timeline: true },

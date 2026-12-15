@@ -11,6 +11,11 @@ import { Parts } from "../Shown";
 import { Safe, Time } from "../ui";
 import { EventTimeCell, HashChip, HostMismatchMark } from "../uiWork";
 import { recordIdOf, techniqueText } from "./format";
+import type { GuidedJob, GuidedReceipt } from "./reachAccess";
+import { coverageSummary, reachState, reachTone } from "./reachPresentation";
+
+export type EvidenceRow = EvidenceItem | GuidedReceipt;
+export type CollectionRow = Collection | GuidedJob;
 
 const time = (iso: string | null | undefined): number | null => {
   if (!iso) return null;
@@ -31,27 +36,28 @@ export interface TableContext {
   onSelect: (s: Selection) => void;
 }
 
-export function evidenceColumns(ctx: TableContext): Column<EvidenceItem>[] {
+export function evidenceColumns(ctx: TableContext): Column<EvidenceRow>[] {
   return [
     {
       key: "name",
       header: "Name",
       width: 280, min: 200, priority: 10, grow: true,
-      sort: (r) => r.original_name,
+      sort: (r) => "request" in r ? r.id : r.original_name,
       render: (r) => (
         <>
           {ctx.fresh.has(`evidence:${r.id}`) && <NewDot />}
-          <Safe text={r.original_name} max={160} />
+          {"request" in r ? <>Verified collection item · <Safe text={r.id} /></> : <Safe text={r.original_name} max={160} />}
         </>
       ),
     },
-    { key: "kind", header: "Kind", width: 110, min: 110, priority: 2, sort: (r) => r.display_kind ?? r.kind, render: (r) => <Safe text={r.display_kind ?? r.kind} max={40} /> },
+    { key: "kind", header: "Kind", width: 110, min: 110, priority: 2, sort: (r) => "request" in r ? "Receipt" : r.display_kind ?? r.kind, render: (r) => "request" in r ? "Receipt" : <Safe text={r.display_kind ?? r.kind} max={40} /> },
     {
       key: "analysis",
       header: "Analysis",
       width: 186, min: 186, priority: 9,
-      sort: (r) => analysisInfo(r.analysis)?.label ?? "",
+      sort: (r) => "request" in r ? null : analysisInfo(r.analysis)?.label ?? "",
       render: (r) => {
+        if ("request" in r) return <span className="muted">Original in custody</span>;
         const info = analysisInfo(r.analysis);
         return info ? (
           <span className="analysis-status" title={showText(r.analysis?.message ? `${info.label} — ${r.analysis.message}` : info.label)}>
@@ -61,13 +67,14 @@ export function evidenceColumns(ctx: TableContext): Column<EvidenceItem>[] {
       },
     },
     { key: "size", header: "Size", width: 104, min: 104, priority: 6, align: "right", sort: (r) => r.size_bytes, render: (r) => <span className="mono">{formatBytes(r.size_bytes)}</span> },
-    { key: "hash", header: "SHA-256", width: 180, min: 180, priority: 8, sort: (r) => r.sha256, render: (r) => <HashChip hash={r.sha256} name={r.original_name} /> },
+    { key: "hash", header: "SHA-256", width: 180, min: 180, priority: 8, sort: (r) => "request" in r ? null : r.sha256, render: (r) => "request" in r ? null : <HashChip hash={r.sha256} name={r.original_name} /> },
     {
       key: "source",
       header: "Source",
       width: 260, min: 260, priority: 4,
-      sort: (r) => collectionForEvidence(r.source, ctx.collections)?.endpoint_hostname ?? "",
+      sort: (r) => "request" in r ? r.request.scope.source : collectionForEvidence(r.source, ctx.collections)?.endpoint_hostname ?? "",
       render: (r) => {
+        if ("request" in r) return <Safe text={r.request.scope.source || r.request.scope.target_id} />;
         const from = collectionForEvidence(r.source, ctx.collections);
         if (!from) return <span className="muted">Added by hand</span>;
         return (
@@ -77,7 +84,7 @@ export function evidenceColumns(ctx: TableContext): Column<EvidenceItem>[] {
         );
       },
     },
-    { key: "added", header: "Added (UTC)", width: 230, min: 230, priority: 3, sort: (r) => time(r.added_at), render: (r) => <Time iso={r.added_at} /> },
+    { key: "added", header: "Added (UTC)", width: 230, min: 230, priority: 3, sort: (r) => "request" in r ? null : time(r.added_at), render: (r) => "request" in r ? null : <Time iso={r.added_at} /> },
   ];
 }
 
@@ -144,32 +151,35 @@ export function timelineColumns(ctx: TimelineContext): Column<TimelineItem>[] {
   ];
 }
 
-export function collectionColumns(ctx: TableContext): Column<Collection>[] {
+export function collectionColumns(ctx: TableContext): Column<CollectionRow>[] {
+  const source = (r: CollectionRow) => "request" in r ? r.request.scope.source || r.request.scope.target_id : r.endpoint_hostname || r.endpoint_id;
+  const profile = (r: CollectionRow) => "request" in r ? r.request.scope.profile_id : r.profile;
+  const state = (r: CollectionRow) => "request" in r ? reachTone(reachState(r.request, new Date())) : collectionTone(r.status);
   return [
     {
       key: "endpoint",
-      header: "Endpoint",
+      header: "Source",
       width: 170, min: 140, priority: 10,
-      sort: (r) => r.endpoint_hostname || r.endpoint_id,
+      sort: source,
       render: (r) => (
         <>
           {ctx.fresh.has(`collection:${r.id}`) && <NewDot />}
-          <Safe text={r.endpoint_hostname || r.endpoint_id} max={80} />
+          <Safe text={source(r)} max={80} />
           {/* Several endpoints can have one host name: the start of the id says which one. */}
-          <span className="muted small mono"> <Safe text={r.endpoint_id.slice(0, 8)} /></span>
+          {"request" in r ? null : <span className="muted small mono"> <Safe text={r.endpoint_id.slice(0, 8)} /></span>}
         </>
       ),
     },
-    { key: "profile", header: "Profile", width: 130, min: 100, priority: 6, sort: (r) => r.profile, render: (r) => <Safe text={r.profile} max={40} /> },
+    { key: "profile", header: "Profile", width: 130, min: 100, priority: 6, sort: profile, render: (r) => <Safe text={profile(r)} max={40} /> },
     {
       key: "state",
       header: "State",
       width: 300, min: 190, priority: 9, grow: true,
-      sort: (r) => collectionTone(r.status).label,
+      sort: (r) => state(r).label,
       render: (r) => (
         <>
-          <StatusPill info={collectionTone(r.status)} />
-          {r.message ? (
+          <StatusPill info={state(r)} />
+          {"request" in r ? <span title={showText(coverageSummary(r.request))}> {coverageSummary(r.request)}</span> : r.message ? (
             <span className="muted">
               {" "}
               <Safe text={r.message} max={160} />
@@ -178,8 +188,8 @@ export function collectionColumns(ctx: TableContext): Column<Collection>[] {
         </>
       ),
     },
-    { key: "progress", header: "Progress", width: 230, min: 130, priority: 7, render: (r) => <span className="mono">{formatProgress(r.stats, r.status)}</span> },
-    { key: "started", header: "Started (UTC)", width: 232, min: 232, priority: 3, sort: (r) => time(r.started_at ?? r.requested_at), render: (r) => (r.started_at ? <Time iso={r.started_at} /> : <span className="muted">not started</span>) },
+    { key: "progress", header: "Progress", width: 230, min: 130, priority: 7, render: (r) => <span className="mono">{"request" in r ? `${r.request.evidence.length} verified` : formatProgress(r.stats, r.status)}</span> },
+    { key: "started", header: "Started (UTC)", width: 232, min: 232, priority: 3, sort: (r) => "request" in r ? null : time(r.started_at ?? r.requested_at), render: (r) => "request" in r ? null : (r.started_at ? <Time iso={r.started_at} /> : <span className="muted">not started</span>) },
   ];
 }
 

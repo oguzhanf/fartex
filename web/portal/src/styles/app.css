@@ -424,6 +424,30 @@ progress.bar {
   .context-bar .btn kbd {
     display: none;
   }
+  .ctx-case ~ .palette-field {
+    flex: none;
+    min-width: 0;
+    gap: var(--s1);
+  }
+  .ctx-case ~ .palette-field span {
+    display: none;
+  }
+  .context-bar .btn {
+    padding-inline: 6px;
+  }
+  .guided-pending {
+    display: grid;
+    grid-template-columns: auto auto;
+    height: 38px;
+    row-gap: 0;
+    font-size: var(--fs-small);
+  }
+  .guided-pending > .icon {
+    grid-row: 1 / 3;
+  }
+  .guided-pending > span {
+    grid-column: 2 / -1;
+  }
 }
 .palette-field {
   display: inline-flex;
@@ -536,6 +560,14 @@ progress.bar {
 .ws-section {
   position: absolute;
   inset: 0;
+}
+.ws-graph {
+  display: flex;
+  flex-direction: column;
+}
+.ws-graph > .graph {
+  flex: 1;
+  min-height: 0;
 }
 .ws-section {
   background: var(--surface);
@@ -998,6 +1030,9 @@ table.grid tbody tr.sel {
   flex-direction: column;
   height: 100%;
   min-width: 0;
+}
+.inspector:focus-visible {
+  outline-offset: -2px;
 }
 .insp-head {
   flex: none;
@@ -1791,6 +1826,20 @@ svg:has(.host-relationship:is(:hover, :focus)) .host-relationship:not(:hover, :f
 }
 .graph-note.quiet {
   color: var(--text-2);
+}
+/* Workspace messages have their own row. Only canvas notes float inside the stage. */
+.ws-graph > .graph-note {
+  position: static;
+  flex: none;
+  order: -1;
+  max-width: none;
+  padding: 0;
+  border: 0;
+}
+.ws-graph > .graph-note.quiet {
+  align-self: center;
+  margin: auto;
+  padding: var(--s2) var(--s3);
 }
 .graph-note.empty {
   /* At the left, where the graph of an empty case has no card: it is one column, in the middle of the canvas. */

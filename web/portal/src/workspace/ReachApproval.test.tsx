@@ -2,11 +2,13 @@ import { Children, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { ReachDecision, ReachRequest } from "../api";
+import { buildActivity } from "../activity";
+import { collectionColumns, evidenceColumns } from "./tables";
 import { SseParser } from "../events";
-import { reachAccessDenied, reachNotice, withoutRevokedReach } from "./reachAccess";
+import { guidedRows, reachAccessDenied, reachNotice, withoutRevokedReach } from "./reachAccess";
 import { createReachApi } from "./reachApi";
 import { ReachDecisionActions, ReachRequestDetails } from "./ReachApproval";
-import { gapWords, previewIsCurrent, reachState, reachStateWords } from "./reachPresentation";
+import { coverageSummary, gapWords, previewIsCurrent, reachState, reachStateWords } from "./reachPresentation";
 import { ALL_REFRESH, planFor } from "./refreshPlan";
 
 const caseId = "00000000-0000-4000-8000-000000000001";
@@ -53,6 +55,53 @@ const pending: ReachRequest = {
   coverage: null,
   evidence: [],
 };
+
+describe("guided results in the case workspace", () => {
+  const finished: ReachRequest = {
+    ...pending, state: "approved", collection_id: "job-1", job_status: "done", outcome: "partial",
+    coverage: { state: "partial", window_start, window_end, gaps: [{ reason: "retention", window_start, window_end }] },
+    evidence: [{ id: evidenceId, size_bytes: 201 }],
+  };
+  const ctx = { collections: [], fresh: new Set<string>(), onSelect: vi.fn() };
+  const kase = { id: caseId, ref: "C-1", status: "open" as const, title: "Fixture", created_at: window_start };
+  it("counts the guided job and verified receipt, without inventing an endpoint or file metadata", () => {
+    const guided = guidedRows(caseId, [pending, finished]);
+    expect(guided.collections.map((r) => r.id)).toEqual(["job-1"]);
+    expect(guided.evidence.map((r) => r.id)).toEqual([evidenceId]);
+    const jobs = renderToStaticMarkup(<>{collectionColumns(ctx).map((c) => <span key={c.key}>{c.render(guided.collections[0])}</span>)}</>);
+    expect(jobs).toContain("Fixture logs");
+    expect(jobs).toContain("Done");
+    expect(jobs).toContain("Partial coverage");
+    expect(jobs).toContain("Outside source retention");
+    const items = renderToStaticMarkup(<>{evidenceColumns(ctx).map((c) => <span key={c.key}>{c.render(guided.evidence[0])}</span>)}</>);
+    expect(items).toContain("Verified collection item");
+    expect(items).toContain("201 B");
+    expect(items).not.toMatch(/Added by hand|SHA-256/);
+  });
+  it("shows current status at request time with a selectable link to the guided job", () => {
+    const guided = guidedRows(caseId, [{ ...finished, scope: { ...finished.scope, target_id: "fixture-partial" } }]);
+    const rows = buildActivity({ kase, collections: [], findings: [], evidence: [], guided: guided.collections });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ at: finished.at, selection: { kind: "collection", id: "job-1" } });
+    expect(rows[0].tone.label).toBe("Done");
+    expect(rows[0].text).toBe("Guided · Partial coverage · 1 verified · fixture-partial");
+    expect(coverageSummary(finished)).toBe("Partial coverage · Outside source retention");
+  });
+  it("does not call a revocation a source failure or repeat the state pill", () => {
+    const revoked: ReachRequest = { ...pending, state: "revoked", collection_id: "job-2", job_status: "failed",
+      scope: { ...pending.scope, target_id: "fixture-cancel" } };
+    const guided = guidedRows(caseId, [revoked]);
+    const [activity] = buildActivity({ kase, collections: [], findings: [], evidence: [], guided: guided.collections });
+    expect(activity.tone.label).toBe("Revoked");
+    expect(activity.text).toBe("Guided · fixture-cancel");
+    expect(coverageSummary(revoked)).toBe("");
+  });
+  it("drops results from another case, a revoked request or withdrawn access", () => {
+    for (const rows of [[{ ...finished, case_id: "other" }], withoutRevokedReach([finished], finished.id), null]) {
+      expect(guidedRows(caseId, rows)).toEqual({ collections: [], evidence: [] });
+    }
+  });
+});
 
 type ButtonProps = {
   children: ReactNode;

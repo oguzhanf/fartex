@@ -7,7 +7,7 @@ import { Section } from "../uiWork";
 import { Link, Prop, Props, Related } from "./inspectorParts";
 import { ReachLimitsDetails, ReachScopeDetails, ReachTime, ReachWindow } from "./ReachScopeDetails";
 import { reachApi } from "./reachApi";
-import { gapWords, previewIsCurrent, reachState, reachTone, type ReachPreview } from "./reachPresentation";
+import { gapWords, previewIsCurrent, reachState, reachTone, reportedGap, type ReachPreview } from "./reachPresentation";
 
 const LABELS: Record<ReachDecision, string> = { approve: "Approve", deny: "Deny", revoke: "Revoke" };
 const QUESTIONS: Record<ReachDecision, string> = {
@@ -96,17 +96,6 @@ function Gap({ kind, start, end }: { kind: string; start?: string | null; end?: 
       <p>{words.next}</p>
     </li>
   );
-}
-
-function reportedGap(request: ReachRequest): string | null {
-  const { coverage, outcome } = request;
-  if (outcome === "empty" && coverage?.state !== "verified") return "unknown_coverage";
-  if (outcome && outcome !== "complete") return outcome;
-  if (request.state === "denied") return "denied";
-  if (request.job_status === "failed") return "failed";
-  if (coverage?.state === "partial") return "partial";
-  if (coverage?.state === "unknown" || (request.job_status === "done" && !coverage)) return "unknown_coverage";
-  return null;
 }
 
 export function ReachRequestDetails({ request, onEvidence, decision }: { request: ReachRequest | null; onEvidence: (id: string) => void; decision?: ReactNode }) {

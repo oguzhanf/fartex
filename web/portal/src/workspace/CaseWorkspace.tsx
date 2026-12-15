@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { buildActivity, type ActivityRow, type Selection } from "../activity";
-import { api, type Collection, type Endpoint, type EvidenceItem, type Finding, type ReachEvidence } from "../api";
+import { api, type Endpoint, type Finding, type ReachEvidence } from "../api";
 import { canCancel, unreachableLine } from "../collections";
 import { isModalOpen, runCommand, useCommand } from "../commands";
 import { buildDocModel, nodeId, type GraphView as ViewName, type WorkView } from "../graph/model";
@@ -28,7 +28,9 @@ import { ErrorLine, Skeleton } from "../ui";
 import { forPage, useKeydown } from "../uiWork";
 import { EndpointPicker } from "./EndpointPicker";
 import { Inspector } from "./Inspector";
-import { activityColumns, collectionColumns, endpointColumns, evidenceColumns, findingColumns, type TableContext } from "./tables";
+import { activityColumns, collectionColumns, endpointColumns, evidenceColumns, findingColumns, type CollectionRow, type EvidenceRow, type TableContext } from "./tables";
+import { guidedRows } from "./reachAccess";
+import type { RequestView } from "./ReachWorkspace";
 import { TimelinePanel } from "./TimelinePanel";
 import { viewForSelection } from "./viewSelection";
 import { UploadTray } from "./UploadTray";
@@ -46,14 +48,14 @@ const GraphView = lazy(() => import("../graph/GraphView"));
 // The Hosts overview is a chunk of its own too: a case that opens on the graph never loads it, and the other way round.
 const HostsOverviewView = lazy(() => import("../graph/HostsOverview").then((m) => ({ default: m.HostsOverviewView })));
 
-const evKey = (e: EvidenceItem) => e.id;
+const evKey = (e: EvidenceRow) => e.id;
 const fiKey = (f: Finding) => f.id;
-const coKey = (c: Collection) => c.id;
+const coKey = (c: CollectionRow) => c.id;
 const enKey = (e: Endpoint) => e.id;
 const acKey = (r: ActivityRow) => r.id;
-const evText = (e: EvidenceItem) => `${e.original_name} ${e.sha256} ${e.kind}`;
+const evText = (e: EvidenceRow) => "request" in e ? `Verified collection item ${e.id} ${e.request.scope.source}` : `${e.original_name} ${e.sha256} ${e.kind}`;
 const fiText = (f: Finding) => `${f.title} ${f.summary} ${f.severity ?? ""} ${f.certainty ?? ""}`;
-const coText = (c: Collection) => `${c.endpoint_hostname} ${c.profile} ${c.status}`;
+const coText = (c: CollectionRow) => "request" in c ? `Guided ${c.request.scope.source} ${c.request.scope.profile_id} ${c.request.job_status ?? c.request.state} ${c.request.outcome ?? ""}` : `${c.endpoint_hostname} ${c.profile} ${c.status}`;
 const enText = (e: Endpoint) => `${e.hostname} ${e.os}`;
 const acText = (r: ActivityRow) => r.text;
 
@@ -76,18 +78,19 @@ const fileDrag = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer
 interface Props {
   caseId: string;
   operatorId: string;
+  investigator?: boolean;
   section?: Exclude<CaseSection, "workspace">;
 }
 
 /** The case workspace: graph, lower panel, inspector. Everything is one set of objects with three views. */
-export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
-  const data = useCaseData(caseId);
+export default function CaseWorkspace({ caseId, operatorId, investigator, section }: Props) {
+  const data = useCaseData(caseId, investigator);
   const { prefs, update } = useLayout();
   const up = useUploads(caseId, data.refreshSoon);
   const [sel, setSel] = useState<Selection | null>(null);
   const [inspOpen, setInspOpen] = useState(false);
   const [relationship, setRelationship] = useState<RelationshipDetail | null>(null);
-  const [reachReceipt, setReachReceipt] = useState<ReachEvidence | null>(null);
+  const [reachView, setReachView] = useState<RequestView>({ rows: null, fetchedAt: null, error: null });
   const receiptId = useRef<string | null>(null);
   const relationshipLabels = useRelationshipLabels();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -115,12 +118,21 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
   const aiModel = useShell().model;
   const inv = useInvestigations(caseId, data.investigationsStamp);
   const { kase, evidence, findings, collections, endpoints } = data;
+  const guided = useMemo(() => guidedRows(caseId, reachView.rows), [caseId, reachView.rows]);
+  const evidenceRows = useMemo(() => evidence && [...guided.evidence, ...evidence], [guided, evidence]);
+  const collectionRows = useMemo(() => collections && [...guided.collections, ...collections], [guided, collections]);
   const loaded = !!kase && evidence !== null && findings !== null && collections !== null;
   // The graph document is the other half: a layout made before it arrived is not kept.
   const graphReady = loaded && data.graph !== null;
+  useEffect(() => {
+    if (data.graphNotice) {
+      setRelationship(null);
+      setMaximised(false);
+    }
+  }, [data.graphNotice]);
   // The Hosts overview, and the view that the case opens on (see `defaultViewFor`). A choice of the person always wins.
   const overview = useMemo(() => (data.graph ? buildHostOverview(data.graph) : null), [data.graph]);
-  const decided: WorkView | null = chosen ?? (overview ? defaultViewFor(overview) : data.graphError ? "trail" : null);
+  const decided: WorkView | null = data.graphNotice ? null : chosen ?? (overview ? defaultViewFor(overview) : null);
   const workView: WorkView = decided ?? "trail";
   // The graph views build their model from `view`; the Hosts overview has no graph model, so it leaves the trail's.
   const view: ViewName = workView === "hosts" ? "trail" : workView;
@@ -213,7 +225,6 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
   const openReachEvidence = useCallback((next: ReachEvidence | null) => {
     const previous = receiptId.current;
     receiptId.current = next?.id ?? null;
-    setReachReceipt(next);
     if (next) selectItem({ kind: "evidence", id: next.id }, true);
     else if (previous) setSel((selection) => selection?.kind === "evidence" && selection.id === previous ? null : selection);
   }, [selectItem]);
@@ -473,13 +484,13 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
       title: kase.title,
       status: kase.status,
       createdAt: kase.created_at,
-      evidence: evidence?.length ?? 0,
+      evidence: evidenceRows?.length ?? 0,
       findings: findings?.length ?? 0,
-      collections: collections?.length ?? 0,
+      collections: collectionRows?.length ?? 0,
       attention,
     });
     document.title = `${showText(kase.ref, 40)} ${showText(kase.title, 80)} - fartex`;
-  }, [kase, evidence, findings, collections, attention, data.loadError]);
+  }, [kase, evidenceRows, findings, collectionRows, attention, data.loadError]);
   useEffect(
     () => () => {
       shell.setCaseInfo(null);
@@ -558,13 +569,13 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
   const enCols = useMemo(() => endpointColumns(collections ?? []), [collections]);
   const acCols = useMemo(() => activityColumns(), []);
   const activity = useMemo(
-    () => (loaded ? buildActivity({ kase, collections, evidence, findings }) : null),
-    [loaded, kase, collections, evidence, findings],
+    () => (loaded ? buildActivity({ kase, collections, evidence, findings, guided: guided.collections }) : null),
+    [loaded, kase, collections, evidence, findings, guided],
   );
 
-  const onEv = useCallback((r: EvidenceItem, o: { open: boolean }) => selectItem({ kind: "evidence", id: r.id }, o.open), [selectItem]);
+  const onEv = useCallback((r: EvidenceRow, o: { open: boolean }) => selectItem({ kind: "evidence", id: r.id }, o.open), [selectItem]);
   const onFi = useCallback((r: Finding, o: { open: boolean }) => selectItem({ kind: "finding", id: r.id }, o.open), [selectItem]);
-  const onCo = useCallback((r: Collection, o: { open: boolean }) => selectItem({ kind: "collection", id: r.id }, o.open), [selectItem]);
+  const onCo = useCallback((r: CollectionRow, o: { open: boolean }) => selectItem({ kind: "collection", id: r.id }, o.open), [selectItem]);
   const onEn = useCallback((r: Endpoint, o: { open: boolean }) => selectItem({ kind: "endpoint", id: r.id }, o.open), [selectItem]);
   const onAc = useCallback((r: ActivityRow, o: { open: boolean }) => selectItem(r.selection, o.open), [selectItem]);
 
@@ -572,6 +583,8 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
 
   const keyFor = (kind: Selection["kind"]) => (sel?.kind === kind ? sel.id : null);
   const listError = data.listError ? <ErrorLine message={data.listError} onRetry={data.refresh} /> : undefined;
+  const guidedError = reachView.error ? <ErrorLine message={reachView.error} onRetry={() => runCommand("guidedCollection")} /> : undefined;
+  const activityError = guidedError ? <>{listError}{guidedError}</> : listError;
   const collError = data.collError ? <ErrorLine message={data.collError} onRetry={data.refreshCollections} /> : undefined;
   const collectorLine = unreachableLine(endpoints?.collector);
 
@@ -592,13 +605,13 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
         return (
           <DataTable
             label="Evidence"
-            rows={evidence}
+            rows={evidenceRows}
             columns={evCols}
             rowKey={evKey}
             text={evText}
             selectedKey={keyFor("evidence")}
             onSelect={onEv}
-            error={listError}
+            error={activityError}
             tools={addButton}
             empty={<p>No evidence yet. Press <kbd>u</kbd> to add files, or <kbd>c</kbd> to collect from an endpoint.</p>}
           />
@@ -658,7 +671,7 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
         return (
           <DataTable
             label="Collections"
-            rows={collections}
+            rows={collectionRows}
             columns={coCols}
             rowKey={coKey}
             text={coText}
@@ -667,6 +680,7 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
             error={
               <>
                 {collError}
+                {guidedError}
                 {collectorLine && (
                   <p className="error-line" role="status">
                     <span className="error-glyph" aria-hidden="true">
@@ -692,7 +706,7 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
             selectedKey={keyFor("endpoint")}
             onSelect={onEn}
             error={data.endpointsError ? <ErrorLine message={data.endpointsError} onRetry={data.loadEndpoints} /> : undefined}
-            empty={<p>No endpoints are enrolled yet.</p>}
+            empty={<p>No endpoints are enrolled yet.{guided.collections.length > 0 && " Guided sources are listed under Collections."}</p>}
           />
         );
       default:
@@ -705,7 +719,7 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
             text={acText}
             selectedKey={null}
             onSelect={onAc}
-            error={listError}
+            error={activityError}
             empty={<p>Nothing has happened in this case yet.</p>}
           />
         );
@@ -725,11 +739,11 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
   const showInspector = sel !== null && inspOpen;
   const counts: Record<PanelTab, number | null> = {
     activity: activity ? activity.length : null,
-    evidence: evidence ? evidence.length : null,
+    evidence: evidenceRows?.length ?? null,
     findings: findings ? findings.length : null,
     timeline: null,
     investigator: inv.runs ? inv.notes.length : null,
-    collections: collections ? collections.length : null,
+    collections: collectionRows?.length ?? null,
     endpoints: endpoints ? endpoints.items.length : null,
   };
   const panelToggleLabel = prefs.panelCollapsed ? "Show the lower panel (Ctrl+J)" : "Hide the lower panel (Ctrl+J)";
@@ -776,7 +790,9 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
     </div>
   ) : (
     <div className="ws-graph">
-      {decided === null && <div className="graph-note quiet">Loading the case...</div>}
+      {decided === null && !data.listError && !data.graphError && (
+        <div className="graph-note quiet" role="status">{data.graphNotice ?? "Loading the case..."}</div>
+      )}
       {decided === "hosts" && overview && (
         <Suspense fallback={<div className="graph-note quiet">Loading the hosts...</div>}>
           <HostsOverviewView
@@ -896,7 +912,7 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
             {relationship ? <RelationshipInspector detail={relationship} onClose={() => setRelationship(null)} /> : sel && <Inspector
               selection={sel}
               data={data}
-              reachReceipt={reachReceipt}
+              guided={guided}
               onSelect={(s) => selectItem(s, true)}
               onClose={() => setInspOpen(false)}
               onCollect={(id) => openPicker(id)}
@@ -940,7 +956,7 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
       {kase && (
         <Suspense fallback={null}>
           <ReachWorkspace caseId={caseId} operatorId={operatorId} caseOpen={kase.status !== "closed"} live={data.live}
-            subscribeReach={data.subscribeReach} onEvidence={openReachEvidence} />
+            subscribeReach={data.subscribeReach} onEvidence={openReachEvidence} view={reachView} setView={setReachView} />
         </Suspense>
       )}
       {!loaded && !data.listError && <span className="sr" role="status">Loading the case</span>}

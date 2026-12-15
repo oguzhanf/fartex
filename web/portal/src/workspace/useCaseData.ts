@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type CaseItem, type Collection, type EndpointList, type EvidenceItem, type Finding, type GraphDoc } from "../api";
+import { api, ApiError, type CaseItem, type Collection, type EndpointList, type EvidenceItem, type Finding, type GraphDoc, type GraphReply } from "../api";
 import { openEventStream, type EventStreamHandle, type LiveState } from "../events";
 import { browserVisibilityEnv, watchPageVisibility } from "../streamGate";
 import { createRefetcher, type Refetcher } from "../throttle";
@@ -16,9 +16,15 @@ const GRAPH_GAP_MS = 1000;
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
-export function graphErrorMessage(e: unknown): string {
-  if (e instanceof ApiError && e.status === 404) return "The graph is unavailable for this case.";
-  return message(e, "Could not load the graph.");
+export async function loadCaseGraph(caseId: string, etag: string | null, investigator?: boolean): Promise<GraphReply | { notice: string }> {
+  // An approver can review collection receipts without access to the graph.
+  if (investigator === false) return { notice: "Viewing the graph requires the investigator role and access to this case." };
+  try {
+    return await api.getGraph(caseId, etag);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { notice: "The graph is unavailable for this case." };
+    throw e;
+  }
 }
 
 export interface CaseData {
@@ -37,6 +43,7 @@ export interface CaseData {
   endpointsError: string | null;
   /** The graph document of the case, or null until it has arrived. */
   graph: GraphDoc | null;
+  graphNotice: string | null;
   graphError: string | null;
   /** Rises when an event can have changed the timeline. */
   timelineStamp: number;
@@ -62,7 +69,7 @@ interface Refetchers {
 }
 
 /** Everything the workspace shows about one case, kept fresh by the event stream. */
-export function useCaseData(caseId: string): CaseData {
+export function useCaseData(caseId: string, investigator?: boolean): CaseData {
   const [kase, setKase] = useState<CaseItem | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [caseAccessDenied, setCaseAccessDenied] = useState(false);
@@ -76,6 +83,7 @@ export function useCaseData(caseId: string): CaseData {
   const [endpoints, setEndpoints] = useState<EndpointList | null>(null);
   const [endpointsError, setEndpointsError] = useState<string | null>(null);
   const [graph, setGraph] = useState<GraphDoc | null>(null);
+  const [graphNotice, setGraphNotice] = useState<string | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
   const [timelineStamp, setTimelineStamp] = useState(0);
   const [investigationsStamp, setInvestigationsStamp] = useState(0);
@@ -120,6 +128,7 @@ export function useCaseData(caseId: string): CaseData {
     let haveFindings = false;
     let evidenceScope = 0;
     setGraph(null);
+    setGraphNotice(null);
     setGraphError(null);
     setFindingsLoading(false);
 
@@ -169,15 +178,22 @@ export function useCaseData(caseId: string): CaseData {
     };
     const runGraph = async () => {
       try {
-        const r = await api.getGraph(caseId, etag);
+        const r = await loadCaseGraph(caseId, etag, investigator);
         if (dead) return;
-        if (!r.notModified) {
+        if ("notice" in r) {
+          etag = null;
+          setGraph(null);
+          setGraphNotice(r.notice);
+        } else if (!r.notModified) {
+          setGraphNotice(null);
           etag = r.etag;
           setGraph(r.doc);
         }
         setGraphError(null);
       } catch (e) {
-        if (!dead) setGraphError(graphErrorMessage(e));
+        if (dead) return;
+        setGraphNotice(null);
+        setGraphError(message(e, "Could not load the graph."));
       }
     };
 
@@ -301,7 +317,7 @@ export function useCaseData(caseId: string): CaseData {
       r.graph.cancel();
       if (rf.current === r) rf.current = null;
     };
-  }, [caseId, loadEndpoints]);
+  }, [caseId, investigator, loadEndpoints]);
 
   // The collector state comes with the endpoint list. Ask again now and then.
   useEffect(() => {
@@ -323,6 +339,7 @@ export function useCaseData(caseId: string): CaseData {
     endpoints,
     endpointsError,
     graph,
+    graphNotice,
     graphError,
     timelineStamp,
     investigationsStamp,

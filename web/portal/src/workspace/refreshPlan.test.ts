@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ALL_REFRESH, planFor } from "./refreshPlan";
 
 describe("planFor: what a stream event makes the workspace load again", () => {
+  it("refreshes the graph after a brokered collection changes the graph revision", () => {
+    expect(planFor("graph.changed")).toEqual(planFor("graph.updated"));
+  });
   it("loads the graph on the four events of the contract", () => {
     for (const t of ["graph.updated", "evidence.added", "finding.recorded", "detection.updated"]) {
       expect(planFor(t).graph, t).toBe(true);

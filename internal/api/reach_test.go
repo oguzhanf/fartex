@@ -217,6 +217,24 @@ func TestM2ReachAPIEnforcesAuthority(t *testing.T) {
 			if !ok || coverage["state"] != "partial" || len(list(t, coverage, "gaps")) != 1 {
 				t.Fatalf("safe coverage = %v", row["coverage"])
 			}
+			t.Run("other_case_operator_cannot_see_receipts", func(t *testing.T) {
+				actor := ledger.NewID()
+				session := secondReachSession(t, f, actor)
+				execReachFixture(t, f, `INSERT INTO reach_memberships (case_id,target_id,profile_id,actor_id,revision,can_request,can_approve,operation)
+					SELECT case_id,target_id,profile_id,$1,revision,true,false,operation FROM reach_memberships WHERE case_id=$2 AND actor_id=$3`,
+					actor, caseB, requester)
+				own := doRequest(f.server, "GET", "/api/v1/cases/"+caseB+"/reach-requests", "", session, true)
+				if own.Code != 200 || len(list(t, decodeJSON(t, own), "items")) != 0 {
+					t.Fatal("expected an empty guided list for the other case")
+				}
+				for _, path := range []string{requests, casePath + "/evidence", "/api/v1/evidence/" + retainedID} {
+					got := doRequest(f.server, "GET", path, "", session, true)
+					assertError(t, got, 404, "not_found")
+					if strings.Contains(got.Body.String(), retainedID) || strings.Contains(got.Body.String(), collectionID) {
+						t.Fatal("another case's operator saw guided custody data")
+					}
+				}
+			})
 			for _, id := range []string{sealedID, legacyID} {
 				for _, suffix := range []string{"", "/content", "/custody"} {
 					assertError(t, f.do("GET", "/api/v1/evidence/"+id+suffix, nil, ""), 404, "not_found")
@@ -292,7 +310,7 @@ func secondReachSession(t *testing.T, f *dbFixture, actor string) *http.Cookie {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execReachFixture(t, f, `INSERT INTO operators (id,name) VALUES ($1,'fixture approver')`, actor)
+	execReachFixture(t, f, `INSERT INTO operators (id,name) VALUES ($1,$2)`, actor, "fixture "+actor)
 	execReachFixture(t, f, `INSERT INTO sessions (id,operator_id,token_hash,created_at,expires_at) VALUES ($1,$2,$3,now(),now()+interval '1 hour')`, ledger.NewID(), actor, auth.HashToken(token))
 	return &http.Cookie{Name: auth.CookieName, Value: token}
 }

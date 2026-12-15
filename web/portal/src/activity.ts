@@ -3,6 +3,8 @@ import type { CaseItem, Collection, EvidenceItem, Finding } from "./api";
 import { collectionTone, severityTone, type ToneInfo } from "./tone";
 import { concatParts, partsToText, showParts, type TextPart } from "./text";
 import type { NodeKind } from "./graph/model";
+import type { GuidedJob } from "./workspace/reachAccess";
+import { coverageLabel, reachState, reachTone } from "./workspace/reachPresentation";
 
 export interface Selection {
   /** A node of the graph, or `run`: one investigation of the AI model, which the graph does not show. */
@@ -26,6 +28,7 @@ export interface ActivityInput {
   collections: Collection[];
   evidence: EvidenceItem[];
   findings: Finding[];
+  guided?: GuidedJob[];
 }
 
 const MAX_ROWS = 300;
@@ -37,7 +40,7 @@ const row = (r: Omit<ActivityRow, "text" | "parts">, ...pieces: (string | readon
   return { ...r, text: partsToText(parts), parts };
 };
 
-export function buildActivity({ kase, collections, evidence, findings }: ActivityInput): ActivityRow[] {
+export function buildActivity({ kase, collections, evidence, findings, guided = [] }: ActivityInput): ActivityRow[] {
   if (!kase) return [];
   const rows: ActivityRow[] = [
     row({ id: `case:${kase.id}:opened`, at: kase.created_at, tone: NEUTRAL, selection: { kind: "case", id: kase.id } }, "Case ", showParts(kase.ref, 40), " opened"),
@@ -49,6 +52,16 @@ export function buildActivity({ kase, collections, evidence, findings }: Activit
       const tone = collectionTone(c.status);
       rows.push(row({ id: `collection:${c.id}:finished`, at: c.finished_at, tone, selection: { kind: "collection", id: c.id } }, "Collection on ", host, `: ${tone.label}`));
     }
+  }
+  // The guided API supplies the request time and current state, not a completion timestamp.
+  for (const { id, request } of guided) {
+    const state = reachState(request, new Date());
+    const tone = reachTone(state);
+    const count = request.evidence.length;
+    const coverage = state === "done" || state === "running" || (state === "revoked" && count > 0) ? coverageLabel(request) : "";
+    const summary = ["Guided", coverage, count ? `${count} verified` : ""].filter(Boolean).join(" · ");
+    rows.push(row({ id: `guided:${id}`, at: request.at, tone, selection: { kind: "collection", id } },
+      `${summary} · `, showParts(request.scope.target_id || request.scope.source, 60)));
   }
   for (const e of evidence) {
     rows.push(row({ id: `evidence:${e.id}:added`, at: e.added_at, tone: NEUTRAL, selection: { kind: "evidence", id: e.id } }, "Evidence added: ", showParts(e.original_name, 80)));
