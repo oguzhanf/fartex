@@ -810,3 +810,19 @@ The final synthetic controller run returned 3, incomplete. Search, detail and ch
 The Task 11 query archive matched SHA-256 `bdf6f8c46a99f86eda8eb91208615850f8fd599cebaa2586cfb7b8552c9dd8cf` and its production Go sources were unchanged. The offline YARA-X build used two jobs and 6 GiB. The Go 1.26.12 suites used 2 GiB, two CPUs, GOMAXPROCS=2, GOGC=50, serial package execution, count one and disk-backed PostgreSQL 17.12 with UTF-8 and SCRAM. The first snapshot omitted the build directory and failed two Dockerfile checks. After restoring the inputs the full default rerun passed 2,522/0/27 and the fake-tag suite passed 2,536/0/27, in passed/failed/skipped order. Both recorded 47/0/9 packages. API race passed 207/0/0. Linux vet, the CGO-disabled API build and gofmt on changed files passed. Repository-wide gofmt also listed two untouched launcher files, `custody_recovery.go` and `fakeengine_test.go`.
 
 Portal tsc passed, Vitest passed 1,019 tests and the production entry measured 189,421 bytes. No new dependency was added. Filtered host inventories showed zero remaining `fxbr` containers, images, volumes or networks and seven running healthy development containers.
+
+### As built — synthetic browser checks, 15 December 2026
+
+The [browser harness](../../scripts/test/browser/run.mjs) ran 21 checks across M2 and M3. Eighteen passed and three failed, including the [M2 walkthrough](M2-collection-and-credentials.md#as-built--synthetic-browser-walkthrough-15-december-2026) and both graph captures. The private disposable engine blocked egress. Chromium `156.0.8078.149` ran with both `--disable-component-update` and `--disable-background-networking` verified. The origin check recorded zero external requests. **Gate b did not run.** The hostile-text sink inventory remains unverified. No milestone exit is claimed.
+
+**Gate c passed all six [analysis checks](../../scripts/test/browser/analysis.browser.mjs).** At 1280 × 800 with the lower panel maximized, the first event was visible, row height was 30 px, estimated capacity was 11 rows and the document had no horizontal overflow. Alternating empty and populated searches presented the expected result states. The evidence pivot preserved the SHA-256 and displayed custody information. During a stalled search, the stale-results notice appeared and the command palette and evidence tab remained usable.
+
+Each timing is a **fixture observation, provisional, awaiting owner**. All values are milliseconds in the tested workload. The browser used two animation frames to observe a paint opportunity. The finding fixture used PostgreSQL commit timestamps for manually created findings and live browser refresh.
+
+| Interval | Target | Samples in order | p50 | p95 | Worst |
+|---|---:|---|---:|---:|---:|
+| Keydown to visible input | 100 | 25, 25.9, 33.1, 18, 18.1 | 25 | 33.1 | 33.1 |
+| Event request to presented result | 1,000 | 116, 120, 121, 135, 120, 135 | 120 | 135 | 135 |
+| Finding commit to paint opportunity | 2,000 | 154, 1148, 625, 1119, 605 | 625 | 1148 | 1148 |
+
+**Gate d passed 10 captures and failed two.** Overview, case, evidence with custody, search and findings passed in light and dark at 1440 × 900. Both graph checks timed out waiting for the first visible `.graph-stage canvas` at [run.mjs line 128](../../scripts/test/browser/run.mjs#L128). Graph data was visible in both failure captures. The files `m3-graph-light.png` and `m3-graph-dark.png` are exact copies of the corresponding `failure-m3-graph-<theme>.png` captures. Both results remain failures. Agents and Briefs had no portal routes and did not run. No portal defect was confirmed.

@@ -1089,3 +1089,16 @@ The M1 update preserved the old evidence and finding. The first controller attem
 | Analyst walkthrough, isolation only | 1 | 0 | 45 |
 
 The separate offline lifecycle cases passed 12 install, 16 backup and restore, 17 update and 16 uninstall checks with no failures, skips or findings. The runs used a private disconnected engine with its own storage. No live source or lab was contacted. This is not an M2 or M3 milestone exit.
+
+### As built — synthetic browser walkthrough, 15 December 2026
+
+**Gate a failed. M2 remains incomplete.** A separate [headless run](../../scripts/test/browser/run.mjs) used a synthetic case and three collection requests in the private disposable kit. Engine egress was blocked. Chromium `156.0.8078.149` launched with `--disable-component-update` and `--disable-background-networking` verified on the running process.
+
+| Walkthrough step | Observation |
+|---|---|
+| Open | Passed. The reviewer opened guided collection. |
+| Stale | Passed. The server returned HTTP 409 after a concurrent decision. The changed-preview message appeared and Approve was disabled. |
+| Cancel | Failed. The reviewer chose Revoke, Back (Esc), then Revoke again and confirmed. The server returned HTTP 200 and the capture shows a Revoked badge. [browser.mjs line 91](../../scripts/test/m2/browser.mjs#L91) timed out waiting for “was revoked” or “reads were stopped”. See `failure-m2-walkthrough.png`. |
+| Approve, partial read, receipt and final walkthrough isolation assertion | Did not run after the timeout. |
+
+The walkthrough recorded one correct scripted decision and zero upstream visits. The separate harness origin check passed with zero external requests. Approval, first verified artifact and collection-to-visible timings were unavailable. Analyst decision accuracy and handoff quality remain unmeasured. The timeout establishes no confirmed portal defect.
