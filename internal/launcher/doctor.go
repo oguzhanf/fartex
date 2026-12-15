@@ -282,10 +282,64 @@ func parseDoctorOptions(args []string) (doctorOptions, bool) {
 
 // doctorJSON is the machine-readable report.
 type doctorJSON struct {
-	Version string  `json:"version"`
-	Runtime string  `json:"runtime"`
-	OK      bool    `json:"ok"`
-	Checks  []Check `json:"checks"`
+	Version string       `json:"version"`
+	Runtime string       `json:"runtime"`
+	OK      bool         `json:"ok"`
+	Checks  []Check      `json:"checks"`
+	Steps   []doctorStep `json:"steps"`
+}
+
+// Steps describe only the checks doctor ran. Their codes link to the detailed
+// checks, which retain the original diagnostic text for existing consumers.
+type doctorStep struct {
+	Code   string `json:"code"`
+	Status string `json:"status"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+func doctorSteps(checks []Check) []doctorStep {
+	steps := make([]doctorStep, 0, len(checks))
+	for _, c := range checks {
+		step := doctorStep{Code: c.ID, Status: "passed"}
+		if !c.OK {
+			step.Status = "blocked"
+			if c.Warn {
+				step.Status = "warning"
+			}
+			step.Fix = doctorStepFix(c)
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+// Offer manual guidance only. Do not forward arbitrary commands, elevated
+// privileges, cleanup instructions or checksum-only installation advice.
+func doctorStepFix(c Check) string {
+	switch c.ID {
+	case "runtime-running":
+		return "Check that your approved container engine is running and accessible to your account, or use an approved rootless engine."
+	case "compose-provider":
+		return "Use a Podman environment with Docker Compose v2 as its provider."
+	case "port-free":
+		return "Choose an unused port with fartex up --port N."
+	case "disk-space":
+		return "Check access to the state drive and ensure it has at least 20 GB free."
+	case "registry":
+		return "Check registry connectivity and proxy settings, or use an independently verified offline bundle."
+	case "leftovers":
+		return "Confirm the installation's state folder and journal with its owner before continuing."
+	case "state-permissions":
+		return "Have the installation owner verify ownership and private access to the state folder."
+	case "wsl2", "virtualization":
+		return "Ask the system administrator to verify WSL 2 and virtualization, or use an approved Linux host."
+	case "cpu-arch":
+		return "Use an amd64 or arm64 host with a matching engine architecture."
+	case "runtime-installed", "runtime-version", "compose-available", "compose-version", "memory", "proxy", "clock":
+		return c.Fix
+	default:
+		return "Review this check with the system administrator before continuing."
+	}
 }
 
 // doctorReport prints every check, one line each, with the fix under a failed one.
@@ -298,7 +352,7 @@ func (l *Launcher) doctorReport(ctx context.Context, home string, inst installat
 	}
 	passed := result.passes()
 	if o.json {
-		report := doctorJSON{Version: l.versionString(), Runtime: strings.ToLower(l.rtName()), OK: passed, Checks: result.checks}
+		report := doctorJSON{Version: l.versionString(), Runtime: strings.ToLower(l.rtName()), OK: passed, Checks: result.checks, Steps: doctorSteps(result.checks)}
 		data, _ := json.MarshalIndent(report, "", "  ")
 		fmt.Fprintln(l.out, string(data))
 		if !passed {
