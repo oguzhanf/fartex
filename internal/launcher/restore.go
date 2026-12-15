@@ -611,6 +611,11 @@ func allowedDumpObject(object string) bool {
 		// PostgreSQL lists the input types in each function's TOC identity.
 		// Match those types as well as the name to exclude other overloads.
 		switch name {
+		case "agent_fixture_epoch(uuid, uuid, uuid, uuid, uuid)", "agent_fixture_spawn(uuid, bigint, uuid, text)",
+			"agent_utc(timestamp with time zone)", "agent_guard_limits()", "agent_lock_tree(uuid)",
+			"agent_lease(uuid, bigint)", "agent_reserve_turn(jsonb)", "agent_consume_turn(uuid, bytea)",
+			"agent_settle_turn(uuid, jsonb)", "agent_legacy_fence()":
+			return true
 		case "identity_change(uuid, text, text, jsonb)", "identity_visible_merges(uuid, text, bigint)",
 			"identity_detect_claims(uuid, bigint, jsonb)",
 			"identity_check_claim(uuid, text, jsonb)", "identity_component(uuid, text)", "identity_evidence_visible(uuid, text, jsonb)":

@@ -245,8 +245,14 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	billed := &result.Usage
-	if result.Usage.InputTokens < 0 || result.Usage.OutputTokens < 0 {
+	if !result.Usage.valid() {
 		billed = nil
+	}
+	// Legacy turns cannot request structured output or expose raw provider
+	// metadata. Keep those fields behind the scoped route boundary.
+	if len(result.StructuredOutput) != 0 || result.RawStopCode != "" {
+		s.writeInvalidResult(w, billed)
+		return
 	}
 	switch result.StopReason {
 	case StopEnd, StopToolUse, StopMaxTokens, StopRefused, StopFiltered:

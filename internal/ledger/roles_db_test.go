@@ -116,6 +116,13 @@ var matrix = map[string]decision{
 	"agent_runs":  {api: spec{ops: "S", cols: map[byte][]string{'I': {"id", "case_id", "requested_by", "created_at"}, 'U': {"stop_requested_at", "status", "stop_reason", "message", "finished_at"}}}, agents: colU("S", "status", "stop_reason", "message", "graph_version_read", "tokens_in", "tokens_out", "turns", "model_family", "model_id", "started_at", "finished_at")},
 	"agent_steps": {api: tbl("S"), agents: tbl("SI")},
 	"agent_notes": {api: tbl("S"), agents: tbl("SI")},
+	// Fixture admission is available exclusively through guarded functions.
+	"agent_exercises":   {},
+	"agent_epochs":      {},
+	"agent_workers":     {},
+	"agent_authorities": {},
+	"agent_permits":     {},
+	"agent_turn_audit":  {},
 	// M1d post-fixes: the heartbeat of the gateway. The api reads it. The investigator writes the row of the
 	// gateway (a trigger holds it to that row); it reads it too, because an upsert reads the key.
 	"service_health":       {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},
@@ -228,6 +235,7 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		ledger.RoleAgents:     func(d decision) spec { return d.agents },
 		ledger.RoleNormalizer: func(decision) spec { return none },
 		ledger.RoleScanner:    func(decision) spec { return none },
+		"fartex_gateway":      func(decision) spec { return none },
 	}
 	for _, table := range tables {
 		decided, ok := matrix[table]

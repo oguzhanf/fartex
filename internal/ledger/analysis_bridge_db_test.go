@@ -42,8 +42,12 @@ func TestAnalysisBridgePolicy(t *testing.T) {
 	if stale == nil {
 		t.Fatal("expected pre-upgrade manual lease")
 	}
-	if n, err := ledger.Migrate(ctx, db.Pool); err != nil || n != 1 {
-		t.Fatalf("upgrade from 26 = %d, %v", n, err)
+	latest, versionErr := ledger.LatestSchemaVersion()
+	if versionErr != nil {
+		t.Fatal(versionErr)
+	}
+	if n, err := ledger.Migrate(ctx, db.Pool); err != nil || n != latest-26 {
+		t.Fatalf("upgrade from 26 = %d, %v; want %d migrations", n, err, latest-26)
 	}
 	if want, got := bridgeSchemaDump(t, ledgertest.Open(t)), bridgeSchemaDump(t, db); want != got {
 		t.Fatalf("fresh and populated upgrade DDL differ:\n%s", firstDifference(want, got))

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 )
 
@@ -61,6 +62,8 @@ const (
 	EffortLow    Effort = "low"
 	EffortMedium Effort = "medium"
 	EffortHigh   Effort = "high"
+	EffortXHigh  Effort = "xhigh"
+	EffortMax    Effort = "max"
 )
 
 type Block struct {
@@ -86,16 +89,68 @@ type Tool struct {
 }
 
 type Usage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	// InputTokens includes all four disjoint buckets. OutputTokens includes
+	// billed thinking when reported. All buckets zero means totals only.
+	InputTokens             int `json:"input_tokens"`
+	OutputTokens            int `json:"output_tokens"`
+	UncachedInputTokens     int `json:"uncached_input_tokens,omitempty"`
+	CacheReadInputTokens    int `json:"cache_read_input_tokens,omitempty"`
+	CacheWrite5mInputTokens int `json:"cache_write_5m_input_tokens,omitempty"`
+	CacheWrite1hInputTokens int `json:"cache_write_1h_input_tokens,omitempty"`
+}
+
+func (u Usage) valid() bool {
+	if u.InputTokens < 0 || u.OutputTokens < 0 {
+		return false
+	}
+	remaining := u.InputTokens
+	for _, n := range [...]int{u.UncachedInputTokens, u.CacheReadInputTokens, u.CacheWrite5mInputTokens, u.CacheWrite1hInputTokens} {
+		if n < 0 || n > remaining {
+			return false
+		}
+		remaining -= n
+	}
+	return remaining == 0 || remaining == u.InputTokens
+}
+
+// InputRates uses fixed-point units per token. Set excluded cache rates to
+// zero. The caller supplies only rates applicable to the selected policy.
+type InputRates struct {
+	Uncached, CacheRead, CacheWrite5m, CacheWrite1h int64
+}
+
+// InputCharge prices known usage. Unknown usage requires the reservation ceiling.
+func (u Usage) InputCharge(r InputRates) (int64, error) {
+	if !u.valid() || min(r.Uncached, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h) < 0 {
+		return 0, ErrBadRequest{Message: "Invalid usage or rates."}
+	}
+	if u.UncachedInputTokens == 0 && u.CacheReadInputTokens == 0 && u.CacheWrite5mInputTokens == 0 && u.CacheWrite1hInputTokens == 0 {
+		u.UncachedInputTokens = u.InputTokens
+		r.Uncached = max(r.Uncached, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h)
+	}
+	var charge int64
+	for _, bucket := range [...]struct {
+		n    int
+		rate int64
+	}{
+		{u.UncachedInputTokens, r.Uncached}, {u.CacheReadInputTokens, r.CacheRead},
+		{u.CacheWrite5mInputTokens, r.CacheWrite5m}, {u.CacheWrite1hInputTokens, r.CacheWrite1h},
+	} {
+		if bucket.n > 0 && bucket.rate > (math.MaxInt64-charge)/int64(bucket.n) {
+			return 0, ErrBadRequest{Message: "Input charge overflow."}
+		}
+		charge += int64(bucket.n) * bucket.rate
+	}
+	return charge, nil
 }
 
 type TurnRequest struct {
-	System          string    `json:"system"`
-	Messages        []Message `json:"messages"`
-	Tools           []Tool    `json:"tools,omitempty"`
-	MaxOutputTokens int       `json:"max_output_tokens"`
-	Effort          Effort    `json:"effort,omitempty"`
+	OutputSchema    json.RawMessage `json:"output_schema,omitempty"`
+	System          string          `json:"system"`
+	Messages        []Message       `json:"messages"`
+	Tools           []Tool          `json:"tools,omitempty"`
+	MaxOutputTokens int             `json:"max_output_tokens"`
+	Effort          Effort          `json:"effort,omitempty"`
 	// RunID names the investigation the turn belongs to. It is optional, except
 	// that a turn which carries provider state, or gets it back, needs one: the
 	// gateway signs provider state for one run and refuses it for any other.
@@ -103,10 +158,13 @@ type TurnRequest struct {
 }
 
 type TurnResult struct {
-	Blocks            []Block    `json:"blocks"`
-	StopReason        StopReason `json:"stop_reason"`
-	Usage             Usage      `json:"usage"`
-	ProviderRequestID string     `json:"provider_request_id,omitempty"`
+	StructuredOutput  json.RawMessage `json:"structured_output,omitempty"`
+	RawStopCode       string          `json:"raw_stop_code,omitempty"`
+	UsageKnown        bool            `json:"usage_known,omitempty"`
+	Blocks            []Block         `json:"blocks"`
+	StopReason        StopReason      `json:"stop_reason"`
+	Usage             Usage           `json:"usage"`
+	ProviderRequestID string          `json:"provider_request_id,omitempty"`
 	// ModelFamily and ModelID name the model that answered this turn, as the
 	// provider's identity states them (the same plain strings as GET /v1/status).
 	// The server sets them on every turn from the provider that served it, and
@@ -118,6 +176,14 @@ type TurnResult struct {
 	ModelID     string `json:"model_id,omitempty"`
 	// ModelFingerprint is populated by the caller from the gateway response header.
 	ModelFingerprint string `json:"-"`
+}
+
+func (result TurnResult) ValidateMetadata() error {
+	if !result.Usage.valid() || (result.RawStopCode != "" && !toolNamePattern.MatchString(result.RawStopCode)) ||
+		len(result.StructuredOutput) > maxBlockBytes || (len(result.StructuredOutput) != 0 && !isJSONObject(result.StructuredOutput)) {
+		return ErrBadRequest{Message: "Invalid turn metadata."}
+	}
+	return nil
 }
 
 // Provider implementations must observe context cancellation.
@@ -134,6 +200,10 @@ var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 var runIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 func (req TurnRequest) Validate() error {
+	return req.validate(false)
+}
+
+func (req TurnRequest) validate(routed bool) error {
 	if len(req.System) > maxSystemBytes || len(req.Messages) > maxMessages || len(req.Tools) > maxTools {
 		return ErrBadRequest{Message: "The turn exceeds a request size limit."}
 	}
@@ -142,11 +212,18 @@ func (req TurnRequest) Validate() error {
 	}
 	switch req.Effort {
 	case "", EffortLow, EffortMedium, EffortHigh:
+	case EffortXHigh, EffortMax:
+		if !routed {
+			return ErrBadRequest{Message: "Extended effort requires a route."}
+		}
 	default:
-		return ErrBadRequest{Message: "The effort must be low, medium, or high."}
+		return ErrBadRequest{Message: "Unknown effort."}
 	}
 
-	size := len(req.System)
+	if len(req.OutputSchema) != 0 && (!routed || len(req.OutputSchema) > maxToolSchemaBytes || !isJSONObject(req.OutputSchema)) {
+		return ErrBadRequest{Message: "Invalid or unsupported output schema."}
+	}
+	size := len(req.System) + len(req.OutputSchema)
 	seenTools := make(map[string]struct{}, len(req.Tools))
 	for _, tool := range req.Tools {
 		if !toolNamePattern.MatchString(tool.Name) {

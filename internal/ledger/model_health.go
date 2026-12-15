@@ -56,10 +56,12 @@ func (db *DB) SetAgentRunModel(ctx context.Context, runID, family, model string)
 		}
 		run, err := scanAgentRun(tx.QueryRow(ctx,
 			`UPDATE agent_runs SET model_family = $2, model_id = $3
-			 WHERE id = $1 AND status = 'running' AND model_family IS NULL AND model_id IS NULL RETURNING `+agentRunColumns,
+			 WHERE id = $1 AND status = 'running' AND stop_requested_at IS NULL
+			   AND model_family IS NULL AND model_id IS NULL RETURNING `+agentRunColumns,
 			runID, family, model))
 		if errors.Is(err, pgx.ErrNoRows) {
-			// Already set (or not running): the run as it is.
+			// Historical attribution remains readable after a stop. A stale
+			// worker cannot assign or replace it.
 			out, err = scanAgentRun(tx.QueryRow(ctx, `SELECT `+agentRunColumns+` FROM agent_runs WHERE id = $1`, runID))
 			return err
 		}

@@ -7,6 +7,16 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	// parameter names. The types include PostgreSQL's expanded spellings.
 	for _, object := range []string{
 		"FUNCTION public reach_immutable() fartex",
+		"FUNCTION public agent_fixture_epoch(uuid, uuid, uuid, uuid, uuid) fartex",
+		"FUNCTION public agent_fixture_spawn(uuid, bigint, uuid, text) fartex",
+		"FUNCTION public agent_utc(timestamp with time zone) fartex",
+		"FUNCTION public agent_guard_limits() fartex",
+		"FUNCTION public agent_lock_tree(uuid) fartex",
+		"FUNCTION public agent_lease(uuid, bigint) fartex",
+		"FUNCTION public agent_reserve_turn(jsonb) fartex",
+		"FUNCTION public agent_consume_turn(uuid, bytea) fartex",
+		"FUNCTION public agent_settle_turn(uuid, jsonb) fartex",
+		"FUNCTION public agent_legacy_fence() fartex",
 		"FUNCTION public reach_current(jsonb, uuid, uuid, uuid, text, integer) fartex",
 		"FUNCTION public brokered_operate(uuid, uuid, uuid, text, integer, text, timestamp with time zone, bigint, bigint, bigint, bigint) fartex",
 		"FUNCTION public brokered_live(uuid, uuid, uuid, text, integer) fartex",
@@ -133,6 +143,16 @@ func TestM2BackupDumpObjects(t *testing.T) {
 
 	for _, object := range []string{
 		"FUNCTION public reach_unknown() fartex",
+		"FUNCTION public agent_fixture_epoch(uuid, uuid, uuid, uuid) fartex",
+		"FUNCTION public agent_fixture_spawn(uuid, integer, uuid, text) fartex",
+		"FUNCTION public agent_utc(timestamp without time zone) fartex",
+		"FUNCTION public agent_guard_limits(uuid) fartex",
+		"FUNCTION public agent_lock_tree(text) fartex",
+		"FUNCTION public agent_lease(uuid, integer) fartex",
+		"FUNCTION public agent_reserve_turn(json) fartex",
+		"FUNCTION public agent_consume_turn(uuid, text) fartex",
+		"FUNCTION public agent_settle_turn(uuid, jsonb) fartex_gateway",
+		"FUNCTION public agent_legacy_fence(text) fartex",
 		"FUNCTION public reach_current(jsonb, uuid, uuid, uuid, text, bigint) fartex",
 		"FUNCTION public reach_immutable() other_owner",
 		"FUNCTION public brokered_read_download(uuid, uuid, uuid, text) fartex",

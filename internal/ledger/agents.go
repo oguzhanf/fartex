@@ -305,7 +305,7 @@ func (db *DB) BeginAgentRun(ctx context.Context, id string) (AgentRun, bool, err
 		updated, err := scanAgentRun(tx.QueryRow(ctx,
 			`UPDATE agent_runs SET status = 'running', started_at = $2,
 			        graph_version_read = COALESCE((SELECT max(id) FROM case_events WHERE case_id = $3), 0)
-			 WHERE id = $1 AND status = 'queued' RETURNING `+agentRunColumns, id, at, caseID))
+			 WHERE id = $1 AND status = 'queued' AND stop_requested_at IS NULL RETURNING `+agentRunColumns, id, at, caseID))
 		if err == nil {
 			run, started = updated, true
 			return writeCaseEvent(ctx, tx, caseID, at, EventAgentRun, agentRunEvent(run))
@@ -398,7 +398,7 @@ func appendStepTx(ctx context.Context, tx pgx.Tx, runID, caseID string, in Agent
 	}
 	run, err := scanAgentRun(tx.QueryRow(ctx,
 		`UPDATE agent_runs SET tokens_in = tokens_in + $2, tokens_out = tokens_out + $3, turns = turns + $4
-		 WHERE id = $1 AND status = 'running' RETURNING `+agentRunColumns, runID, in.TokensIn, in.TokensOut, turn))
+		 WHERE id = $1 AND status = 'running' AND stop_requested_at IS NULL RETURNING `+agentRunColumns, runID, in.TokensIn, in.TokensOut, turn))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRun{}, 0, ErrAgentRunNotActive
 	}
@@ -579,11 +579,11 @@ func (db *DB) RecordAgentNote(ctx context.Context, runID string, in NoteInput) (
 		if err := lockCase(ctx, tx, caseID); err != nil {
 			return err
 		}
-		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM agent_runs WHERE id = $1`, runID).Scan(&status); err != nil {
+		var active bool
+		if err := tx.QueryRow(ctx, `SELECT status = 'running' AND stop_requested_at IS NULL FROM agent_runs WHERE id = $1`, runID).Scan(&active); err != nil {
 			return err
 		}
-		if status != AgentRunning {
+		if !active {
 			return ErrAgentRunNotActive
 		}
 		existing, err := scanAgentNote(tx.QueryRow(ctx, `SELECT `+agentNoteColumns+` FROM agent_notes WHERE run_id = $1 AND call_id = $2`, runID, callID))

@@ -99,6 +99,8 @@ Apply owner requirements, then design goals, then the implementation plan, then 
 
 **Container command.** `docker run --rm --network none fxm5-db:dev go test ./internal/gateway -count=1 -p 1 -run '^TestM5RoleConfigContract$'`
 
+**As-built · provisional, awaiting owner.** The existing Go Provider seam and ledger contracts support offline fixtures. Live role admission is disabled. TestM5RoleConfigContract first failed to compile with undefined RoleConfig and Route. In Go 1.26.12 the restored test passed with 13 passes including subtests, 0 failures and 0 skips. It caught 3 of 3 implementation mutations allowing an unknown role, same-provider fallback and an unknown policy revision. The module still pins SDK v1.84.0. The S4 v2 candidate was not adopted. The policy-recording step remains open, including S3/S11, the decision table, thresholds, accounts, credential method, retention, routes, capability qualification, live role mappings and spend limits.
+
 ### Task 1. Enforce durable case and run budgets
 
 **Depends on.** Task 0. No key or lab. **Coverage.** DG-7, DG-11, DG-22 · requirements 3, 4, 9.
@@ -111,6 +113,21 @@ Apply owner requirements, then design goals, then the implementation plan, then 
 - [ ] Serialize admission by exercise envelope when present, then case epoch, root and run. Charge cumulative fan-out at spawn and count active runs and children transactionally. Use an absolute case epoch to carry elapsed limits across retries, stop/redirect and fallback. Reserve input, output, attempts, concurrency and worst-case charge in the approved exercise currency. The exercise ceiling spans all its cases, including qualification if combined. Tie permits to route, digest and lease generation. Cancel or expire unused permits, reconcile known usage once, retain full charges for ambiguous delivery. Record excess actual usage as an accounting anomaly, pause the tree and block subsequent admission. Use a narrow private gateway DB grant limited to authorization, consumption and settlement functions. Direct admission functions recheck scope and actor before granting access.
 
 **Container command.** `docker run --rm --network "$FXM5_NET" -e FARTEX_TEST_DB_URL fxm5-db:dev go test ./internal/ledger -count=1 -p 1 -run '^TestM5Budget'`
+
+**As-built · provisional, awaiting owner.** Migration `0028_agent_admission.sql` supersedes the proposed slot above. Six tables track exercises, epochs, authorities, workers, permits and audit. All 10 functions have pinned paths and no PUBLIC execute. Nine are SECURITY DEFINER. The NOLOGIN gateway receives schema usage and execute only for lease, reserve, consume and settle among these functions. No new views. An explicit fixture switch stops and audits legacy active runs. Migration alone preserves them.
+
+The four budget tests first failed to compile without the ledger methods. On version 27, ConcurrentAdmission, ScopeAndClock and LostReceipt failed on missing agent_fixture_epoch and Upgrade observed zero migrations. The restored tests finished with 15 passes including subtests, 0 failures and 0 skips. Two additional failing sibling-dispatch cases passed after blocking unresolved usage. Each test caught 3 of 3 mutations (12 of 12 total).
+
+| TestM5Budget suffix | Mutations caught |
+|---|---|
+| ConcurrentAdmission | Removed input cap, attempt cap and digest comparison individually |
+| ScopeAndClock | Ignored scope, allowed deadline extension, raised cumulative fan-out |
+| LostReceipt | Allowed expired dispatch, removed consumption audit, suppressed anomaly pause |
+| Upgrade | Changed drain audit action, granted the lock helper, retained PUBLIC execute |
+
+Full Linux Go 1.26.12 suites for Tasks 0 and 1 finished at 2,552 passed / 0 failed / 26 skipped (default) and 2,566 / 0 / 26 (fartex_fake). No required M5 test skipped. The first default run exposed a stale 26-to-latest count and missing test snapshot inputs. The rerun used the exact version delta, committed shared JSON fixture and index metadata. gofmt, Linux vet, role matrix, upgrade, launcher backup checks and PostgreSQL 17.12 custom-format dump and restore passed. Both databases reported version 28 and identical new function grant counts.
+
+Only the synthetic fixture route runs. One synthetic unit per token and attempt bounds of 16 per child, 64 per tree and 128 per epoch are test assumptions. Live limits, currency, exercise ceiling and authorization remain open. No live provider, model qualification, lab or deployed rollout was exercised. The 26 environment-specific skips remain unverified.
 
 ### Task 2. Project typed case facts and fence read tools
 
