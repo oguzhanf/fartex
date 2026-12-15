@@ -145,4 +145,9 @@ func briefJudgementAndClock(t *testing.T) {
 	if d["state"] != "estimate" || d["trigger_id"] != trigger.ID || d["basis"] != nil || len(decodeJSON(t, f.call("GET", "", nil, 200))["deadlines"].([]any)) != 1 {
 		t.Fatal("clock", d)
 	}
+	execReachFixture(t, f.dbFixture, "REVOKE EXECUTE ON FUNCTION brief_clock(uuid,uuid,text,jsonb) FROM fartex_api")
+	view := decodeJSON(t, f.call("GET", "", nil, 200))
+	if len(view["deadlines"].([]any)) != 0 || len(view["claims"].([]any)) == 0 {
+		t.Fatal("clock failure exposed deadlines or hid reviewer claims")
+	}
 }

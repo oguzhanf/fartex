@@ -636,6 +636,15 @@ The integrated checks passed 62/0/0 including 30 M7 tests and subtests, role mat
 
 **Integrated proof for Tasks 3 and 8 (provisional, awaiting owner).** Linux Go 1.26.12 with PostgreSQL 17.12 recorded 2,756 passed, 0 failed and 27 skipped by default and 2,771 passed, 0 failed and 27 skipped with `fartex_fake`. Both include all 30 M7 checks and subtests. The Git index check passed separately in both configurations with a read-only index. The other 26 fixture and infrastructure checks remain open. API race tests passed 225/0/0. Linux vet, gofmt on 28 Go files, TypeScript and portal size checks passed. No live model or deployed worker was exercised.
 
+#### As-built review fixes
+
+Both regressions failed on 0037 and passed after the fixes. The tests caught 6/6 mutations.
+
+- `TestM7DeadlineSnapshotAfter257Revisions` returned 257 revisions for one lane, exceeding the reviewer snapshot limit. Migration `0038_brief_review_fixes.sql` keeps history, selects the latest revision per lane before checking access and returns at most 256 eligible deadlines. A failed clock read leaves deadlines empty and other sections available.
+- `TestM7AudienceHistoryAfter129ScheduledUpdates` missed the first executive briefing because product versions determined the audience order. History now sorts by stored issue time descending, then release ID, before taking 128 rows. Per-product lookups still use version.
+
+Linux Go 1.26.12 and PostgreSQL 17.12 recorded 2,804/0/26 passed/failed/skipped by default and 2,819/0/26 with `fartex_fake`. Both runs included 32 M7 checks with the two regressions, the automatic upgrade from 0037 and a passing Git index check previously skipped in-suite. API race tests passed 225/0/0. Linux vet and gofmt were clean. The role matrix and backup dump allowlist passed. The seeded 0037 to 0038 upgrade applied one migration and zero on repeat. Dump and restore matched 97 tables and sequences, 150 routines, 90 triggers and 1,229 grants.
+
 ### Task 9. Review claims, approve releases and show clocks in the portal
 
 **Goals and requirements.** DG-20, DG-21 and requirements 13–15. Depends on Task 8, M3 Task 7 **Harden existing text surfaces and CSV primitives**, and M4 Task 6 **Surface the decision that needs attention**. Develop against Task 8's frozen DTOs if those integrations are still merging. No lab/model/owner for fixture proof.

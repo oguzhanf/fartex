@@ -80,13 +80,11 @@ func (s *Server) listBriefs(w http.ResponseWriter, r *http.Request) {
 		out.Schedules = append(out.Schedules, showBriefSchedule(row))
 	}
 	if snapshot.CanReview {
-		deadlines, err := s.backend.Ledger.ListBriefDeadlines(r.Context(), c, actor)
-		if err != nil || len(deadlines) > 256 {
-			briefUnavailable(w)
-			return
-		}
-		for _, d := range deadlines {
-			out.Deadlines = append(out.Deadlines, showBriefDeadline(d))
+		// A failed clock read must not hide independently authorized products.
+		if deadlines, err := s.backend.Ledger.ListBriefDeadlines(r.Context(), c, actor); err == nil {
+			for _, d := range deadlines[:min(len(deadlines), 256)] {
+				out.Deadlines = append(out.Deadlines, showBriefDeadline(d))
+			}
 		}
 	}
 	writeJSON(w, 200, out)

@@ -1,11 +1,66 @@
 package ledger_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/briefs"
+	"github.com/oguzhanf/fartex/internal/ledger"
 )
+
+func TestM7DeadlineSnapshotAfter257Revisions(t *testing.T) {
+	f := releaseSetup(t)
+	ctx, c := ledger.WithBriefAuthorization(t.Context()), f.set.CaseID
+	// Keep both reviewed claims intact and the same awareness evidence live.
+	mustExec(t, f.Owner, "UPDATE brief_sources SET kind='event_awareness', restricted=false WHERE source_id='hidden'")
+	basis := f.set.Claims[0].Support[0]
+	basis.Kind, basis.ID, basis.Digest = "event_awareness", "hidden", hashOf("hidden")
+	at := f.set.Cutoff.Add(-time.Hour)
+	event, err := f.API.RecordBriefTrigger(ctx, c, f.actor, briefs.Trigger{Kind: "awareness", Basis: basis,
+		At: briefs.TimeRange{Earliest: &at, Latest: &at, Zone: "UTC", Precision: "second"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := briefs.Rule{Ref: briefs.RuleRef{ID: "fixture", Revision: 1}, Regime: "fixture", RecipientKind: "authority", TriggerKind: "awareness", WindowKind: "elapsed_hours", Amount: 72, Zone: "UTC", TZRevision: "fixed", SourceURL: "https://example.invalid", EffectiveFrom: at.Add(-24 * time.Hour)}
+	save := func(lane, decision, prior string) string {
+		t.Helper()
+		in := briefs.DeadlineInput{CaseID: c, DecisionID: decision, Rule: rule.Ref, Applicability: "applies", TriggerID: event.ID, SupersedesID: prior}
+		estimate, err := briefs.ComputeDeadline(rule, &event, briefs.Calendar{}, in, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, f.Owner, "INSERT INTO brief_clock_choices(case_id,actor_id,choice,profile,lane,estimate) VALUES($1,$2,$3,$4,$5,$6)", c, f.actor, in, rule, lane, estimate)
+		d, err := f.API.SetBriefDeadline(ctx, f.actor, in)
+		if err != nil || d.ID == "" || d.SupersedesID != prior {
+			t.Fatal(decision, err)
+		}
+		return d.ID
+	}
+	var latest string
+	for i := 1; i <= 257; i++ {
+		latest = save("notice", fmt.Sprintf("revision%d", i), latest)
+	}
+	if count(t, f.Owner, "SELECT count(*) FROM brief_deadlines WHERE case_id=$1 AND lane='notice'", c) != 257 {
+		t.Fatal("deadline history lost")
+	}
+	rows, err := f.API.ListBriefDeadlines(ctx, c, f.actor)
+	if err != nil || len(rows) != 1 || rows[0].ID != latest {
+		t.Fatalf("want only the latest deadline after 257 revisions, got %d rows: %v", len(rows), err)
+	}
+	for i := range 256 {
+		lane := fmt.Sprintf("lane%d", i)
+		save(lane, lane, "")
+	}
+	rows, err = f.API.ListBriefDeadlines(ctx, c, f.actor)
+	if err != nil || len(rows) != 256 {
+		t.Fatalf("want 256 current deadlines across 257 lanes, got %d: %v", len(rows), err)
+	}
+	s, err := f.lane.BriefSnapshot(ctx, c, f.actor)
+	if err != nil || !s.CanReview || len(s.Products) == 0 {
+		t.Fatal("unrelated products unavailable", err)
+	}
+}
 
 func TestM7DeadlineCorrectionsAndAccess(t *testing.T) {
 	f := newBriefFixture(t)
@@ -131,8 +186,8 @@ func TestM7DeadlineCorrectionsAndAccess(t *testing.T) {
 		}
 		return rows
 	}
-	if rows := list(); len(rows) != 2 || rows[0].ID != old.ID || !rows[0].Due.Earliest.Equal(*old.Due.Earliest) {
-		t.Fatal("clock history lost")
+	if rows := list(); len(rows) != 1 || rows[0].ID != revised.ID || !rows[0].Due.Earliest.Equal(*revised.Due.Earliest) {
+		t.Fatal("corrected deadline missing from current list")
 	}
 	if !source(project(), revised.ID) {
 		t.Fatal("corrected revision not projected")
@@ -153,8 +208,8 @@ func TestM7DeadlineCorrectionsAndAccess(t *testing.T) {
 		t.Fatal("submission receipt missing", e)
 	}
 	mustExec(t, f.Owner, "UPDATE brief_sources SET restricted=true WHERE source_id='beta'")
-	if source(project(), fulfilled.ID) || len(list()) != 2 {
-		t.Fatal("restricted receipt exposed")
+	if source(project(), fulfilled.ID) || len(list()) != 0 {
+		t.Fatal("restricted receipt or superseded deadline exposed")
 	}
 	mustExec(t, f.Owner, "UPDATE brief_sources SET restricted=false WHERE source_id='beta'")
 	in.SupersedesID = fulfilled.ID

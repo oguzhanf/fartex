@@ -150,7 +150,8 @@ func readBriefSnapshot(ctx context.Context, tx pgx.Tx, c, actor string) (BriefSn
 		if !manages && !slices.Contains(s.Recipients, actor) {
 			continue
 		}
-		rows, e := tx.Query(ctx, `SELECT id::text FROM brief_releases WHERE case_id=$1 AND audience=$2 ORDER BY version DESC,id LIMIT 128`, c, s.ID)
+		rows, e := tx.Query(ctx, `SELECT id::text FROM brief_releases WHERE case_id=$1 AND audience=$2
+ ORDER BY (issued->>'issued_at')::timestamptz DESC,brief_releases.id LIMIT 128`, c, s.ID)
 		if e != nil {
 			return BriefSnapshot{}, e
 		}

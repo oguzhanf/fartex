@@ -1,6 +1,7 @@
 package ledger_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -8,6 +9,70 @@ import (
 	"github.com/oguzhanf/fartex/internal/briefs"
 	"github.com/oguzhanf/fartex/internal/ledger"
 )
+
+func TestM7AudienceHistoryAfter129ScheduledUpdates(t *testing.T) {
+	f := releaseSetup(t)
+	ctx, c := t.Context(), f.set.CaseID
+	// Put four releases at the same instant across the 128-row cutoff.
+	// Fractional seconds within that second must sort ahead of the tie.
+	mustExec(t, f.Owner, `CREATE FUNCTION fixture_issue_time() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+    NEW.issued := jsonb_set(NEW.issued, '{issued_at}', to_jsonb(
+        CASE WHEN NEW.version <= 4 THEN '2020-01-01T00:00:00Z' ELSE '2020-01-01T00:00:00.5Z' END));
+    RETURN NEW;
+ END $$`)
+	mustExec(t, f.Owner, `CREATE TRIGGER fixture_issue_time BEFORE INSERT ON brief_releases
+ FOR EACH ROW WHEN (NEW.product='scheduled_update' AND NEW.version<=5) EXECUTE FUNCTION fixture_issue_time()`)
+	s := briefs.Schedule{CaseID: c, AudienceID: f.audience.ID, AudienceRevision: 1, RecipientIDs: f.audience.RecipientIDs,
+		StartsAt: time.Now().UTC().Add(-3 * time.Hour), FirstAfter: time.Second, Every: 24 * time.Hour, Enabled: true}
+	var tied []string
+	var last string
+	for version := int64(1); version <= 129; version++ {
+		// Advance the due slot without sleeping between issues.
+		s.StartsAt = s.StartsAt.Add(time.Minute)
+		var err error
+		s, err = f.lane.ConfigureBriefSchedule(ctx, f.actor, s)
+		if err != nil {
+			t.Fatal("configure", version, err)
+		}
+		slot, err := f.lane.ClaimBriefUpdate(ctx, "worker")
+		if err != nil || slot == nil || slot.PreviousReleaseID != last {
+			t.Fatal("claim", version, err)
+		}
+		if err := f.lane.CompleteBriefUpdate(ctx, "worker", *slot, slot.View); err != nil {
+			t.Fatal("complete", version, err)
+		}
+		p, err := f.lane.StageBriefPreview(ctx, f.actor, briefs.StagePreviewCommand{View: slot.View, Slot: slot.Issue()})
+		if err != nil {
+			t.Fatal("stage", version, err)
+		}
+		cmd := briefs.ApproveCommand{CaseID: c, PreviewID: p.ID, ExpectedVersion: version, ExpectedBindingDigest: p.BindingDigest}
+		r, err := f.lane.ApproveBriefRelease(ctx, f.signer, cmd, f.key)
+		if err != nil || r.Version != version || r.View.Kind != "scheduled_update" {
+			t.Fatal("issue", version, err)
+		}
+		last = r.ID
+		if version <= 4 {
+			tied = append(tied, r.ID)
+		}
+	}
+	first, err := f.lane.ApproveBriefRelease(ctx, f.signer, f.stage(t), f.key)
+	if err != nil || first.Version != 1 || first.View.Kind != "executive_briefing" {
+		t.Fatal("first executive briefing", err)
+	}
+	snapshot, err := f.lane.BriefSnapshot(ctx, c, f.actor)
+	history := snapshot.Releases
+	if err != nil || len(history) != 128 {
+		t.Fatalf("want 128 releases, got %d: %v", len(history), err)
+	}
+	if history[0].ID != first.ID || history[1].ID != last {
+		t.Fatalf("expected first executive briefing before scheduled update 129, got %s version %d first", history[0].View.Kind, history[0].Version)
+	}
+	slices.Sort(tied)
+	if history[125].Version != 5 || history[126].ID != tied[0] || history[127].ID != tied[1] {
+		t.Fatal("issue timestamp and release ID must order the audience before limiting")
+	}
+}
 
 func TestM7HTTPSnapshotAndReceiptScope(t *testing.T) {
 	f := releaseSetup(t)
