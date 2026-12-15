@@ -1,0 +1,131 @@
+{
+  "status": "awaiting owner",
+  "pins": {
+    "sigma3": "3.0.3",
+    "sigma4": "4.0.6",
+    "cytoscape": "3.35.1",
+    "graphology": "0.26.0",
+    "graphologyTypes": "0.24.8",
+    "playwrightCore": "1.66.0",
+    "chromium": "156.0.8078.149-1~deb12u1",
+    "nodeImage": "node:22.16.0-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34"
+  },
+  "fixtureSha256": "6b3190b627d7c45fe06ca62ea205b82336318483b2802f3ed148651a1289a818",
+  "migrationHead": "0038_brief_review_fixes.sql",
+  "case": {
+    "initial": 500,
+    "updates": 18,
+    "nodesPerUpdate": 250,
+    "final": 5000,
+    "edges": 6699
+  },
+  "browser": {
+    "imageSha256": "ab726cedea0e146236eaf77e5c8d17a39a00b1e130a18a87c97682aa42323175",
+    "architecture": "linux/amd64",
+    "viewport": [
+      1280,
+      800
+    ],
+    "dpr": 1,
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+    "cores": 2,
+    "memoryBytes": 2147483648,
+    "graphics": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0)"
+  },
+  "gates": {
+    "initialBytes": 190000,
+    "graphBytes": 260000,
+    "localMs": 100,
+    "queryMs": 1000,
+    "findingMs": 2000,
+    "warmCaseMs": 1000,
+    "graphAttemptMs": 120000,
+    "frequentActionSteps": 2,
+    "wholeCaseKeys": 1,
+    "movedNodes": 0,
+    "unlabeledVisibleLinesWhenOn": 0,
+    "visibleCaptionsWhenOff": 0,
+    "upstreamConsoleVisits": 0,
+    "contrast": "WCAG 2.2 AA"
+  },
+  "ownerChoices": {
+    "renderer": null,
+    "candidateAndRunnerPins": null,
+    "benchmarkEnvironment": null,
+    "frameTimePolicy": null,
+    "memoryPolicy": null,
+    "labelCostPolicy": null,
+    "density": null,
+    "identifierAuthorities": null,
+    "reviewerRole": null,
+    "identityResolution": null,
+    "replayModes": null,
+    "replayLimits": null,
+    "handoffMarker": null,
+    "attentionClassification": null,
+    "interruptionChannel": null,
+    "pathSteps": null,
+    "statusFacts": null,
+    "unknowns": null,
+    "graphInteractions": null,
+    "screenshotMatrix": null,
+    "shortcuts": null,
+    "frequentActions": null,
+    "laptopProfile": null,
+    "wallProfile": null,
+    "screenReaderBrowser": null,
+    "screenshotReview": null
+  },
+  "protectedRubricRef": null,
+  "accessibility": {
+    "themes": [
+      "dark",
+      "light"
+    ],
+    "displays": [
+      "13-inch",
+      "wall"
+    ],
+    "surfaces": [
+      "graph",
+      "table",
+      "outline"
+    ],
+    "checks": [
+      "contrast",
+      "zoom",
+      "focus order",
+      "focus restoration",
+      "keyboard",
+      "screen reader",
+      "state words"
+    ]
+  },
+  "lanes": {
+    "synthetic": {
+      "source": "synthetic",
+      "receipt": {
+        "source": "synthetic",
+        "replay": false,
+        "sha256": "916252aa37d6bda14cba51956c4a5e237d004bc6faf1ede6c485d2e8b6930be1"
+      }
+    },
+    "recorded": {
+      "source": "recorded",
+      "receipt": null
+    },
+    "live": {
+      "source": "live",
+      "receipt": null
+    }
+  },
+  "evidence": {
+    "builds": "80ce15281a3aaff4b5e2ffa1d6702caf6a4a39bd7f3655c55fe88840c8a8221d",
+    "environment": "c1763aaa1274de06dc2dd443af0fd213da98bdaaa501edb11445cda5c8c775af",
+    "samples": "230ab37296f2bef55fb47817a7223ffb27f40e3d616a44ce1edc0ba4318f7b9d",
+    "summary": "916252aa37d6bda14cba51956c4a5e237d004bc6faf1ede6c485d2e8b6930be1",
+    "parity": "eda55362c9d8028c0ebb896e9f4520109bad1a160b95e40279752e5c3f03a9ef",
+    "screenshots": "46aa0502fdaf1359970ef33218932c27bcfa419311d1fd4a97f4f37540c4ae1c",
+    "trace": "b5e1eef893c2a86bd5838593736737639746d0dc6894d4e660df652feb9c1b49"
+  }
+}

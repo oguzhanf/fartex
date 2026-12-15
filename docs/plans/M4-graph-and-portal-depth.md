@@ -96,6 +96,8 @@
 
 **Container commands.** Run the [S6 build and browser commands](../decisions/S6-graph-renderer.md). Then use `docker build -f build/api.Dockerfile --target dbtest -t fxm4-db:dev .`, `docker build -f build/api.Dockerfile --target portal -t fxm4-portal:dev .`, `docker build -f scripts/test/m4/browser.Dockerfile -t fxm4-browser:dev .` and `docker run --rm fxm4-browser:dev node --test /tests/qualification.test.mjs`. The browser image copies M4 scripts to /tests and pins its browser runtime.
 
+**As-built, 2026-12-15 — evidence only.** The [S6 browser evidence](../decisions/S6-graph-renderer.md#evidence-2026-12-15) uses the Debian harness, disposable portal builds and synthetic fixed-slot probes under `scripts/test/s6`. The migration head observed was `0038_brief_review_fixes.sql`. Recheck numbering before any future migration. [Qualification](../../scripts/test/m4/qualification.json) records the observed envelope separately from owner choices. All choices remain null. The [gate](../../scripts/test/m4/qualification.test.mjs) must fail while choices remain unresolved. The synthetic comparison is incomplete. No product changes, live exercise, wall-display qualification or downstream implementation are included. Task 0 remains open.
+
 ### Task 1. Version assertions and retain evidence lineage
 
 **Serves** DG-17, DG-23, DG-9 and DG-10. Owner 11, 12. **The orchestrator chose to do backend work for Tasks 1–3 before Task 0.** Task 0 remains pending. M3 Task 1 **Define event identity, coverage and time**, Task 6 **Evaluate Sigma and YARA and preserve detection provenance** for native locators and lake lineage. Existing ingestion remains independently testable. No browser or lab.

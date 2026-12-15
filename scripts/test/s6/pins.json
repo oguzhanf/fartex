@@ -1,0 +1,17 @@
+{
+  "sigma3": {
+    "name": "sigma",
+    "version": "3.0.3",
+    "integrity": "sha512-5H0zFlx6/NTQpqBg4Rm569ZOpnBOXMaS25UQThIWMU3XyzI5AhmorK/gnl87BvJBLhQd0tW4C0LIp3enWzMoNw=="
+  },
+  "sigma4": {
+    "name": "sigma",
+    "version": "4.0.6",
+    "integrity": "sha512-3yD7On7NLHGMkBcG2fyhIECxkliqZ+lVcTBS1Lfm/qnndQVGMB+Xp2qL1A/co1qUJAM5bKank3cSrNO5L6J9Zw=="
+  },
+  "cytoscape": {
+    "name": "cytoscape",
+    "version": "3.35.1",
+    "integrity": "sha512-Eq7vF+RzjDVmUrfm/FpgVHHhnHKEjHLhbLlvbLfsUnDYgQHZ3WoQzMUWPz5F5OCDSBmoobMmL5xGqvrPOmzcAg=="
+  }
+}
