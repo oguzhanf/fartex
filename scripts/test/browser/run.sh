@@ -1,8 +1,9 @@
 #!/bin/sh
 # In a fresh fxbw-engine Debian lane only. Install the analysis kit with
 # track_commit_timestamp=on and cap each service at 2 GiB and two CPUs.
-# Load fxbw-browser:test via docker save/load before disconnecting the lane.
-# Copy scripts/test/{browser,m3} to /tests, then run sh /tests/browser/run.sh.
+# Load fxbw-browser:test and fxm2b-ssh:dev before disconnecting the lane.
+# Copy scripts/test/{browser,m2,m3} to /tests, then run sh /tests/browser/run.sh.
+# Append --m2-only to skip analysis setup and the other browser checks.
 set -eu
 set +x
 
@@ -31,8 +32,10 @@ case "${1-}" in
             fail 'browser has a default IPv4 route'
         awk '$1~/^0+$/ && $2=="00" && $NF!="lo" {exit 1}' /proc/net/ipv6_route ||
             fail 'browser has a default IPv6 route'
-        exec node /tests/browser/run.mjs ;;
-    '') ;;
+        shift
+        case "$*" in ''|--m2-only) ;; *) fail 'unexpected browser mode' ;; esac
+        exec node /tests/browser/run.mjs "$@" ;;
+    ''|--m2-only) ;;
     *) fail 'unexpected argument' ;;
 esac
 
@@ -55,7 +58,9 @@ sql() {
     docker exec -i "$ledger" psql -XqtA -v ON_ERROR_STOP=1 -U fartex -d fartex "$@"
 }
 [ "$(sql -c 'SHOW password_encryption')" = scram-sha-256 ] || fail 'expected SCRAM'
-[ "$(sql -c 'SHOW track_commit_timestamp')" = on ] || fail 'commit tracking must be enabled'
+if [ "${1-}" != --m2-only ]; then
+    [ "$(sql -c 'SHOW track_commit_timestamp')" = on ] || fail 'commit tracking must be enabled'
+fi
 
 # The browser shares only the API network namespace so loopback is the kit's
 # own portal. Remove the default route there too. Preserve local kit traffic.
@@ -73,6 +78,25 @@ mkdir "$results"
 chown 65532:65532 "$results"
 echo "Results in $results"
 stack_login
+# The launcher emits its single-use link only into this pipe. Neither the
+# cookie nor the link is an argument, environment variable or disk artifact.
+reviewer_name="reviewer-$(cut -c1-8 /proc/sys/kernel/random/uuid)"
+reviewer=$(FARTEX_HOME="$FXM3_HOME" "$FXM3_LAUNCHER" operator add --approver "$reviewer_name" 2>/dev/null |
+    sed -nE 's/^Sign in: .*\/login#token=([A-Za-z0-9_-]{43})$/{"token":"\1"}/p' |
+    curl --fail --silent --max-time 15 -D - -o /dev/null -H 'Content-Type: application/json' \
+        -H 'X-Fartex-Request: 1' -H "Origin: $portal" --data-binary @- "$portal/api/v1/session/login" |
+    sed -nE 's/^[Ss]et-[Cc]ookie: *(fartex_session=[A-Za-z0-9_-]+);.*/\1/p')
+[ -n "$reviewer" ] && [ "$reviewer" != "$cookie" ] || fail 'expected an independent reviewer'
+
+if [ "${1-}" = --m2-only ]; then
+    printf '{"cookie":"%s","reviewerCookie":"%s"}\n' "$cookie" "$reviewer" |
+        python3 -B "$here/m2_browser.py" "$api_id" "$results" --m2-only
+    unset cookie reviewer
+    jq -e '.ran > 0 and any(.checks[]; .ran and .name!="launch" and .name!="origin")' \
+        "$results/report.json" >/dev/null || fail 'zero functional checks ran'
+    exit 0
+fi
+
 actor=$(api /api/v1/session | jq -er '.operator.id')
 case_id=$(api /api/v1/cases -H 'Content-Type: application/json' \
     --data '{"title":"Synthetic analysis review"}' | jq -er '.id')
@@ -91,15 +115,6 @@ until api "$base/analysis-progress" |
     sleep 1
 done
 echo 'Synthetic analysis ready'
-
-# The launcher emits its single-use link only into this pipe. Neither the
-# cookie nor the link is an argument, environment variable or disk artifact.
-reviewer=$(FARTEX_HOME="$FXM3_HOME" "$FXM3_LAUNCHER" operator add --approver reviewer 2>/dev/null |
-    sed -nE 's/^Sign in: .*\/login#token=([A-Za-z0-9_-]{43})$/{"token":"\1"}/p' |
-    curl --fail --silent --max-time 15 -D - -o /dev/null -H 'Content-Type: application/json' \
-        -H 'X-Fartex-Request: 1' -H "Origin: $portal" --data-binary @- "$portal/api/v1/session/login" |
-    sed -nE 's/^[Ss]et-[Cc]ookie: *(fartex_session=[A-Za-z0-9_-]+);.*/\1/p')
-[ -n "$reviewer" ] && [ "$reviewer" != "$cookie" ] || fail 'expected an independent reviewer'
 
 # Legacy findings are separate from the event lake. Commit one manual
 # synthetic finding on each browser signal, following the M9 fixture.
@@ -136,10 +151,7 @@ trap 'exit 1' HUP INT TERM
 status=0
 printf '{"cookie":"%s","reviewerCookie":"%s","caseId":"%s","findingTrigger":true}\n' \
     "$cookie" "$reviewer" "$case_id" |
-    docker run --rm --pull never --name fxbw-browser --init -i --network "container:$api_id" \
-        --memory 2g --memory-swap 2g --cpus 2 --cap-drop ALL --security-opt no-new-privileges \
-        --read-only --tmpfs /tmp:size=512m,nosuid,nodev --shm-size 256m \
-        --mount "type=bind,src=$results,dst=/results" fxbw-browser:test || status=$?
+    python3 -B "$here/m2_browser.py" "$api_id" "$results" || status=$?
 unset cookie reviewer
 jq -e '.ran > 0 and any(.checks[]; .ran and .name!="launch" and .name!="origin")' \
     "$results/report.json" >/dev/null || fail 'zero functional checks ran'

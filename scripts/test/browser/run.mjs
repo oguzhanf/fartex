@@ -1,16 +1,16 @@
 import { chromium } from 'playwright-core'
 import { ok } from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { observations, walkthrough } from '../m2/browser.mjs'
-import { prepareM2 } from './m2.mjs'
+import { observations } from '../m2/browser.mjs'
 import { analysis, openSearch, firstEvent, paint } from './analysis.browser.mjs'
+import { guidedReview } from './walkthrough.mjs'
 
 const origin = 'http://127.0.0.1:7780'
 const viewport = {width:1440, height:900}
 const flags = ['--disable-component-update', '--disable-background-networking']
 const report = {milestone:false, checks:[], shots:[], timingLabel:'fixture observation, provisional, awaiting owner'}
 const skip = (name, reason) => report.checks.push({name, ran:false, result:'not run', reason})
-let browser, context, page, assertion, external = 0
+let browser, context, page, assertion, external = 0, extraPages = 0
 const stage = text => { assertion = text }
 
 async function screenshot(name) {
@@ -56,6 +56,8 @@ async function fresh(cookie, options = {}) {
   page = undefined
   ok(/^fartex_session=[A-Za-z0-9_-]+$/.test(cookie))
   context = await browser.newContext({viewport, acceptDownloads:false, serviceWorkers:'block', ...options})
+  let pages = 0
+  context.on('page', () => { if (++pages > 1) extraPages++ })
   context.setDefaultTimeout(10000)
   await context.addCookies([{name:'fartex_session', value:cookie.slice('fartex_session='.length), url:origin, httpOnly:true}])
   await context.route('**/*', route => {
@@ -66,9 +68,11 @@ async function fresh(cookie, options = {}) {
 }
 
 async function run() {
+  const m2Only = process.argv[2] === '--m2-only'
+  ok(process.argv.length === (m2Only ? 3 : 2))
   const fixture = JSON.parse(readFileSync(0, 'utf8'))
   const {cookie, caseId} = fixture
-  ok(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(caseId))
+  if (!m2Only) ok(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(caseId))
   const root = origin + '/#/cases/' + caseId
   if (!await check('launch', async () => {
     // Chromium requires automation mode for Browser.getBrowserCommandLine.
@@ -85,16 +89,25 @@ async function run() {
   await check('m2-walkthrough', async row => {
     row.value = observations()
     stage('fixture operator and reviewer prepare three real requests')
-    await fresh(cookie)
-    page = await context.newPage()
-    await page.goto(origin + '/#/')
-    await page.locator('a.row-link[href="#/cases/' + caseId + '"]').waitFor()
-    const setup = await prepareM2(fixture,origin)
-    collectionSetup = setup
-    await fresh(setup.reviewerCookie)
-    stage('open guided collection')
-    return walkthrough(context,{...setup,stage,metrics:row.value})
+    const open = async session => {
+      await fresh(session)
+      page = await context.newPage()
+      page.setDefaultTimeout(15000)
+      return page
+    }
+    if (!m2Only) {
+      await open(cookie)
+      await page.goto(origin + '/#/')
+      await page.locator('a.row-link[href="#/cases/' + caseId + '"]').waitFor()
+    }
+    return guidedReview({fixture,origin,open,stage,screenshot,metrics:row.value,
+      prepared:setup => { collectionSetup = setup },
+      isolation:() => ({external,extraPages,pages:context?.pages().length})})
   })
+  if (m2Only) {
+    await check('origin',async () => { ok(external === 0 && extraPages === 0); return {external,extraPages} })
+    return
+  }
   skip('m3-hostile','outside functional checks')
   await fresh(cookie,{viewport:{width:1280,height:800}})
   page = await context.newPage()
@@ -145,9 +158,10 @@ async function run() {
       await page.locator('#case-guided-collection button').click()
       const panel = page.locator('#guided-collection')
       await panel.locator('summary').filter({hasText:'Collection requests'}).click()
-      await panel.getByRole('list',{name:'Collection requests'}).getByRole('button',{name:/Synthetic cancel/}).click()
+      await panel.getByRole('list',{name:'Collection requests'}).getByRole('button',{name:collectionSetup.partialSource})
+        .filter({has:page.locator('time[datetime="' + collectionSetup.created.cancel + '"]')}).click()
       const request = panel.locator('[aria-label="Collection request detail"]')
-      await request.getByText('Synthetic cancel',{exact:true}).waitFor()
+      await request.getByText(collectionSetup.partialSource,{exact:true}).waitFor()
       await request.getByText('fixture-cancel',{exact:true}).waitFor()
       await request.locator('[aria-label="Collection decision"]').getByText('Revoked',{exact:true}).waitFor()
     },

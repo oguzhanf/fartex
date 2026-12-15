@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type CaseItem, type Collection, type EndpointList, type EvidenceItem, type Finding, type GraphDoc } from "../api";
+import { api, ApiError, type CaseItem, type Collection, type EndpointList, type EvidenceItem, type Finding, type GraphDoc } from "../api";
 import { openEventStream, type EventStreamHandle, type LiveState } from "../events";
 import { browserVisibilityEnv, watchPageVisibility } from "../streamGate";
 import { createRefetcher, type Refetcher } from "../throttle";
@@ -15,6 +15,11 @@ const FINDINGS_GAP_MS = 1000;
 const GRAPH_GAP_MS = 1000;
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+
+export function graphErrorMessage(e: unknown): string {
+  if (e instanceof ApiError && e.status === 404) return "The graph is unavailable for this case.";
+  return message(e, "Could not load the graph.");
+}
 
 export interface CaseData {
   kase: CaseItem | null;
@@ -172,7 +177,7 @@ export function useCaseData(caseId: string): CaseData {
         }
         setGraphError(null);
       } catch (e) {
-        if (!dead) setGraphError(message(e, "Could not load the graph."));
+        if (!dead) setGraphError(graphErrorMessage(e));
       }
     };
 
