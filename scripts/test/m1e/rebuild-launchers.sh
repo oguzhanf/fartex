@@ -11,7 +11,7 @@ repo=$(cd "$(dirname "$0")/../../.." && pwd)
 if pwd -W >/dev/null 2>&1; then rel_d=$(cd "$rel" && pwd -W); test_d=$(mkdir -p "$testdir" && cd "$testdir" && pwd -W); else rel_d=$(cd "$rel" && pwd); test_d=$(mkdir -p "$testdir" && cd "$testdir" && pwd); fi
 version=$(sed -nE 's/.*"version": "([^"]*)".*/\1/p' "$rel/release.json" | head -1)
 registry=$(sed -nE 's/.*"registry": "([^"]*)".*/\1/p' "$rel/release.json" | head -1)
-digests=$(sed -nE 's/.*"(api|collector|detect|gateway|agents)": \{"manifest": "([^"]*)", "config": "([^"]*)"\}.*/\1=\2\/\3/p' "$rel/release.json" | paste -sd,)
+digests=$(sed -nE '/^  "images": \{/,/^  \}/s/^    "([a-z0-9-]+)": \{"manifest": "([^"]*)", "config": "([^"]*)"\}.*/\1=\2\/\3/p' "$rel/release.json" | paste -sd,)
 bundles=$(sed -nE 's/^    "(amd64|arm64)": "([0-9a-f]{64})",?$/\1=\2/p' "$rel/release.json" | paste -sd,)
 cd "$repo"
 args=(--build-arg "FARTEX_VERSION=$version" --build-arg "FARTEX_REGISTRY=$registry" --build-arg "FARTEX_IMAGE_DIGESTS=$digests" --build-arg "FARTEX_BUNDLE_SUMS=$bundles")

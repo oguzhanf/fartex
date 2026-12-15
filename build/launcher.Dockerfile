@@ -3,8 +3,12 @@ FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/fartex ./cmd/fartex
+COPY internal/auth ./internal/auth
+COPY internal/evidence ./internal/evidence
 COPY internal/launcher ./internal/launcher
+COPY internal/reach ./internal/reach
 COPY internal/release ./internal/release
+COPY internal/safetext ./internal/safetext
 COPY internal/version ./internal/version
 COPY deploy ./deploy
 # The tests read the Dockerfiles to check that the base images are pinned.

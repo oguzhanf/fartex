@@ -24,7 +24,7 @@ func (s custodyStore) toolArgs(inst installation, readOnly bool, entrypoint stri
 	args := evidenceToolArgs(inst, readOnly, entrypoint, command...)
 	for i, arg := range args {
 		if suffix, ok := strings.CutPrefix(arg, evidenceVolume+":/data/evidence"); ok {
-			args[i] = "fartex-"+s.name+":/data/"+s.name+suffix
+			args[i] = "fartex-" + s.name + ":/data/" + s.name + suffix
 			break
 		}
 	}
@@ -60,7 +60,7 @@ func (l *Launcher) restoreCustody(ctx context.Context, inst installation, parts 
 			"umask 077; cd /data/"+s.name+"; find . -mindepth 1 -delete; mkdir -p "+s.prefix+"sha256; tar --no-same-owner --no-same-permissions -xf -")...)
 		file.Close()
 		if !r.ok() {
-			return errors.New("the "+s.name+" originals could not be restored")
+			return errors.New("the " + s.name + " originals could not be restored")
 		}
 	}
 	return nil

@@ -96,6 +96,38 @@ Docker Desktop is never installed by fartex (its licence is paid for larger orga
 
 Written after the work, from what ran. "Verified" means it ran and passed on the machine and in the lane named. Nothing here was run on macOS. Nothing here was run on a clean Windows 11 machine.
 
+### M1e exit rerun after M2, M3 and M4, 2026-12-15
+
+Base HEAD was `76ecaa67252737a5067c874ef8a63cb972c425af`. The run used a Git archive and matching index in a disposable Docker engine with 2 CPUs and 2 GiB of memory. The final results include the following uncommitted fixes.
+
+- The formatting gate identified `custody_recovery.go` and `fakeengine_test.go`. Only whitespace changed. The race run's `TestRunnableScriptsHaveExecutableIndexMode` identified four scripts with mode 100644. The M2 and M3 exit scripts, M2 canaries and M3 positive script now have mode 100755.
+- The launcher build failed on missing imports. Its Dockerfile now copies auth, evidence, reach and safetext. ShellCheck SC2034 flagged the bundle helper's output nameref. The helper now checks that it returned four arguments.
+- Debian and Ubuntu Docker failed the automatic rollback assertion. The 0.3.0 fixture helper hard-coded five services, so the launcher lacked the connectors digest and rejected the update as a development build. The helper now reads every image digest from the release manifest, including the three analysis images. All 17 focused Debian Docker update checks passed after rebuilding the fixture. The restore and migration checks needed no code or schema change.
+
+The controller built fresh 0.1.0 and 0.2.0 releases and an unhealthy 0.3.0 fixture. After the fixture correction, `bash scripts/test/m1e-exit.sh --jobs 1 --reuse-release --out /out` reran all eight lanes in sequence. Formatting, vet, whole-module tests, race tests, Windows and Darwin cross-vet, ShellCheck and checksum verification passed. The independent 0.1.0 rebuild matched all 415 checksum lines. Both Debian lanes passed healthy resume and clean rollback at all 23 journal interruption points.
+
+| Lane | Passed | Failed | Not run in lane | Open finding |
+|---|---:|---:|---:|---|
+| Debian Docker | 138 | 0 | 2 | Missing SHA256SUMS.minisig |
+| Ubuntu Docker | 133 | 0 | 2 | Missing SHA256SUMS.minisig |
+| Fedora Docker | 133 | 0 | 2 | Missing SHA256SUMS.minisig |
+| Alpine Docker | 133 | 0 | 2 | Missing SHA256SUMS.minisig |
+| Fedora Podman | 154 | 0 | 1 | Missing SHA256SUMS.minisig |
+| Debian Podman | 157 | 0 | 2 | Missing SHA256SUMS.minisig |
+| Alpine Podman | 152 | 0 | 2 | Missing SHA256SUMS.minisig |
+| Ubuntu Podman | 152 | 0 | 2 | Missing SHA256SUMS.minisig |
+
+In every lane, `install.sh` refused the unsigned release with exit 3. Closing each finding requires signing the release checksums with the offline key, supplying the matching signature and verifying bootstrap in that lane. Docker skipped the Podman Compose and rootless cases. Podman skipped the stopped-daemon case. Only Fedora Podman had the additional `podman-compose` provider.
+
+The five controller exclusions were macOS, clean Windows 11 with WSL2 and PowerShell, arm64 images and offline bundle, release signing, and native Docker Desktop, Rancher Desktop or Colima. The controller exited 1.
+
+```text
+M1e exit test: 14 passed, 0 failed, 8 open findings, 5 not run
+VERDICT: NOT PASS. Everything that ran passed, but 8 finding(s) are open and 5 item(s) could not run (all listed above).
+```
+
+After the lanes, Go 1.26.12 ran both suites with `-p 1 -count=1` against disposable PostgreSQL 17.12 with UTF-8 and SCRAM. Default recorded 2,523 passed, 0 failed and 26 skipped. The `fartex_fake` suite recorded 2,537 passed, 0 failed and 26 skipped. Both ran and passed the executable-mode test against the snapshot index. Each recorded one more pass and one fewer skip than the supplied baseline.
+
 ### Final-tree verification, 2026-12-13
 
 | Check | Result |

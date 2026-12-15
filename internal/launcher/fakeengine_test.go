@@ -55,9 +55,9 @@ type fakeEngine struct {
 	// hook may handle any command first.
 	hook func(args []string) (stdout, stderr string, code int, handled bool)
 	// db and evidence are the data of the installation.
-	db       string
-	evidence map[string]string
-	collected map[string]string
+	db         string
+	evidence   map[string]string
+	collected  map[string]string
 	restricted map[string]string
 	// failRestore makes pg_restore fail.
 	failRestore bool

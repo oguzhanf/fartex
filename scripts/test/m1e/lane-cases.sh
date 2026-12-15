@@ -32,6 +32,7 @@ offline_bundle_args() {
         (cd "$dir" && printf '%s  %s\n' "$digest" "$entry" | sha256sum --strict --check -) || return 1
     done
     result=(--bundle "$dir/$bundle" --sha256 "$digest")
+    [[ ${#result[@]} == 4 ]]
 }
 say() { printf '\n--- %s\n' "$*"; }
 portal_up() { [ "$(curl -s -o /dev/null -w '%{http_code}' "${1:-$PORTAL}/")" = 200 ]; }
