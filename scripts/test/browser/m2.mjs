@@ -56,11 +56,12 @@ export async function prepareM2({cookie, reviewerCookie}, origin) {
       const denied = await api(requests + '/' + ids.stale + '/deny', 200, {}, reviewerCookie)
       ok(denied.state === 'denied')
     },
-    async finishPartial() {
+    async finishPartial(observeStatus) {
       // A queued job (including a disabled broker) can never supply a receipt.
       const deadline = Date.now() + 30000
       while (Date.now() < deadline) {
         const row = (await api(requests, 200)).items.find(item => item.id === ids.partial)
+        observeStatus(row?.job_status)
         ok(row?.state === 'approved' && row.collection_id)
         if (row.job_status === 'done') {
           ok(row.coverage?.state === 'partial' && row.evidence.length > 0)

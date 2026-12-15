@@ -36,8 +36,15 @@ describe("panelHeightForTab: the height of the lower panel until the person sets
   it("never takes more room than the column allows, whatever the tab", () => {
     for (const column of [200, 300, 400, 500, 830]) {
       const h = panelHeightForTab(null, column, "investigator");
-      expect(h).toBe(Math.min(h, Math.max(PANEL_MIN, column - 160)));
+      expect(h).toBe(Math.min(h, Math.max(PANEL_MIN, column - 300)));
     }
+  });
+
+  it("leaves room for graph controls and two cards above a maximised Timeline at 1280x800", () => {
+    const column = 800 - 44 - 26;
+    const h = panelHeightForTab(5000, column, "timeline");
+    expect(column - h - 40 - 40 - 4).toBeGreaterThanOrEqual(200);
+    expect(h).toBeGreaterThanOrEqual(400);
   });
 
   it("keeps the height the person chose, on every tab", () => {

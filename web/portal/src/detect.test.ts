@@ -18,19 +18,20 @@ describe("plural", () => {
 describe("analysisInfo", () => {
   it("gives the four pills of the plan, in plain words", () => {
     expect(analysisInfo(analysis("running"))).toMatchObject({ label: "Analysing", tone: "active", pulse: true });
-    expect(analysisInfo(analysis("done", 12))).toMatchObject({ label: "Analysed: 12 findings", tone: "ok" });
+    expect(analysisInfo(analysis("done", 12))).toMatchObject({ label: "Latest run · 12 findings", tone: "ok" });
     expect(analysisInfo(analysis("failed"))).toMatchObject({ label: "Analysis failed", tone: "bad" });
     expect(analysisInfo(analysis("not_event_log"))).toMatchObject({ label: "Not an event log", tone: "neutral" });
   });
-  it("says 1 finding, not 1 findings", () => {
-    expect(analysisInfo(analysis("done", 1))!.label).toBe("Analysed: 1 finding");
-    expect(analysisInfo(analysis("done", 0))!.label).toBe("Analysed: no findings");
+  it("scopes zero and singular counts to the latest run, even when partial", () => {
+    expect(analysisInfo(analysis("done", 1))!.label).toBe("Latest run · 1 finding");
+    expect(analysisInfo(analysis("done", 0))!.label).toBe("Latest run · 0 findings");
+    expect(analysisInfo(analysis("partial", 0))!.label).toBe("Latest run partial · 0 findings");
   });
   it("has plain words for the other states, and pulses only while a run is really going", () => {
     expect(analysisInfo(analysis("queued"))).toMatchObject({ label: "Waiting to be analysed", tone: "wait" });
     expect(analysisInfo(analysis("queued"))!.pulse).toBeFalsy();
     expect(analysisInfo(analysis("not_analysed"))).toMatchObject({ label: "Not analysed yet", tone: "neutral" });
-    expect(analysisInfo(analysis("partial", 3))).toMatchObject({ label: "Partly analysed: 3 findings", tone: "wait" });
+    expect(analysisInfo(analysis("partial", 3))).toMatchObject({ label: "Latest run partial · 3 findings", tone: "wait" });
     expect(analysisInfo(analysis("done"))!.pulse).toBeFalsy();
   });
   it("shows an unknown state as inert text, and nothing for an item without analysis", () => {

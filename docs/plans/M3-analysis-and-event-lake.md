@@ -826,3 +826,28 @@ Each timing is a **fixture observation, provisional, awaiting owner**. All value
 | Finding commit to paint opportunity | 2,000 | 154, 1148, 625, 1119, 605 | 625 | 1148 | 1148 |
 
 **Gate d passed 10 captures and failed two.** Overview, case, evidence with custody, search and findings passed in light and dark at 1440 × 900. Both graph checks timed out waiting for the first visible `.graph-stage canvas` at [run.mjs line 128](../../scripts/test/browser/run.mjs#L128). Graph data was visible in both failure captures. The files `m3-graph-light.png` and `m3-graph-dark.png` are exact copies of the corresponding `failure-m3-graph-<theme>.png` captures. Both results remain failures. Agents and Briefs had no portal routes and did not run. No portal defect was confirmed.
+
+### As built — synthetic browser rerun, 15 December 2026
+
+The `fxbw-browser3` report records 24 passes in 25 checks run with Chromium `156.0.8078.149` and zero external requests. Gate A passed cancellation after the test separated the decision from source health. Its partial job failed as unsupported with zero evidence, as recorded in the M2 rerun. **Gate B was neither implemented nor run.** These functional checks provide no hostile-text assurance. M2 and M3 remain open.
+
+**Gate C passed all six checks** in `scripts/test/browser/analysis.browser.mjs:31–178`. At 1280 × 800 the maximized lower panel showed the first event, with 30 px rows, estimated capacity of six rows and no horizontal overflow. The evidence pivot preserved the hash and custody details. During a stalled request the stale notice appeared and case navigation and the command palette remained usable.
+
+Each timing is a **fixture observation, provisional, awaiting owner**. Values are milliseconds to a browser paint opportunity. The manual finding interval starts at the PostgreSQL commit timestamp.
+
+| Interval | Target | Samples in order | p50 | p95 | Worst |
+|---|---:|---|---:|---:|---:|
+| Keydown to visible input | 100 | 60.6, 22.5, 33.7, 33.7, 30.8 | 33.7 | 60.6 | 60.6 |
+| Event request to presented result | 1,000 | 131, 135, 133, 137, 119, 121 | 131 | 137 | 137 |
+| Finding commit to paint opportunity | 2,000 | 166, 1132, 593, 1182, 663 | 663 | 1182 | 1182 |
+
+**Gate D passed 16 of 16 eligible captures** at 1440 × 900. Overview, case, evidence, search, findings, finding detail, guided collection and graph each passed in light and dark. Investigator had no synthetic runs or notes. Agents and Briefs had no portal routes. Card mode hides the first shapes canvas (`web/portal/src/styles/app.css:1322–1324`). The revised `scripts/test/browser/run.mjs:126–181` checks the visible labels canvas, evidence and finding cards and an SVG relationship. It also verifies the selected finding and evidence link, and the revoked collection fixture.
+
+The following paths are relative to `web/portal/src`. Each screenshot pattern covers both themes. After each change the production entry measured 189,413 bytes and the graph chunk 224,021 bytes. TypeScript passed and Vitest passed 1,023 tests.
+
+| Change | Rerun screenshots | Source and regression tests |
+|---|---|---|
+| D1. Reserve 300 px for graph controls and cards above the maximized timeline. | `m3-search-{light,dark}.png` | `layoutPrefs.ts:12`, `panelSize.test.ts:43–48` |
+| D2. Label counts by latest analysis run and distinguish separately recorded observations. | `m3-evidence-{light,dark}.png` | `detect.ts:21–23`, `workspace/Inspector.tsx:234`, `detect.test.ts:25–28` |
+| D3. Clip long labels inside the analysis pill and preserve the complete label and message on hover. | `m3-evidence-{light,dark}.png` | `workspace/tables.tsx:52–57`, `styles/app.css:905–911`, `workspace/tables.test.tsx:10–19` |
+| D4. Label the graph count “Findings in graph” and reserve room for the evidence hash chip and gutters to remove the extra ellipsis. | `m3-case-{light,dark}.png`, `m3-graph-{light,dark}.png`, `m3-search-{light,dark}.png`, `m3-evidence-{light,dark}.png` | `graph/model.ts:419`, `graph/docModel.test.ts:222`, `workspace/tables.tsx:63–80`, `workspace/tables.test.tsx:5–8` |

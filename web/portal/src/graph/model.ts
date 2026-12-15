@@ -416,7 +416,7 @@ const TRAIL_COLUMNS: ColumnInfo[] = [
   { col: 0, title: "Endpoints", icon: "endpoint" },
   { col: 1, title: "Collections", icon: "collection" },
   { col: 2, title: "Evidence", icon: "evidence" },
-  { col: 3, title: "Findings", icon: "finding" },
+  { col: 3, title: "Findings in graph", icon: "finding" },
 ];
 const ACTIVITY_COLUMNS: ColumnInfo[] = [
   { col: 0, title: "Hosts", icon: "host" },

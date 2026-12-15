@@ -49,19 +49,19 @@ export function evidenceColumns(ctx: TableContext): Column<EvidenceItem>[] {
     {
       key: "analysis",
       header: "Analysis",
-      width: 180, min: 180, priority: 9,
+      width: 186, min: 186, priority: 9,
       sort: (r) => analysisInfo(r.analysis)?.label ?? "",
       render: (r) => {
         const info = analysisInfo(r.analysis);
         return info ? (
-          <span title={showText(r.analysis?.message ?? info.label)}>
+          <span className="analysis-status" title={showText(r.analysis?.message ? `${info.label} — ${r.analysis.message}` : info.label)}>
             <StatusPill info={info} />
           </span>
         ) : null;
       },
     },
-    { key: "size", header: "Size", width: 112, min: 112, priority: 6, align: "right", sort: (r) => r.size_bytes, render: (r) => <span className="mono">{formatBytes(r.size_bytes)}</span> },
-    { key: "hash", header: "SHA-256", width: 170, min: 170, priority: 8, sort: (r) => r.sha256, render: (r) => <HashChip hash={r.sha256} name={r.original_name} /> },
+    { key: "size", header: "Size", width: 104, min: 104, priority: 6, align: "right", sort: (r) => r.size_bytes, render: (r) => <span className="mono">{formatBytes(r.size_bytes)}</span> },
+    { key: "hash", header: "SHA-256", width: 180, min: 180, priority: 8, sort: (r) => r.sha256, render: (r) => <HashChip hash={r.sha256} name={r.original_name} /> },
     {
       key: "source",
       header: "Source",
@@ -77,7 +77,7 @@ export function evidenceColumns(ctx: TableContext): Column<EvidenceItem>[] {
         );
       },
     },
-    { key: "added", header: "Added (UTC)", width: 232, min: 232, priority: 3, sort: (r) => time(r.added_at), render: (r) => <Time iso={r.added_at} /> },
+    { key: "added", header: "Added (UTC)", width: 230, min: 230, priority: 3, sort: (r) => time(r.added_at), render: (r) => <Time iso={r.added_at} /> },
   ];
 }
 

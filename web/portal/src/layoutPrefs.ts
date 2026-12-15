@@ -8,8 +8,8 @@ export const RAIL_NARROW = 48;
 export const INSPECTOR_MIN = 380;
 export const INSPECTOR_MAX = 560;
 export const PANEL_MIN = 120;
-/** Room that the canvas keeps above the lower panel. */
-const CANVAS_MIN = 160;
+/** Two 40px toolbars, the splitter and room for lane headings and two full cards. */
+export const CANVAS_MIN = 300;
 
 export const PANEL_TABS = ["activity", "evidence", "findings", "timeline", "investigator", "collections", "endpoints"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];

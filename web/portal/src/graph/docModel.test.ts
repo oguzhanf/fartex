@@ -219,7 +219,7 @@ describe("layout and paths of the Activity view", () => {
   it("puts the words of the view over the columns", () => {
     expect(columnHeaders(m, slots).map((h) => h.title)).toEqual(["Hosts", "Accounts", "Processes", "Files", "Addresses", "Findings"]);
     const t = buildDocModel(input(), { view: "trail" });
-    expect(columnHeaders(t, layoutSlots(t, new Map())).map((h) => h.title)).toEqual(["Endpoints", "Collections", "Evidence", "Findings"]);
+    expect(columnHeaders(t, layoutSlots(t, new Map())).map((h) => h.title)).toEqual(["Endpoints", "Collections", "Evidence", "Findings in graph"]);
   });
   it("follows the drawing order for the path of a node: left is the lower column", () => {
     const { up, down } = pathSets(m, "entity:p2");

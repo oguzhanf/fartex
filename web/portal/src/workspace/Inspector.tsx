@@ -230,6 +230,9 @@ function EvidenceView({ item, data, onSelect, onClose }: { item: EvidenceItem; d
         </Section>
 
         <Section title="Related">
+          {supports.length > 0 && analysis && (
+            <p className="muted small">Recorded observations linked to this evidence can come from outside the latest analysis run.</p>
+          )}
           <Related>
             {from && (
               <Link

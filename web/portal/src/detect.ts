@@ -9,8 +9,6 @@ import type { ToneInfo } from "./tone";
 
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-const count = (n: number) => (n === 0 ? "no findings" : plural(n, "finding"));
-
 /** The pill of an analysis state. Null when the server did not say (an older server). */
 export function analysisInfo(a: Analysis | undefined | null): ToneInfo | null {
   if (!a) return null;
@@ -20,9 +18,9 @@ export function analysisInfo(a: Analysis | undefined | null): ToneInfo | null {
     case "queued":
       return { tone: "wait", label: "Waiting to be analysed" };
     case "done":
-      return { tone: "ok", label: `Analysed: ${count(a.findings)}` };
+      return { tone: "ok", label: `Latest run · ${plural(a.findings, "finding")}` };
     case "partial":
-      return { tone: "wait", label: `Partly analysed: ${count(a.findings)}` };
+      return { tone: "wait", label: `Latest run partial · ${plural(a.findings, "finding")}` };
     case "failed":
       return { tone: "bad", label: "Analysis failed" };
     case "not_event_log":

@@ -37,7 +37,7 @@ describe("clamps", () => {
   });
   it("keeps the panel between its minimum and what the window allows", () => {
     expect(clampPanel(10, 800)).toBe(PANEL_MIN);
-    expect(clampPanel(700, 800)).toBe(800 - 160);
+    expect(clampPanel(700, 800)).toBe(800 - 300);
     expect(clampPanel(300, 800)).toBe(300);
     expect(clampPanel(300, 200)).toBe(PANEL_MIN);
   });
@@ -121,7 +121,7 @@ describe("the default lower panel", () => {
   it("uses the default until a height is chosen, then the chosen height", () => {
     expect(panelHeightFor(null, 1010)).toBe(defaultPanelHeight(1010));
     expect(panelHeightFor(333, 1010)).toBe(333);
-    expect(panelHeightFor(900, 600)).toBe(600 - 160);
+    expect(panelHeightFor(900, 600)).toBe(600 - 300);
     expect(panelHeightFor(null, 0)).toBe(PANEL_MIN);
   });
   it("remembers a height that the person chose", () => {

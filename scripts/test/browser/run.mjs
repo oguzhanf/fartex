@@ -81,6 +81,7 @@ async function run() {
     return {chromium:browser.version(), flags}
   })) throw new Error()
 
+  let collectionSetup
   await check('m2-walkthrough', async row => {
     row.value = observations()
     stage('fixture operator and reviewer prepare three real requests')
@@ -89,6 +90,7 @@ async function run() {
     await page.goto(origin + '/#/')
     await page.locator('a.row-link[href="#/cases/' + caseId + '"]').waitFor()
     const setup = await prepareM2(fixture,origin)
+    collectionSetup = setup
     await fresh(setup.reviewerCookie)
     stage('open guided collection')
     return walkthrough(context,{...setup,stage,metrics:row.value})
@@ -121,18 +123,52 @@ async function run() {
       await page.goto(root + '/findings')
       await page.locator('[aria-label="Findings"][role=grid] tbody tr').first().waitFor()
     },
+    'finding-detail': async () => {
+      await page.goto(root + '/findings')
+      const title = 'Synthetic observation 1'
+      const grid = page.locator('[aria-label="Findings"][role=grid]')
+      const [detail] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'GET' &&
+          /^\/api\/v1\/findings\/[a-f0-9-]+$/.test(new URL(r.url()).pathname)),
+        grid.getByText(title,{exact:true}).click()
+      ])
+      ok(detail.status() === 200 && (await detail.json()).title === title)
+      const inspector = page.locator('.inspector')
+      await inspector.getByText(title,{exact:true}).waitFor()
+      await inspector.getByRole('heading',{name:'What matched',exact:true}).waitFor()
+      const properties = inspector.locator('section').filter({has:page.getByRole('heading',{name:'Properties',exact:true})})
+      await properties.getByRole('button',{name:'Synthetic.evtx',exact:true}).waitFor()
+    },
+    collections: async () => {
+      // Brokered requests appear in Guided collection, separate from endpoint rows.
+      await page.goto(origin + '/#/cases/' + collectionSetup.caseId + '/collections')
+      await page.locator('#case-guided-collection button').click()
+      const panel = page.locator('#guided-collection')
+      await panel.locator('summary').filter({hasText:'Collection requests'}).click()
+      await panel.getByRole('list',{name:'Collection requests'}).getByRole('button',{name:/Synthetic cancel/}).click()
+      const request = panel.locator('[aria-label="Collection request detail"]')
+      await request.getByText('Synthetic cancel',{exact:true}).waitFor()
+      await request.getByText('fixture-cancel',{exact:true}).waitFor()
+      await request.locator('[aria-label="Collection decision"]').getByText('Revoked',{exact:true}).waitFor()
+    },
     graph: async () => {
       await page.goto(root)
       await page.getByRole('button',{name:'Evidence trail',exact:true}).click()
       await page.locator('.graph-host').waitFor()
-      await page.locator('.graph-stage canvas').first().waitFor()
+      // Card mode hides the shapes canvas and draws relationships in SVG.
+      await page.locator('.graph-stage canvas.graph-labels').waitFor()
+      const trail = page.locator('.graph-stage .glayer[data-view="trail"]')
+      await trail.locator('button[data-kind="evidence"]').getByText('Synthetic.evtx', {exact:true}).waitFor()
+      await trail.locator('button[data-kind="finding"]').first().waitFor()
+      await trail.locator('svg.gedges path.gedge:visible').first().waitFor()
     }
   }
   for (const theme of ['light','dark']) {
     for (const [view,open] of Object.entries(views)) {
       const name = 'm3-' + view + '-' + theme
       await check(name, async () => {
-        await fresh(cookie,{colorScheme:theme})
+        await fresh(view === 'collections' && collectionSetup ? collectionSetup.reviewerCookie : cookie,{colorScheme:theme})
+        if (view === 'collections') ok(collectionSetup)
         page = await context.newPage()
         stage('show fixture data for ' + view)
         await open()
@@ -142,6 +178,7 @@ async function run() {
       })
     }
   }
+  skip('m3-investigator','workspace tab has no synthetic investigation runs or notes')
   for (const view of ['agents','briefs']) skip('m3-' + view,'no portal route')
   await check('origin',async () => { ok(external === 0); return {external} })
 }

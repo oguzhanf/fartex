@@ -902,6 +902,13 @@ table.grid td {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.analysis-status .pill {
+  max-width: 100%;
+}
+.analysis-status .pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 table.grid tr.spacer td {
   padding: 0;
   border: 0;

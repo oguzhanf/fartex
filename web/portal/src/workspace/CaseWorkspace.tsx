@@ -13,7 +13,7 @@ import { FOLD_PAGE, indexActivity, revealFor, searchAll, selectActivity, type Fo
 import { allFilters, type Filters } from "../graph/filter";
 import { pointsFromDoc } from "../graph/timebrush";
 import { Icon } from "../Icons";
-import { INSPECTOR_MAX, INSPECTOR_MIN, PANEL_MIN, PANEL_TABS, type PanelTab } from "../layoutPrefs";
+import { CANVAS_MIN, INSPECTOR_MAX, INSPECTOR_MIN, PANEL_MIN, PANEL_TABS, type PanelTab } from "../layoutPrefs";
 import { panelHeightForTab } from "../panelSize";
 import type { PaletteItem } from "../palette";
 import { sectionHref, type CaseSection } from "../route";
@@ -851,7 +851,7 @@ export default function CaseWorkspace({ caseId, operatorId, section }: Props) {
         </div>
         {!section && !maximised && (
           <>
-            {!prefs.panelCollapsed && <Resizer orientation="horizontal" label="Resize the lower panel" value={panelH} min={PANEL_MIN} max={Math.max(PANEL_MIN, (mainH || 600) - 160)} onChange={(v) => update({ panelHeight: v })} />}
+            {!prefs.panelCollapsed && <Resizer orientation="horizontal" label="Resize the lower panel" value={panelH} min={PANEL_MIN} max={Math.max(PANEL_MIN, (mainH || 600) - CANVAS_MIN)} onChange={(v) => update({ panelHeight: v })} />}
             <section className="ws-panel" aria-label="Lower panel" style={prefs.panelCollapsed ? undefined : { height: panelH }}>
               <div className="panel-head">
                 <div className="tabs" role="tablist" aria-label="Lower panel views" onKeyDown={onTabKey}>

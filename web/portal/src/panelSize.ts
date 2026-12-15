@@ -2,7 +2,7 @@
  * The height of the lower panel before the person chose one. It is in its own module (not in `layoutPrefs.ts`) because only
  * the case workspace needs it, and `layoutPrefs.ts` is in the first chunk of the portal.
  */
-import { clampPanel, defaultPanelHeight, PANEL_MIN, type PanelTab } from "./layoutPrefs";
+import { clampPanel, defaultPanelHeight, type PanelTab } from "./layoutPrefs";
 
 /**
  * The Investigator tab shows a run card (state, message, model, latest step, turns, tokens and time against the limits, Cancel
@@ -15,6 +15,5 @@ export const INVESTIGATOR_PANEL_MIN = 400;
 export function panelHeightForTab(chosen: number | null, available: number, tab: PanelTab): number {
   if (chosen !== null) return clampPanel(chosen, available);
   const base = defaultPanelHeight(available);
-  if (tab !== "investigator") return base;
-  return Math.max(PANEL_MIN, Math.min(Math.max(base, INVESTIGATOR_PANEL_MIN), available - 160));
+  return clampPanel(tab === "investigator" ? Math.max(base, INVESTIGATOR_PANEL_MIN) : base, available);
 }

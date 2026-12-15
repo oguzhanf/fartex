@@ -50,6 +50,7 @@ export async function walkthrough(context, {caseId, invalidate, finishPartial, s
       r.url().startsWith(origin + '/api/v1/cases/' + caseId + '/reach-requests/') &&
       r.url().endsWith('/' + action)), button('Yes, ' + action).click()])
     ok(response.status() === status)
+    return response
   }
   begin('stale','stale preview rejects approval with 409 and disables Approve')
   await select(/Synthetic stale/)
@@ -87,8 +88,14 @@ export async function walkthrough(context, {caseId, invalidate, finishPartial, s
   await button('Revoke').click()
   await button('Back (Esc)').click()
   await button('Revoke').click()
-  await decide('revoke', 200)
-  await panel.getByText(/was revoked|reads were stopped/i).first().waitFor()
+  const {state, outcome} = await (await decide('revoke', 200)).json()
+  ok(state === 'revoked')
+  ok([null,'complete','empty','partial','denied','unsupported','failed','stopped','unknown_coverage'].includes(outcome))
+  metrics.revokeOutcome = outcome
+  // The decision and retained evidence are independent of the source read outcome.
+  await panel.locator('[aria-label="Collection decision"]').getByText('Revoked', {exact:true}).waitFor()
+  await panel.getByText('Stopping blocks further reads.', {exact:false}).waitFor()
+  await panel.getByRole('heading', {name:'Evidence kept after stopping', exact:true}).waitFor()
 
   metrics.scriptedDecisionsCorrect++
   begin('approve','partial read approval returns 200')
@@ -99,22 +106,29 @@ export async function walkthrough(context, {caseId, invalidate, finishPartial, s
   metrics.approvalMs = elapsed(approval)
   metrics.scriptedDecisionsCorrect++
   begin('partial','partial evidence and coverage gaps appear')
-  const {evidenceId, sizeBytes} = await finishPartial()
-  ok(uuid.test(evidenceId) && Number.isSafeInteger(sizeBytes) && sizeBytes > 0)
-  const collected = performance.now()
-  await panel.getByRole('list', {name:'Coverage gaps'}).waitFor()
-  await panel.getByText(/partial coverage/i).first().waitFor()
-  begin('receipt','verified receipt shows evidence ID and byte count')
-  await panel.getByText(evidenceId, {exact:true}).first().click()
-  const receipt = page.locator('#guided-evidence-receipt')
-  await receipt.waitFor()
-  const text = await receipt.innerText()
-  ok(text.includes(String(sizeBytes) + ' bytes') && text.includes(evidenceId))
-  metrics.firstVerifiedArtifactMs = elapsed(start)
-  metrics.collectionToVisibleMs = elapsed(collected)
-  begin('isolation','zero upstream visits and one page')
-  ok(metrics.upstreamVisits === 0 && context.pages().length === 1)
-  metrics.steps.isolation = 'pass'
+  try {
+    const {evidenceId, sizeBytes} = await finishPartial(status => {
+      if (['queued','running','done','failed'].includes(status)) metrics.partialJobStatus = status
+    })
+    ok(uuid.test(evidenceId) && Number.isSafeInteger(sizeBytes) && sizeBytes > 0)
+    const collected = performance.now()
+    await panel.getByRole('list', {name:'Coverage gaps'}).waitFor()
+    await panel.getByText(/partial coverage/i).first().waitFor()
+    begin('receipt','verified receipt shows evidence ID and byte count')
+    await panel.getByText(evidenceId, {exact:true}).first().click()
+    const receipt = page.locator('#guided-evidence-receipt')
+    await receipt.waitFor()
+    const text = await receipt.innerText()
+    ok(text.includes(String(sizeBytes) + ' bytes') && text.includes(evidenceId))
+    metrics.firstVerifiedArtifactMs = elapsed(start)
+    metrics.collectionToVisibleMs = elapsed(collected)
+    metrics.steps.receipt = 'pass'
+  } finally {
+    // Record isolation without replacing a partial or receipt failure and its stage.
+    metrics.steps.isolation = metrics.upstreamVisits === 0 && context.pages().length === 1 ? 'pass' : 'fail'
+  }
+  stage('zero upstream visits and one page')
+  ok(metrics.steps.isolation === 'pass')
   return metrics
 }
 

@@ -1102,3 +1102,11 @@ The separate offline lifecycle cases passed 12 install, 16 backup and restore, 1
 | Approve, partial read, receipt and final walkthrough isolation assertion | Did not run after the timeout. |
 
 The walkthrough recorded one correct scripted decision and zero upstream visits. The separate harness origin check passed with zero external requests. Approval, first verified artifact and collection-to-visible timings were unavailable. Analyst decision accuracy and handoff quality remain unmeasured. The timeout establishes no confirmed portal defect.
+
+### As built — synthetic walkthrough rerun, 15 December 2026
+
+**Gate A failed at the partial read. M2 remains open.** The `fxbw-browser3` report records passes for open, stale, cancel, approve and isolation. All three scripted decisions were correct. Approval took 118 ms (fixture observation, provisional, awaiting owner). The walkthrough recorded zero upstream visits and one page. The separate origin check recorded zero external requests.
+
+The previous cancel test expected a source-health sentence to describe the decision. The rerun returned `revoked` with source outcome `unsupported`. In `web/portal/src/workspace/ReachApproval.tsx:72–82` that outcome takes precedence over the fallback revocation sentence. The revised `scripts/test/m2/browser.mjs:91–98` checks the HTTP 200 decision, selected Revoked badge, stopping explanation and retained-evidence heading separately.
+
+For `fixture-partial`, the ledger confirmed approval, job status `failed`, outcome `unsupported` and zero evidence items. The serving connector registers Linux SSH and Kubernetes only (`cmd/fartex-connectors/main.go:142–146`). The synthetic `brokered:fixture-logs` profile has no registered driver. The poll failed at `scripts/test/browser/m2.mjs:71` before partial coverage or a verified receipt could be shown. See `failure-m2-walkthrough.png`. The receipt check did not run. Isolation ran independently in `scripts/test/m2/browser.mjs:109–131`. Time to first verified artifact, collection-to-visible time, analyst accuracy and handoff quality remain unmeasured.
