@@ -386,6 +386,18 @@ With labels on, treat a line and its legible anchored caption as one render unit
 
 **Container commands.** `docker run --rm fxm4-portal:dev npm test -- stableLayout assertionPresentation layout relationships` and `docker run --rm --network "$FXM4_NET" -e FXM4_PORTAL_URL -v "$FXM4_RESULTS:/results" fxm4-browser:dev node /tests/graph.browser.mjs`
 
+#### As built. Task 4 pure layout and relationship presentation
+
+The [layout](../../web/portal/src/graph/stableLayout.ts) retains prior slots, including hidden nodes and fractional pins. New IDs take a free row near a placed neighbour in a fixed column by kind. Rows can overflow downward. The caller must retain reservations through a full reread, separate live and historical views and discard inaccessible state. An empty map cannot recover manual pins or arbitrary prior insertion history.
+
+The [presenter](../../web/portal/src/graph/assertionPresentation.ts) maps 20 source-to-target captions and three certainty styles with text. Unknown predicates use bounded visible text. The [tests](../../web/portal/src/graph/assertionPresentation.test.ts) compare the captions with the Go catalogue when the ledger sources are present. This check ran with both files mounted read-only. The standalone portal image omits Go sources.
+
+**Provisional, awaiting owner.** The wire has no bundle count or access flag. A grouping assertion counts as one relationship unless the canonical label carries an explicit parenthesized count. Evidence quantity never supplies that count. Authorization stays with the projection. Missing or unusable support yields no links and a local explanation with no invented rule identity. Collection, finding and brokered object citations can have no evidence ID.
+
+**Verification.** Both test suites first failed on missing imports. The focused run passed 103 tests. The full portal run passed 1,081 tests and measured 11.06 ms for cold placement of 5,000 synthetic nodes. This is a unit measurement only. Tests caught 8/8 layout and 14/14 presentation mutations. Typecheck and production build passed. Initial JavaScript stayed at 189,824 of 190,000 bytes.
+
+Neither module is mounted. The Cytoscape adapter, fartex label layer, workspace integration, browser checks for motion, camera, selection and reconnect, and screenshot capture and review remain open.
+
 ### Task 5. Replay incident time and recorded case knowledge
 
 **Serves** DG-8, DG-17, DG-19 and DG-23. Owner 11, 12. **After 3–4. Needs browser and owner screenshot review.** M3 Tasks 1, 6 and 8 plus Task 9 **Show events, clock uncertainty and processing lag in the case**. Recorded defender-side fixtures suffice for development. Live lane in Task 10.
