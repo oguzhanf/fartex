@@ -3,6 +3,7 @@ package launcher
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 )
@@ -24,6 +25,20 @@ func fakeDumpRows(value string) string {
 		rows.WriteString("\\.\n")
 	}
 	return rows.String()
+}
+
+func TestRestoreRequiresContainmentTables(t *testing.T) {
+	dump := fakeDumpRows("value")
+	for _, name := range strings.Fields(`
+		containment_clearances containment_control containment_decisions containment_delegations
+		containment_grants containment_inventory containment_jobs containment_members containment_parents
+		containment_requests containment_targets`) {
+		block := "COPY public." + name + " (id) FROM stdin;\n\\.\n"
+		without := strings.Replace(dump, block, "", 1)
+		if without == dump || readDumpRows(strings.NewReader(without), nil, io.Discard) == nil {
+			t.Errorf("missing %s must invalidate restore", name)
+		}
+	}
 }
 
 func TestRestoreRowsRejectsMalformedDataBeforeStoppingServices(t *testing.T) {

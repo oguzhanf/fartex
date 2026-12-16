@@ -40,6 +40,20 @@ func (p GoPolicy) AllowContainment(ctx context.Context, in c.PolicyInput, r c.Po
 }
 
 func (p GoPolicy) allowContainment(ctx context.Context, in c.PolicyInput, r c.PolicyRules, trust []c.QualificationReceipt) (bool, error) {
+	valid, err := p.containmentFacts(ctx, in, r)
+	return valid && slices.Contains(trust, in.Receipt), err
+}
+
+// ValidateContainmentFacts lets the ledger detect preview drift after denial.
+// It never authorizes a decision or establishes qualification trust.
+// Use EvaluateContainment for authorization.
+func ValidateContainmentFacts(ctx context.Context, p *GoPolicy, in c.PolicyInput, r c.PolicyRules) error {
+	return explicitAllow(ctx, p != nil, ErrContainmentDenied, func() (bool, error) {
+		return p.containmentFacts(ctx, in, r)
+	})
+}
+
+func (p GoPolicy) containmentFacts(ctx context.Context, in c.PolicyInput, r c.PolicyRules) (bool, error) {
 	if ctx == nil || ctx.Err() != nil {
 		return false, ErrContainmentDenied
 	}
@@ -53,12 +67,12 @@ func (p GoPolicy) allowContainment(ctx context.Context, in c.PolicyInput, r c.Po
 		!utcStamp(in.Now) || in.Now.Before(v.CreatedAt) || !in.Now.Before(v.DispatchExpiresAt) {
 		return false, nil
 	}
-	if !currentScope(in) || !eligibleAsset(in) || !humanDecision(in) {
+	if !currentScope(in) || !eligibleContainmentAsset(in) || !humanDecision(in) {
 		return false, nil
 	}
 	receipt := in.Receipt
 	if receipt.Definition != v.Proposal.Definition || receipt.Profile != in.Preview.Definition.QualificationProfile ||
-		receipt.Digest != v.QualificationDigest || !slices.Contains(trust, receipt) {
+		receipt.Digest != v.QualificationDigest {
 		return false, nil
 	}
 	for _, row := range r.Rows {
@@ -98,9 +112,16 @@ func currentScope(in c.PolicyInput) bool {
 		o.StateDigest == v.Observed.StateDigest && o.Control == v.Observed.Control && o.PathID == v.Observed.PathID && in.ValidCurrentRefs()
 }
 
-func eligibleAsset(in c.PolicyInput) bool {
+// EligibleContainmentAsset lets the ledger check inventory and protection at
+// registration. It never authorizes a decision. Use EvaluateContainment for that.
+func EligibleContainmentAsset(in c.PolicyInput) bool {
+	return eligibleContainmentAsset(in)
+}
+
+func eligibleContainmentAsset(in c.PolicyInput) bool {
 	p, o, v := in.Inventory, in.Current, in.Preview.Input
-	if p.TenantID != v.TenantID || p.CaseID != v.CaseID || p.Target != o.Target || p.Identity != o.Identity || p.Revision != o.ProtectRevision ||
+	if !utcStamp(in.Now) || !populated(v.TenantID, v.CaseID) || p.Revision <= 0 ||
+		p.TenantID != v.TenantID || p.CaseID != v.CaseID || p.Target != o.Target || p.Identity != o.Identity || p.Revision != o.ProtectRevision ||
 		!p.Independent || !p.OwnerEnrolled || !p.DependenciesClear || !p.GroupsComplete ||
 		!utcStamp(p.ObservedAt) || p.ObservedAt.After(in.Now) || in.Now.Sub(p.ObservedAt) >= 5*time.Minute ||
 		!utcStamp(p.ValidUntil) || !in.Now.Before(p.ValidUntil) ||
@@ -171,12 +192,10 @@ func humanDecision(in c.PolicyInput) bool {
 }
 
 func delegated(in c.PolicyInput, d c.Delegation, id, permission string, rev int64) bool {
-	// Role assignments and reauthentication interval provisional, awaiting owner.
-	const maxAge = 5 * time.Minute
 	a, v := d.Actor, in.Preview.Input
 	return populated(id) && a.OperatorID == id && a.WorkerID == "" && a.RunID == "" && a.LeaseGeneration == 0 &&
 		d.NamedHuman && d.IndependentGrant && d.Member && d.Permission == permission && rev > 0 && d.Revision == rev &&
 		d.CaseID == v.CaseID && d.TenantID == v.TenantID && d.Definition == v.Proposal.Definition && d.Class == in.Inventory.Class &&
 		utcStamp(d.ExpiresAt) && !d.ExpiresAt.Before(v.DispatchExpiresAt) &&
-		utcStamp(a.ReauthenticatedAt) && !a.ReauthenticatedAt.After(in.Now) && in.Now.Sub(a.ReauthenticatedAt) < maxAge
+		utcStamp(a.ReauthenticatedAt) && !a.ReauthenticatedAt.After(in.Now) && in.Now.Sub(a.ReauthenticatedAt) < c.ReauthenticationInterval
 }

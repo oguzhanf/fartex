@@ -30,6 +30,9 @@ func TestM6PolicyDeniesByDefault(t *testing.T) {
 	if ok, err := p.allowContainment(t.Context(), preview, r, trust); !ok || err != nil {
 		t.Fatal("eligible preview denied")
 	}
+	if ValidateContainmentFacts(t.Context(), &p, preview, r) != nil || !EligibleContainmentAsset(preview) {
+		t.Fatal("consistent fixture rejected")
+	}
 	preview.Phase = "approval"
 	expectRefusal(t, preview, r, trust)
 	if EvaluateContainment(t.Context(), &p, in, r) == nil {
@@ -99,11 +102,15 @@ func TestM6PolicyDeniesByDefault(t *testing.T) {
 		"role":          func(i *c.PolicyInput) { i.Approver.Permission = "request" },
 		"delegation":    func(i *c.PolicyInput) { i.Approver.Revision++ },
 		"reauth":        func(i *c.PolicyInput) { i.Approver.Actor.ReauthenticatedAt = i.Now.Add(-time.Hour) },
+		"reauth-limit":  func(i *c.PolicyInput) { i.Approver.Actor.ReauthenticatedAt = i.Now.Add(-5 * time.Minute) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := in
 			change(&bad)
 			expectRefusal(t, bad, r, trust)
+			if ValidateContainmentFacts(t.Context(), &p, bad, r) == nil {
+				t.Error("inconsistent fixture accepted")
+			}
 			if name == "changed-class" {
 				// Even a valid refreshed evaluation cannot replace the approved one.
 				var err error

@@ -1,6 +1,9 @@
 package containment
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -74,6 +77,138 @@ func example(c candidate, d Direction) PreviewInput {
 		in.Observed.RelyingServiceIDs = []string{"example-service-b", "example-service-a"}
 	}
 	return in
+}
+
+func TestM6DecisionSignature(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := BuildPreview(example(candidates[1], Recover))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Grant{
+		Preview: p, Approver: Actor{OperatorID: "example-approver", ReauthenticatedAt: p.Input.CreatedAt},
+		RequesterDelegationRevision: 1, ApproverDelegationRevision: 2, OwnerDelegationRevision: 3,
+		OperationID: "example-operation", JobID: "example-job", Incarnation: "example-store",
+		StopGeneration: 1, ExpiresAt: p.Input.ApprovalExpiresAt,
+	}
+	if _, err := SignGrant(nil, g); err == nil {
+		t.Error("accepted missing signing key")
+	}
+	apply := g
+	apply.Preview, err = BuildPreview(example(candidates[1], Apply))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SignGrant(private, apply); err == nil {
+		t.Error("signed application with recovery delegation")
+	}
+	apply.OwnerDelegationRevision = 0
+	if _, err := SignGrant(private, apply); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Grant){
+		"self":       func(v *Grant) { v.Approver.OperatorID = strings.ToUpper(p.Input.RequesterID) },
+		"owner":      func(v *Grant) { v.Approver.OperatorID = strings.ToUpper(p.Input.Clearance.OwnerID) },
+		"agent":      func(v *Grant) { v.Approver.RunID = "example-run" },
+		"precision":  func(v *Grant) { v.Approver.ReauthenticatedAt = p.Input.CreatedAt.Add(time.Nanosecond) },
+		"deadline":   func(v *Grant) { v.ExpiresAt = v.ExpiresAt.Add(-time.Microsecond) },
+		"revision":   func(v *Grant) { v.RequesterDelegationRevision = 0 },
+		"no-owner":   func(v *Grant) { v.OwnerDelegationRevision = 0 },
+		"bad-owner":  func(v *Grant) { v.OwnerDelegationRevision = -1 },
+		"generation": func(v *Grant) { v.StopGeneration = 0 },
+		"preview":    func(v *Grant) { v.Preview.Definition.After = "other" },
+	} {
+		bad := g
+		change(&bad)
+		if _, err := SignGrant(private, bad); err == nil {
+			t.Errorf("signed invalid %s", name)
+		}
+	}
+	g.SignedBinding, err = SignGrant(private, g)
+	if err != nil || VerifyGrant(public, g) != nil {
+		t.Fatalf("valid grant failed: %v", err)
+	}
+	// Pin the v1 signing domain and encoding independently of VerifyGrant.
+	message, err := hex.DecodeString("fda78ca2826392304ae024ecbd477ddfca1c4c407875972f17d234deffb7d61f")
+	if err != nil || !ed25519.Verify(public, message, g.SignedBinding) {
+		t.Fatal("v1 recovery grant binding changed")
+	}
+	if _, err := SignGrant(private, g); err == nil || VerifyGrant(nil, g) == nil || VerifyGrant(other, g) == nil {
+		t.Error("accepted a signed input or wrong verification key")
+	}
+	for name, change := range map[string]func(*Grant){
+		"case":        func(v *Grant) { v.Preview.Input.CaseID = "example-other" },
+		"proposal":    func(v *Grant) { v.Preview.Input.ProposalRevision++ },
+		"approver":    func(v *Grant) { v.Approver.OperatorID = "example-other" },
+		"reauth":      func(v *Grant) { v.Approver.ReauthenticatedAt = p.Input.CreatedAt.Add(time.Second) },
+		"requester":   func(v *Grant) { v.RequesterDelegationRevision++ },
+		"delegation":  func(v *Grant) { v.ApproverDelegationRevision++ },
+		"owner":       func(v *Grant) { v.OwnerDelegationRevision++ },
+		"operation":   func(v *Grant) { v.OperationID = "example-other" },
+		"job":         func(v *Grant) { v.JobID = "example-other" },
+		"incarnation": func(v *Grant) { v.Incarnation = "example-other" },
+		"stop":        func(v *Grant) { v.StopGeneration++ },
+		"signature":   func(v *Grant) { v.SignedBinding = v.SignedBinding[:32] },
+	} {
+		bad := g
+		change(&bad)
+		if VerifyGrant(public, bad) == nil {
+			t.Errorf("accepted substituted %s", name)
+		}
+	}
+}
+
+func TestM6DecisionRegistrationIdentity(t *testing.T) {
+	for _, candidate := range candidates {
+		in := example(candidate, Apply)
+		id, ref, target := in.Observed.Identity, in.Proposal.Definition, in.Proposal.Target
+		if !id.ValidFor(ref, target) {
+			t.Fatalf("invalid fixture for %s", ref.Kind)
+		}
+		wrong := target
+		wrong.ID = "example-other"
+		if id.ValidFor(ref, wrong) {
+			t.Error("accepted mismatched target")
+		}
+		ref.Version++
+		if id.ValidFor(ref, target) {
+			t.Error("accepted unregistered definition")
+		}
+	}
+}
+
+func TestM6DecisionProposalDigest(t *testing.T) {
+	in := example(candidates[0], Apply)
+	h, err := ProposalDigest(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(in.Proposal.EvidenceIDs)
+	if got, err := ProposalDigest(in); err != nil || got != h {
+		t.Fatal("proposal evidence must have canonical order")
+	}
+	for _, change := range []func(*PreviewInput){
+		func(v *PreviewInput) { v.CaseID = "example-other" },
+		func(v *PreviewInput) { v.TenantID = "example-other" },
+		func(v *PreviewInput) { v.ProposalID = "example-other" },
+		func(v *PreviewInput) { v.RequestID = "example-other" },
+		func(v *PreviewInput) { v.Revision++ },
+		func(v *PreviewInput) { v.ProposalRevision++ },
+		func(v *PreviewInput) { v.Proposal.Target.Revision++ },
+	} {
+		other := in
+		change(&other)
+		if got, err := ProposalDigest(other); err == nil && got == h {
+			t.Fatal("proposal substitution accepted")
+		}
+	}
 }
 
 func TestM6CatalogueRejectsUnregisteredInput(t *testing.T) {

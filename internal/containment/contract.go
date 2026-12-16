@@ -140,6 +140,7 @@ type Grant struct {
 	Preview                                                 Preview
 	Approver                                                Actor
 	RequesterDelegationRevision, ApproverDelegationRevision int64
+	OwnerDelegationRevision                                 int64
 	OperationID, JobID, Incarnation                         string
 	StopGeneration                                          int64
 	ExpiresAt                                               time.Time

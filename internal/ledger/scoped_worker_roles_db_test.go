@@ -57,6 +57,7 @@ func checkLegacyReaderPrivileges(t *testing.T, owner *ledger.DB) {
 	}
 	slices.Sort(got)
 	want := []string{
+		"containment_propose(uuid, uuid, uuid, text, integer, jsonb)",
 		"legacy_analyses(uuid)",
 		"legacy_cases(uuid)",
 		"legacy_collections(uuid)",

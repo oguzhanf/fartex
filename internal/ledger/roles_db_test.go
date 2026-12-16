@@ -190,6 +190,19 @@ var matrix = map[string]decision{
 	"identity_merges":    {},
 	"identity_reversals": {},
 	"identity_lineage":   {},
+
+	// Migration 0047 gives no runtime role direct containment table access.
+	"containment_control":     {},
+	"containment_members":     {},
+	"containment_inventory":   {},
+	"containment_targets":     {},
+	"containment_delegations": {},
+	"containment_parents":     {},
+	"containment_clearances":  {},
+	"containment_requests":    {},
+	"containment_decisions":   {},
+	"containment_grants":      {},
+	"containment_jobs":        {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A

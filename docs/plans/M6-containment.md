@@ -172,6 +172,32 @@ Against stubs, `TestM6PolicyDeniesByDefault` accepted malformed rules and an unt
 
 **Container command.** `docker run --rm --network "$FXM6_NET" -e FARTEX_TEST_DB_URL fxm6-db:dev go test ./internal/ledger -count=1 -p 1 -run '^TestM6Decision'`
 
+**As-built (2026-12-16).** Migration `0047_containment_decisions.sql` adds guarded registration, delegation and a separate containment queue. A leased agent may only propose. A named human must submit or adopt the proposal, and a different named human must approve one target. The ledger compares names case-insensitively and rejects self-assigned rights. Role assignments and the five-minute reauthentication interval (`containment.ReauthenticationInterval`) are provisional, awaiting owner. D3 separately caps the displayed deadline at five minutes and at the earliest relevant expiry.
+
+The ledger reads UTC database time under lock for each phase and rechecks policy after signing and before commit. At or after the deadline it denies approval. Recovery independently loads the applied parent, current clearance and owner delegation. A dedicated Ed25519 key and containment signing domain bind the canonical preview, delegation revisions including the recovery owner's, approver, operation, job, incarnation, stop generation and exact deadline. Decision, grant, job, case event and `audit_append` commit together. Production trusts no qualification receipt. Only tests use synthetic qualification and ephemeral keys.
+
+Follow-up checks tightened registration identity, agent rights, operator disable and final freshness. Confirmed drift retires the preview, so reconnecting requires a new preview. The launcher recognizes schema 47 and its table and function lists. A changed database incarnation disarms containment, advances the generation and cancels restored pending and approved requests and queued work. Admitted work still needs independent reconciliation.
+
+Initial tests could not compile against the missing interfaces. Launcher tests rejected four function signatures and failed to require eleven tables. The D4 regression reported “reconnection revived the stale preview”. After fixes, the three named tests, recovery and expiry checks, restore allowlist, M2 logical restore and scoped role tests passed in containers with Go 1.26.12 and disposable PostgreSQL 17.12 using SCRAM. The tests caught 18/18 isolated mutations covering the grant domain, signing inputs, authority, audit, adoption, expiry, trust and restore.
+
+**Independent review follow-up (2026-12-17).** The decision guard locks the operator before the case, in the same order as operator disable (M1). A run may have one pending agent proposal and submit at most one per lease generation, even after cancellation (M2). A tenant and target may have one queued or admitted job across cases. Issuing a recovery grant consumes its clearance even if later cancelled (M3). These queue limits do not implement the Task 4 dispatch budgets.
+
+Disarming a tenant, changing its generation, closing a case or withdrawing a participant’s or grantor’s authority cancels affected queued work and records the reason (M4). Time passing alone does not fire a trigger. A fresh approval for the same tenant and target retires an expired queued reservation and records its expiry. Admitted work retains its reservation until reconciliation.
+
+Cancelled, failed and completed jobs are terminal. Restore retires stale approvals and preserves admitted jobs for reconciliation. The regression tests also cover untrusted qualification receipts and signatures from another tenant (L8).
+
+Named case members require a stable human UUID unique within the case. The ledger checks operator UUID, human UUID and trimmed names with case-insensitive comparison when separating requester, approver and recovery owner (M5). A delegation requires a current administrator as grantor. To revoke immediately, submit the current revision and zero `ExpiresAt`. Revocation advances the revision and records an audit entry (L4).
+
+`DecideContainment` now takes `ledger.ContainmentSigner`, a callback receiving a context and grant. The two-second signing timeout is provisional, awaiting owner. The ledger discards late results and releases the transaction even if a signer ignores cancellation. Such a callback may keep running and must honor its context (L1). Nil contexts fail closed (L2). SQL errors return a denial or a transaction conflict without database diagnostics (L5). The ledger uses the exported `reach` helpers only for registration and drift checks. Neither authorizes an action (L7).
+
+**Follow-up verification.** The disable race reproduced PostgreSQL deadlock `40P01` before the lock-order fix and passed 20 iterations afterward. Focused tests passed, including expired queued and admitted reservations. All 24 isolated mutations failed at the expected assertions.
+
+**Cancellation policy (L3).** As a fail-safe, any current request or approve delegate for the same case, target and action definition can cancel, including after case closure. This does not require participation in the original decision. Cancellation fences queued work. Already admitted work still requires reconciliation. The role choice is provisional, awaiting owner.
+
+**Open security items.** The signed grant carries no verification-key ID (L6). Define key identification, rotation and historical verification before relying on rotated keys. Unicode normalization: provisional, awaiting owner. The current name comparison does not establish equivalence across Unicode normalization forms.
+
+Independent re-review, deployment, the tagged `restorepg17` round trip and live qualification remain unverified. Tasks 4–5 still own admission and execution. No executor, broker, adapter or network path was added. All variants remain disabled and the lab hold remains in force.
+
 ### Task 4. Fence executor admission, budgets and the global stop
 
 **Depends on.** Task 3, M2 Task 3 **Run collection in the background and preserve custody**, and M3 Task 2 **Fence the queue and bound admission** for lease generation and queue isolation. No lab. **Coverage.** DG-10, DG-12 · requirement 6. **Independent security review required.**
@@ -184,6 +210,8 @@ Against stubs, `TestM6PolicyDeniesByDefault` accepted malformed rules and an unt
 - [ ] Build serialized admission with unique operation keys and deterministic lock order over deployment stop state, tenant, case, target and budget window. Keep queued reservations bounded. Count admitted attempts with uncertain outcomes until reconciliation, and preserve active asset fencing across failover and restore. API role can submit stop/rearm decisions only. Executor role claims and admits, and owns no tables or broad role grants. Observer writes only scoped observation attestations as defined in Task 6.
 
 **Container command.** `docker run --rm --network "$FXM6_NET" -e FARTEX_TEST_DB_URL fxm6-db:dev go test ./internal/ledger -count=1 -p 1 -run '^TestM6Admission'`
+
+**As-built handoff from Task 3.** Admission remains unimplemented. At final admission and deferred redemption, lock current authority and require the tenant control to be armed. Compare the signed stop generation and deployment incarnation with the current values. Recheck every signed delegation revision against the current valid delegation for the requester, approver and, for recovery, clearance owner. Deny missing, expired, revoked or changed authority before dispatch. A queued grant alone cannot authorize an effect.
 
 ### Task 5. Run one leased operation and reconcile a lost response
 
