@@ -44,8 +44,12 @@ async function check(state, author, expected, width = 1440, colorScheme = 'dark'
   activePage = page
   page.setDefaultTimeout(10000)
   let unexpected = false
+  // Hold the first live list refresh after reload until a relationship has
+  // keyboard focus. The tab count tells us when React committed the refresh.
+  let documents = 0, collections = 0
+  const refresh = Promise.withResolvers()
   page.on('pageerror', () => { unexpected = true })
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const req = route.request()
     const url = new URL(req.url())
     if (url.origin !== origin || req.method() !== 'GET') {
@@ -53,9 +57,20 @@ async function check(state, author, expected, width = 1440, colorScheme = 'dark'
       return route.abort()
     }
     const path = url.pathname
-    if (path === '/') return route.fulfill({path:join(dist, 'index.html')})
+    if (path === '/') {
+      documents++
+      return route.fulfill({path:join(dist, 'index.html')})
+    }
     if (/^\/assets\/[\w.-]+\.(js|css|woff2)$/.test(path)) return route.fulfill({path:join(dist, path)})
     const key = path.replace(/^\/api\/v1/, '')
+    if (documents === 2 && key === base+'/collections' && ++collections === 2) {
+      await refresh.promise
+      return route.fulfill({json:{items:[{
+        id:'33333333-3333-4333-8333-333333333333', case_id:kase.id,
+        endpoint_id:'44444444-4444-4444-8444-444444444444', profile:'fixture',
+        status:'done', requested_at:at
+      }]}})
+    }
     if (Object.hasOwn(responses, key)) return route.fulfill({json:responses[key]})
     if (key === base+'/events') return route.fulfill({status:204})
     return route.fulfill({status:404, json:{error:'unavailable'}})
@@ -102,14 +117,27 @@ async function check(state, author, expected, width = 1440, colorScheme = 'dark'
     await edge.waitFor({state:'attached'})
     stage = 'relationship ready'
     await page.locator('.graph-stage .graph-note.quiet').waitFor({state:'hidden'})
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     const graph = page.getByRole('group', {name:/^Case graph/})
     stage = 'relationship bracket'
     await graph.press(']')
     stage = 'relationship focus announcement'
     await page.locator('.graph-stage [aria-live=polite]').filter({hasText:'Item one'}).waitFor({state:'attached'})
-    // A new layout clears the keyboard selection. Test pointer inspection
-    // independently, at the actual midpoint of the visible SVG stroke.
+    stage = 'relationship list refresh'
+    refresh.resolve()
+    await page.locator('#tab-collections .tab-count').filter({hasText:/^1$/}).waitFor()
+    stage = 'relationship Enter after refresh'
+    const inspector = page.getByRole('complementary', {name:'Relationship inspector'})
+    const checkInspector = async () => {
+      await inspector.waitFor()
+      equal(await inspector.locator('.relationship-inspector-label').innerText(), 'holds')
+      equal((await inspector.locator('dd').allInnerTexts()).join(' / '), 'Note review / Item one')
+    }
+    await page.keyboard.press('Enter')
+    await checkInspector()
+    stage = 'relationship close before pointer'
+    await inspector.getByRole('button', {name:'Close relationship inspector'}).click()
+    await inspector.waitFor({state:'hidden'})
+    // Independently inspect at the actual midpoint of the visible SVG stroke.
     stage = 'relationship pointer target'
     const point = await edge.evaluate(path => {
       const mid = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM())
@@ -117,16 +145,11 @@ async function check(state, author, expected, width = 1440, colorScheme = 'dark'
     })
     ok(point.hit)
     await page.mouse.click(point.x, point.y)
-    const inspector = page.getByRole('complementary', {name:'Relationship inspector'})
-    stage = 'relationship inspector open'
-    await inspector.waitFor()
-    stage = 'relationship inspector label'
-    equal(await inspector.locator('.relationship-inspector-label').innerText(), 'holds')
-    stage = 'relationship inspector endpoints'
-    equal((await inspector.locator('dd').allInnerTexts()).join(' / '), 'Note review / Item one')
+    stage = 'relationship pointer inspector'
+    await checkInspector()
     stage = 'relationship no errors'
     equal(unexpected, false)
-    console.log('PASS relationship preference and directed case-to-evidence label', width, colorScheme)
+    console.log('PASS relationship preference, Enter across refresh and pointer inspection', width, colorScheme)
   }
   await page.close()
 }

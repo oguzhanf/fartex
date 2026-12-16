@@ -1175,8 +1175,17 @@ export default function GraphView(p: GraphViewProps) {
   }, [p.labelsOn, p.selectedRelationshipId, edgeFocus, cards.edges, geo]);
   useEffect(() => {
     setEdgeFocus(null);
+  }, [filters, mode, p.view]);
+  useEffect(() => {
+    // A list refresh can rebuild the geometry between a bracket and Enter.
+    // Keep the relationship by stable ID only while both ends remain shown.
+    setEdgeFocus((id) => {
+      if (id === null) return null;
+      const edge = geo.edges[edgeIndex.get(id) ?? -1];
+      return edge && shown(edge.src) && shown(edge.dst) ? id : null;
+    });
     hoverEdge.current = null;
-  }, [geo, filters, mode]);
+  }, [geo, edgeIndex, shown, mode]);
 
   // A selection made outside the graph moves the view to the node.
   useEffect(() => {
@@ -1273,17 +1282,19 @@ export default function GraphView(p: GraphViewProps) {
     const t = e.target as HTMLElement;
     if (t.closest(".graph-ui, .legend")) return;
     const keys: Record<string, Dir> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
-    if (e.key === "[" || e.key === "]") {
+    if (e.key === "[" || e.key === "]" || (e.key === "Enter" && edgeFocus !== null)) {
       e.preventDefault();
       const edges = mode === "shapes" ? visibleEdges(geo, visibleRect(viewRef.current, sizeRef.current), shown, Infinity) : cards.edges;
-      if (edges.length === 0) return;
       const at = edgeFocus === null ? -1 : edges.indexOf(edgeIndex.get(edgeFocus) ?? -1);
+      if (e.key === "Enter" && edgeFocus !== null) {
+        if (at >= 0) inspectEdge(edgeFocus);
+        else setEdgeFocus(null);
+        return;
+      }
+      if (edges.length === 0) return;
       const step = e.key === "]" ? 1 : -1;
       const next = at < 0 ? (step === 1 ? 0 : edges.length - 1) : (at + step + edges.length) % edges.length;
       setEdgeFocus(geo.edges[edges[next]]?.id ?? null);
-    } else if (e.key === "Enter" && edgeFocus !== null) {
-      e.preventDefault();
-      inspectEdge(edgeFocus);
     } else if (e.key === "Escape" && edgeFocus !== null && p.selectedRelationshipId === undefined) {
       e.preventDefault();
       setEdgeFocus(null);
