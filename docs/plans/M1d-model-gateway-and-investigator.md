@@ -557,3 +557,7 @@ Migration `0014_model_review_fixes.sql` holds the schema changes. Services requi
 6. **Model text and Unicode.** Investigation REST views escape run messages, trace summaries and payloads, notes, and stored model labels. The `agent.run`, `agent.step`, and `agent.note` SSE payloads use that same escaping for all strings and object keys. Qualification prose preserves U+200C and U+200D for emoji and script shaping. The gateway replaces other Unicode format characters with spaces. The API renders other format characters as visible escapes if they reach the qualification view. Identifiers and forensic evidence retain visible escaping for direction controls and zero-width characters. Qualification citation summaries show at most five shortened IDs and count the remainder.
 
 **Known and accepted: `GET /api/v1/status` is public.** The route needs no session. It shows `version`, `profile`, `database` (`ok` or `down`), `schema_version`, `model` (the model id, with a qualification suffix, or `not configured`), `started_at` and `ready`. It shows no host name, address, credential, case data or family. It is not changed.
+
+## As built, 2026-12-16
+
+All three note checks in `scripts/test/browser/m1.browser.mjs` passed against the built portal with intercepted synthetic API responses. Both notes from the connected unqualified model displayed the warning. Notes from another model and notes from a qualified model displayed none. The test caught the one deliberate warning mutation. This checks rendering only. No provider or live qualification run was involved.

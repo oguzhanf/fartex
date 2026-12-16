@@ -151,3 +151,11 @@ build/site.Dockerfile             stages: build, export
 - [ ] **Step 3:** Run `preflight --port <a port already in use>`. Expected: the port check fails with its fix.
 - [ ] **Step 4:** Run `down`, then confirm no `fartex` containers remain and the volume is kept.
 - [ ] **Step 5:** Record what could not be tested here: the true cold time (needs published images, M8), Docker-not-running and low-disk on a real machine (covered by unit tests only).
+
+**As-built, 2026-12-16 — provisional, awaiting owner.** The [warm kit fixture](../../scripts/test/m1-kit.sh) reached portal HTML, readiness and database status `ok` in **16 seconds**. It used a private Docker engine with remapped resource names and ports, no host port publications, PostgreSQL 17.12 on a named volume with SCRAM, and idle stand-ins for collector bootstrap, collector, Velociraptor and detect. Occupied-port preflight and startup refused with a fix before setup. Repeat startup kept the same containers. Shutdown and restart preserved the database marker and port. The checks caught 1/1 port-check mutation and both runtime faults (missing marker and unavailable database).
+
+The [startup tests](../../cmd/fartex-api/startup_db_test.go) checked the API and ledger-init policy of a two-second retry interval and a 60-second limit. A failed connection followed by a real PostgreSQL ping, a shortened timeout and cancellation all passed. The tests caught 2/2 mutations.
+
+Five Go 1.26.12 development launcher cross-builds produced nonempty files with verified build metadata. The local site build produced its index. All 1,070 portal tests and the portal build passed. Native launcher execution, Dockerfile exports, a browser opening the full kit and cold startup remain unverified.
+
+The extended fixture reached the same warm checks in **17 seconds** with schema 39, following the earlier 16-second run. It then exercised the M1a case and evidence lifecycle over HTTP across a kit restart. Neither timing includes browser rendering or the subsequent evidence checks.

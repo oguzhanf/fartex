@@ -471,3 +471,7 @@ The focused rerun used the private engine with memory cgroup delegation. The 0.1
 | Alpine Podman | `update` | 17 | 0 | 0 |
 
 The Debian Docker kill matrix verified healthy resume and clean rollback at all 21 journal interruption points. The focused cases reported zero findings.
+
+## As built, 2026-12-16
+
+All three new tests in `internal/launcher/backup_m1e_test.go` failed on their respective mutations and passed on unmodified code. A changed `kit.yaml` inside the backup failed the configuration checksum during verification and restore. Failure to save the pre-restore backup left current data intact. A failed final rename left no partial file. These are fake-engine fixtures. The integrity check covers the archived kit only. The eight unsigned bootstrap findings and existing exclusions remain unchanged. Classification remains provisional, awaiting owner.

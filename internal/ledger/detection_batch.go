@@ -159,6 +159,7 @@ type batch struct {
 	change         GraphMutation
 	// What the run has made so far, for its limits.
 	runEntities, runEdges, runFindings int
+	entityPlan                         *entityPlan
 }
 
 func cleanMatch(m DetectionMatch) DetectionMatch {
@@ -208,38 +209,30 @@ func (b *batch) write(input []DetectionMatch, matchedEvents, maxEvents int, resu
 		candidates = append(candidates, m)
 	}
 
-	// 1b. The finding limit of the run. A (rule, host) group that has no finding yet
-	// is made only while the run holds fewer findings than the limit. The matches of
-	// the other groups are left out whole, and no key is written for them, so a
-	// retry sees the same.
-	candidates, err := b.limitFindings(candidates, result)
-	if err != nil {
-		return err
-	}
-
-	// 2. The limit on the distinct events of the run.
+	// 2. A replay needs neither a new event nor a finding, even when the
+	// original host could not be created because of the graph limit.
 	eventsKnown := map[eventKey]bool{}
 	{
-		var channels []string
+		var rules, channels []string
 		var records []uint64
-		listed := map[eventKey]bool{}
 		for _, m := range candidates {
-			if k := (eventKey{m.Channel, m.RecordID}); !listed[k] {
-				listed[k] = true
-				channels, records = append(channels, k.channel), append(records, k.record)
-			}
+			rules, channels, records = append(rules, m.RuleID), append(channels, m.Channel), append(records, m.RecordID)
 		}
 		rows, err := tx.Query(ctx,
-			`SELECT DISTINCT k.channel, k.record_id::text FROM detection_match_keys k
-			 JOIN unnest($2::text[], $3::text[]) AS e(channel, record_id) ON k.channel = e.channel AND k.record_id = e.record_id::numeric
-			 WHERE k.run_id = $1`, b.runID, channels, recordTexts(records))
+			`SELECT e.rule_id, e.channel, e.record_id,
+			        EXISTS (SELECT 1 FROM detection_match_keys k WHERE k.run_id = $1 AND k.channel = e.channel
+			                AND k.record_id = e.record_id::numeric AND k.rule_id = e.rule_id)
+			 FROM unnest($2::text[], $3::text[], $4::text[]) AS e(rule_id, channel, record_id)
+			 WHERE EXISTS (SELECT 1 FROM detection_match_keys k WHERE k.run_id = $1 AND k.channel = e.channel
+			               AND k.record_id = e.record_id::numeric)`, b.runID, rules, channels, recordTexts(records))
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var k eventKey
+			var k matchKey
+			var replay bool
 			var text string
-			if err := rows.Scan(&k.channel, &text); err != nil {
+			if err := rows.Scan(&k.rule, &k.channel, &text, &replay); err != nil {
 				rows.Close()
 				return err
 			}
@@ -247,31 +240,30 @@ func (b *batch) write(input []DetectionMatch, matchedEvents, maxEvents int, resu
 				rows.Close()
 				return err
 			}
-			eventsKnown[k] = true
+			eventsKnown[k.eventKey] = true
+			if replay {
+				delete(seen, k)
+				result.SkippedKnown++
+			}
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
 		}
 	}
-	room := maxEvents - matchedEvents
-	accepted := map[eventKey]bool{}
-	var kept []DetectionMatch
-	for _, m := range candidates {
-		k := eventKey{m.Channel, m.RecordID}
-		switch {
-		case eventsKnown[k] || accepted[k]:
-			kept = append(kept, m)
-		case room > 0:
-			room--
-			accepted[k] = true
-			kept = append(kept, m)
-		default:
-			result.DroppedByLimit++
+	if result.SkippedKnown > 0 {
+		fresh := candidates[:0]
+		for _, m := range candidates {
+			if seen[keyOf(m)] {
+				fresh = append(fresh, m)
+			}
 		}
+		candidates = fresh
 	}
-	result.Limited = result.DroppedByLimit > 0
-	candidates = kept
+	candidates, err := b.limitMatches(candidates, eventsKnown, maxEvents-matchedEvents, result)
+	if err != nil {
+		return err
+	}
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -313,7 +305,7 @@ func (b *batch) write(input []DetectionMatch, matchedEvents, maxEvents int, resu
 		}
 	}
 	result.NewMatches = len(fresh)
-	result.SkippedKnown = len(candidates) - len(fresh)
+	result.SkippedKnown += len(candidates) - len(fresh)
 	if len(fresh) == 0 {
 		return nil
 	}
