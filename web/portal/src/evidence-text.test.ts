@@ -51,7 +51,8 @@ describe("evidence-derived text in the portal sources", () => {
     const bad: string[] = [];
     for (const [file, source] of files) {
       for (const expr of expressions(source, "href")) {
-        const ok = INTERNAL.test(expr) || (file.endsWith("/shell/Rail.tsx") && expr === "href");
+        const ok = INTERNAL.test(expr) || (file.endsWith("/shell/Rail.tsx") && expr === "href") ||
+          (file === "./workspace/BriefsPanel.tsx" && expr === 'api.fileUrl(caseId, r.id, "txt")');
         if (!ok) bad.push(`${file}: href={${expr}}`);
       }
       for (const m of source.matchAll(/(?<![\w-])href="([^"]*)"/g)) {

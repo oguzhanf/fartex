@@ -7,12 +7,16 @@ import { kindWord, rowName, rowsToShow, type RowIn } from "./entityRows";
 import { rawHint } from "./rawHint";
 
 /** Lines of a raw record. Each line passes through showText, so nothing in it can hide. */
-function rawLines(value: unknown): string[] {
-  return (JSON.stringify(value, null, 2) ?? "").split("\n").map((l) => showText(l));
+function rawLines(value: unknown, full: boolean): string[] {
+  return (JSON.stringify(value, null, 2) ?? "").split("\n").map(line => {
+    if (!full) return showText(line);
+    // Keep the entire reviewed projection while respecting the text helper's per-call limit.
+    return (line.match(/.{1,4096}/gsu) ?? []).map(chunk => showText(chunk, 4096)).join("");
+  });
 }
 
-export function Raw({ value }: { value: unknown }) {
-  const lines = useMemo(() => rawLines(value), [value]);
+export function Raw({ value, full = false }: { value: unknown; full?: boolean }) {
+  const lines = useMemo(() => rawLines(value, full), [value, full]);
   return (
     <details className="insp-section raw">
       <summary>

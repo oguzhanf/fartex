@@ -36,12 +36,12 @@ export function HostMismatchMark() {
   );
 }
 
-/** Copy the exact SHA-256 and confirm it in the status strip. */
-export function CopyHashButton({ hash, what }: { hash: string; what: string }) {
+/** Copy the exact SHA-256 or an explicitly requested opaque ID and confirm it in the status strip. */
+export function CopyHashButton({ hash, what, identifier }: { hash: string; what: string; identifier?: boolean }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  if (hash.length !== 64 || !/^[0-9a-f]+$/i.test(hash)) return null;
+  if (identifier ? !/^[a-zA-Z0-9_-]{1,128}$/.test(hash) : !/^[0-9a-f]{64}$/i.test(hash)) return null;
   return (
     <button
       type="button"
@@ -63,12 +63,13 @@ export function CopyHashButton({ hash, what }: { hash: string; what: string }) {
   );
 }
 
-/** A hash as a mono chip: the first 16 characters, the whole value on hover, and a copy button. */
-export function HashChip({ hash, name }: { hash: string; name?: string }) {
+/** Show 16 digest characters, or both ends of a long ID. Hover and copy always use the whole value. */
+export function HashChip({ hash, name, identifier }: { hash: string; name?: string; identifier?: boolean }) {
+  const short = identifier && hash.length > 13 ? hash.slice(0, 6) + "…" + hash.slice(-6) : hash.slice(0, 16);
   return (
     <span className="chip mono hash" title={showText(hash)}>
-      <span>{showText(hash.slice(0, 16))}</span>
-      <CopyHashButton hash={hash} what={name ? `SHA-256 of ${name}` : "SHA-256"} />
+      <span>{showText(short)}</span>
+      <CopyHashButton hash={hash} identifier={identifier} what={identifier ? name ?? "ID" : name ? `SHA-256 of ${name}` : "SHA-256"} />
     </span>
   );
 }

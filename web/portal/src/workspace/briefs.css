@@ -1,0 +1,116 @@
+.briefs-panel {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  background: var(--surface);
+}
+.brief-header, .brief-stage, .brief-commands, .brief-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.brief-header, .brief-stage, .brief-notice, .brief-schedules {
+  flex: none;
+  padding: var(--s1) var(--s3);
+}
+.brief-header {
+  font-size: 12px;
+}
+.brief-header h2, .brief-citation h3, .brief-state h2 { font-size: 15px; }
+.brief-stage, .brief-notice, .brief-schedules, .brief-nav { border-bottom: 1px solid var(--border); }
+.brief-notice, .brief-schedules { color: var(--text-2); }
+.brief-nav {
+  flex: none;
+  overflow-x: auto;
+  padding-inline: var(--s1);
+}
+.brief-nav .tab { flex: none; text-decoration: none; }
+.brief-nav .tab:focus-visible, .brief-inspector:focus-visible, .brief-citation:focus-visible { outline-offset: -2px; }
+.brief-state { margin: var(--s4); }
+.brief-state p { margin-top: var(--s2); color: var(--text-2); }
+.brief-schedules { max-height: 25%; overflow: auto; }
+.brief-schedules summary { cursor: pointer; }
+.brief-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(380px, 37%, 560px);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.brief-split .table-tools {
+  height: auto;
+  min-height: 36px;
+  flex-wrap: wrap;
+  padding-block: var(--s1);
+}
+.brief-inspector {
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-left: 1px solid var(--border);
+  line-height: 1.5;
+}
+.brief-inspector .insp-head { padding-top: var(--s3); }
+.brief-inspector .props + .props, .brief-inspector p + p,
+.brief-inspector .brief-line + .brief-line, .brief-inspector .props + .brief-line { margin-top: var(--s1); }
+.brief-inspector .props { grid-template-columns: 106px minmax(0, 1fr); }
+.brief-inspector .mini { margin-top: var(--s2); }
+.brief-inspector .mini .chip { white-space: nowrap; }
+.brief-inspector > div > p { padding: var(--s4); }
+.brief-body { padding: 0 var(--s4) var(--s3); }
+.brief-copy { white-space: pre-wrap; }
+.brief-copy + .brief-line, .brief-line + .brief-copy, .brief-paragraph + .brief-paragraph { margin-top: var(--s2); }
+.brief-paragraph + .brief-paragraph { padding-top: var(--s2); }
+.brief-due { font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; }
+.brief-citation {
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.brief-inspector > div:has(.brief-commands) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.brief-release { padding-bottom: 0; line-height: 1.4; }
+.brief-release .insp-section { padding-block: 6px; }
+.brief-release .insp-section > header { margin-bottom: var(--s1); flex-wrap: wrap; }
+.brief-release .insp-section > header .brief-line { gap: var(--s1) var(--s2); }
+.brief-release .insp-section > summary { margin-bottom: 0; }
+.brief-release .props { row-gap: 2px; }
+.brief-release .props + .props { margin-top: 2px; }
+.brief-release .mini { margin-top: var(--s1); }
+.brief-release .brief-copy + .brief-line { margin-top: var(--s1); }
+.brief-commands {
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  padding: var(--s2) var(--s4);
+  background: var(--surface);
+}
+.brief-stage select, .brief-inspector textarea {
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  color: var(--text);
+  background: var(--bg);
+  padding: var(--s1) var(--s2);
+  font: inherit;
+}
+.brief-inspector textarea {
+  display: block;
+  margin-top: var(--s1);
+  width: 100%;
+  min-height: 88px;
+  resize: vertical;
+}
+@container (max-width: 760px) {
+  .brief-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(116px, 35%) minmax(180px, 1fr);
+    min-height: 320px;
+  }
+  .brief-inspector { border-left: none; border-top: 1px solid var(--border); }
+}

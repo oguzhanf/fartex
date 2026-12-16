@@ -50,6 +50,7 @@ export interface CaseData {
   /** Rises when an agent event arrives or the stream came back: the investigations load again. */
   investigationsStamp: number;
   reachAccessStamp: number;
+  briefsStamp: number;
   subscribeReach: (listener: (notice: ReachNotice) => void) => () => void;
   live: LiveState;
   /** When a list of this case last arrived. */
@@ -88,6 +89,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
   const [timelineStamp, setTimelineStamp] = useState(0);
   const [investigationsStamp, setInvestigationsStamp] = useState(0);
   const [reachAccessStamp, setReachAccessStamp] = useState(0);
+  const [briefsStamp, setBriefsStamp] = useState(0);
   const [live, setLive] = useState<LiveState>({ kind: "connecting" });
   const [dataAt, setDataAt] = useState<Date | null>(null);
   const rf = useRef<Refetchers | null>(null);
@@ -237,6 +239,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
       if (p.findings) r.findings.request();
       if (p.graph) r.graph.request();
       if (p.timeline) setTimelineStamp((n) => n + 1);
+      if (p.briefs) setBriefsStamp((n) => n + 1);
       if (p.investigations) setInvestigationsStamp((n) => n + 1);
       if (p.endpoints) loadEndpoints();
     };
@@ -300,6 +303,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
     const unwatch = watchPageVisibility(browserVisibilityEnv(), {
       pause: () => {
         disconnect();
+        setLive({ kind: "connecting" });
         shut();
       },
       resume: () => {
@@ -344,6 +348,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
     timelineStamp,
     investigationsStamp,
     reachAccessStamp,
+    briefsStamp,
     subscribeReach,
     live,
     dataAt,

@@ -674,6 +674,18 @@ export function NotificationDeadlines(props: {
 
 **Container command.** `docker run --rm --network none fxm7-portal:dev npm test -- src/workspace/briefs.test.tsx src/workspace/ReachApproval.test.tsx src/hostileText.test.tsx`
 
+**As-built (provisional defaults, awaiting owner review).** The case rail and command palette open a lazy-loaded Briefs workspace with five keyboard-accessible routes under `/briefs/{claims,reports,previews,deadlines,history}`. Each view has its own loading, empty and error states. A `DataTable` and inspector pair status badges and actor labels with raw details and copyable identifier chips. The Claims inspector explains why Accept is disabled until a supporting reference exists and the reviewer has opened all supporting and contrary evidence.
+
+Reviewers can promote reviewed work and stage TXT. Reports show citations for all five products, the prior issued baseline and the next update. Previews show the projected product, recipients, channel, expiry and digests. One submission by the named approver pins the displayed version and binding. Access, connection or snapshot changes close the review. Deadlines show the most urgent estimates first, retaining uncertainty, time zones and date-only bounds. History shows supersession, recipient status and scoped TXT links. Automatic release stays off.
+
+**Portal checks.** Two suites failed before the changes. All 1,048 portal tests across 81 files now pass. TypeScript (`tsc`) and the production build passed with an initial entry of 189,824 bytes against the 190,000-byte limit. The earlier implementation caught all 18 isolated mutations, which were restored. That mutation run predates these changes.
+
+**Browser checks.** In a sealed Chromium kit, `scripts/test/m7/briefs.browser.mjs` passed 31/31 checks across light and dark themes with zero off-origin requests. The harness used synthetic case-scoped brief responses. All 18 masked 1440×900 screenshots at `.private/status-page/shots/m7-<view>-<theme>.png` were inspected. Owner screenshot review remains open.
+
+**Go checks.** The two time provenance fixtures now use `Pacific/Auckland`. All 32 M7 tests and subtests passed in both full Go suites against PostgreSQL 17.12. The default suite recorded 2,939 passes, 1 failure and 29 skips. The `fartex_fake` suite recorded 2,858 passes, 1 failure and 29 skips, plus two package build failures. Both runs failed `TestRunnableScriptsHaveExecutableIndexMode` because eight existing scripts had Git mode `100644`. Concurrently added M5 tests in `internal/agents/m5exit` and `internal/gateway/qualify` referenced undefined exercise types during the tagged run. Both skip lists contained the prior 26 skips and three private M9 fixtures.
+
+**Open work.** The API is unchanged. It exposes projected claims and artifact digests but omits original TXT bytes from previews. The default kit lacks brief service provisioning. Live qualification, thresholds, live profiles and PDF/DOCX dependencies remain open.
+
 ### Task 10. Score S9 replay and qualify the M7 exit
 
 **Goals and requirements.** DG-20, DG-21 and requirements 13–15. Depends on Tasks 0–9, M5 Task 7B **Replay recorded investigations without provider calls**, and M6 Tasks 6 **Verify effects and preserve independent evidence**, 10 **Project the audit trail and approval API**, and 13 **Qualify the defender workflow and record exit**. Synthetic validation needs no lab or live model. Reviewer calibration and thresholds need the owner and independent reviewers. The exit needs the authorized M6 lab case. A separate optional live drafting lane needs the owner and an approved, qualified gateway model.

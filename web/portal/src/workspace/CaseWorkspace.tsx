@@ -16,7 +16,7 @@ import { Icon } from "../Icons";
 import { CANVAS_MIN, INSPECTOR_MAX, INSPECTOR_MIN, PANEL_MIN, PANEL_TABS, type PanelTab } from "../layoutPrefs";
 import { panelHeightForTab } from "../panelSize";
 import type { PaletteItem } from "../palette";
-import { sectionHref, type CaseSection } from "../route";
+import { sectionHref, type CaseSection, type BriefPage } from "../route";
 import { useLayout } from "../shell/layout";
 import { Resizer } from "../shell/Resizer";
 import { notify, shell, useShell } from "../shellStore";
@@ -43,6 +43,7 @@ import { useUploads } from "./useUploads";
 // The investigator panel is not needed to draw the case: it loads when its tab is opened (its code stays out of the case chunk).
 const InvestigatorPanel = lazy(() => import("./InvestigatorPanel").then((m) => ({ default: m.InvestigatorPanel })));
 const ReachWorkspace = lazy(() => import("./ReachWorkspace"));
+const BriefsWorkspace = lazy(() => import("./BriefsWorkspace"));
 const EventSearch = lazy(() => import("./EventSearch"));
 const GraphView = lazy(() => import("../graph/GraphView"));
 // The Hosts overview is a chunk of its own too: a case that opens on the graph never loads it, and the other way round.
@@ -80,10 +81,11 @@ interface Props {
   operatorId: string;
   investigator?: boolean;
   section?: Exclude<CaseSection, "workspace">;
+  briefPage?: BriefPage;
 }
 
 /** The case workspace: graph, lower panel, inspector. Everything is one set of objects with three views. */
-export default function CaseWorkspace({ caseId, operatorId, investigator, section }: Props) {
+export default function CaseWorkspace({ caseId, operatorId, investigator, section, briefPage }: Props) {
   const data = useCaseData(caseId, investigator);
   const { prefs, update } = useLayout();
   const up = useUploads(caseId, data.refreshSoon);
@@ -409,6 +411,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   };
   useCommand("investigate", investigate);
   useCommand("escape", () => {
+    if (section === "briefs") return;
     if (confirmStop) setConfirmStop(false);
     else if (confirmId) setConfirmId(null);
     else if (relationship) setRelationship(null);
@@ -416,7 +419,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     else if (sel) setSel(null);
   });
   useKeydown((e) => {
-    if (e.defaultPrevented || isModalOpen() || !forPage(e)) return;
+    if (section === "briefs" || e.defaultPrevented || isModalOpen() || !forPage(e)) return;
     if (e.key === "x" && sel?.kind === "collection" && inspOpen) {
       const c = collections?.find((x) => x.id === sel.id);
       if (c && canCancel(c.status)) {
@@ -529,6 +532,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       { id: "go-evidence", group: "Go to", title: "Evidence", hint: "g e", run: go("evidence") },
       { id: "go-findings", group: "Go to", title: "Findings", hint: "g f", run: go("findings") },
       { id: "go-collections", group: "Go to", title: "Collections", hint: "g o", run: go("collections") },
+      { id: "go-briefs", group: "Go to", title: "Briefs", run: go("briefs") },
       { id: "act-collect", group: "Actions", title: "Collect from an endpoint", hint: "c", keywords: ["collection"], run: () => openPicker() },
       { id: "act-upload", group: "Actions", title: "Add evidence", hint: "u", keywords: ["upload", "file"], run: () => fileInput.current?.click() },
       { id: "act-investigate", group: "Actions", title: "Investigate this case with the AI model", hint: "i", keywords: ["ai", "model", "investigator", "notes"], run: () => runCommand("investigate") },
@@ -784,7 +788,13 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     );
   }
 
-  const canvas = section ? (
+  const canvas = section === "briefs" ? (
+    <div className="ws-section" role="region" aria-label="Briefs">
+      <Suspense fallback={<Skeleton rows={4} />}>
+        <BriefsWorkspace caseId={caseId} page={briefPage} operatorId={operatorId} live={data.live} accessEpoch={String(data.briefsStamp)} />
+      </Suspense>
+    </div>
+  ) : section ? (
     <div className="ws-section" role="region" aria-label={showText(TAB_WORDS[section])}>
       {table(section)}
     </div>
@@ -905,7 +915,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
           </>
         )}
       </div>
-      {((showInspector && sel) || relationship) && (
+      {section !== "briefs" && ((showInspector && sel) || relationship) && (
         <>
           <Resizer orientation="vertical" label="Resize the inspector" value={prefs.inspectorWidth} min={INSPECTOR_MIN} max={INSPECTOR_MAX} onChange={(v) => update({ inspectorWidth: v })} />
           <div className="ws-insp" style={{ width: prefs.inspectorWidth }}>

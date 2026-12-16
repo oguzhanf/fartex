@@ -12,10 +12,11 @@ export interface RefreshPlan {
   /** The runs, the open run with its steps, and the notes of the investigator. */
   investigations: boolean;
   reach: boolean;
+  briefs?: boolean;
 }
 
 const NONE: RefreshPlan = { evidence: false, collections: false, findings: false, endpoints: false, graph: false, timeline: false, investigations: false, reach: false };
-export const ALL_REFRESH: RefreshPlan = { evidence: true, collections: true, findings: true, endpoints: true, graph: true, timeline: true, investigations: true, reach: true };
+export const ALL_REFRESH: RefreshPlan = { evidence: true, collections: true, findings: true, endpoints: true, graph: true, timeline: true, investigations: true, reach: true, briefs: true };
 
 const PLANS: Record<string, Partial<RefreshPlan>> = {
   "graph.updated": { graph: true },
@@ -33,6 +34,8 @@ const PLANS: Record<string, Partial<RefreshPlan>> = {
   "agent.step": { investigations: true },
   "agent.note": { investigations: true },
   "reach.updated": { reach: true },
+  "brief.invalidated": { briefs: true },
+  "brief.issued": { briefs: true },
   "reach.access_changed": { ...ALL_REFRESH },
 };
 

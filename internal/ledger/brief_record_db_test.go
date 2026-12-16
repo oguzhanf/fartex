@@ -144,8 +144,13 @@ func TestM7RecordReviewAndPromotion(t *testing.T) {
 	f := newBriefFixture(t)
 	ctx := t.Context()
 	a, b := f.set.Claims[0], f.set.Claims[1]
-	first := f.set.Cutoff.Add(-time.Hour + 999*time.Nanosecond).In(time.FixedZone("GST", 4*3600))
-	a.When = &briefs.TimeRange{Earliest: &first, Latest: &f.set.Cutoff, Zone: "Asia/Dubai", OriginalOffset: "+04:00", Precision: "minute"}
+	zone, err := time.LoadLocation("Pacific/Auckland")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := f.set.Cutoff.Add(-time.Hour + 999*time.Nanosecond).In(zone)
+	offset := first.Format("-07:00")
+	a.When = &briefs.TimeRange{Earliest: &first, Latest: &f.set.Cutoff, Zone: "Pacific/Auckland", OriginalOffset: offset, Precision: "minute"}
 	a.Qualifiers = []string{"estimated"}
 	f.set.Claims[0] = a
 	w, err := f.API.StageBriefCandidates(ctx, f.actor, f.set)
@@ -203,7 +208,7 @@ func TestM7RecordReviewAndPromotion(t *testing.T) {
 		t.Fatalf("bad frozen record: %+v %v", got, err)
 	}
 	when := got.Claims[0].When
-	if when.Earliest == nil || *when.Earliest != first.UTC().Truncate(time.Microsecond) || when.Latest == nil || *when.Latest != f.set.Cutoff || when.Zone != "Asia/Dubai" || when.OriginalOffset != "+04:00" {
+	if when.Earliest == nil || *when.Earliest != first.UTC().Truncate(time.Microsecond) || when.Latest == nil || *when.Latest != f.set.Cutoff || when.Zone != "Pacific/Auckland" || when.OriginalOffset != offset {
 		t.Fatalf("claim instants or offset provenance changed: %+v", when)
 	}
 	if count(t, f.Owner, "SELECT count(*) FROM brief_judgements WHERE id=$1 AND actor_id=$2 AND rationale='Analyst interpretation'", j.ID, f.actor) != 1 {

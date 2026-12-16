@@ -83,6 +83,7 @@ export function Rail({ collapsed, route, caseInfo, operator, onToggle, onSignOut
                 current={inCase && section === "collections"}
                 collapsed={collapsed}
               />
+              <Item href={sectionHref(caseInfo.id, "briefs")} icon="file" label="Briefs" current={inCase && section === "briefs"} collapsed={collapsed} />
             </ul>
           </>
         )}

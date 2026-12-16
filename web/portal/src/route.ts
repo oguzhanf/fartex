@@ -1,11 +1,13 @@
 /** Routing by location only. No router library. */
 
-export type CaseSection = "workspace" | "evidence" | "findings" | "collections";
+export type CaseSection = "workspace" | "evidence" | "findings" | "collections" | "briefs";
+const briefPages = ["claims", "reports", "previews", "deadlines", "history"] as const;
+export type BriefPage = typeof briefPages[number];
 
 export type Route =
   | { name: "login" }
   | { name: "cases" }
-  | { name: "case"; id: string; section?: Exclude<CaseSection, "workspace"> }
+  | { name: "case"; id: string; section?: Exclude<CaseSection, "workspace">; briefPage?: BriefPage }
   | { name: "dev-graph"; n: number }
   | { name: "unknown" };
 
@@ -20,11 +22,11 @@ export function caseHref(id: string): string {
 }
 
 /** The address of a section of a case. The workspace is the case address itself. */
-export function sectionHref(id: string, section: CaseSection): string {
-  return section === "workspace" ? caseHref(id) : `${caseHref(id)}/${section}`;
+export function sectionHref(id: string, section: CaseSection, page?: BriefPage): string {
+  return section === "workspace" ? caseHref(id) : `${caseHref(id)}/${section}` + (section === "briefs" && page ? "/" + page : "");
 }
 
-const SECTIONS = new Set(["evidence", "findings", "collections"]);
+const SECTIONS = new Set(["evidence", "findings", "collections", "briefs"]);
 export const DEV_GRAPH_DEFAULT = 5000;
 const DEV_GRAPH_MIN = 20;
 const DEV_GRAPH_MAX = 20000;
@@ -46,7 +48,7 @@ export function parseRoute(pathname: string, hash: string): Route {
   const query = q < 0 ? "" : full.slice(q + 1);
   if (h === "" || h === "cases") return { name: "cases" };
   if (h === "dev/graph") return { name: "dev-graph", n: devGraphCount(query) };
-  const m = /^cases\/([^/]+)(?:\/([^/]+))?$/.exec(h);
+  const m = /^cases\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(h);
   if (m) {
     let id: string;
     try {
@@ -55,6 +57,10 @@ export function parseRoute(pathname: string, hash: string): Route {
       return { name: "unknown" };
     }
     if (m[2] === undefined) return { name: "case", id };
+    if (m[3]) {
+      const briefPage = briefPages.find(page => page === m[3]);
+      return m[2] === "briefs" && briefPage ? { name: "case", id, section: "briefs", briefPage } : { name: "unknown" };
+    }
     if (SECTIONS.has(m[2])) {
       return { name: "case", id, section: m[2] as Exclude<CaseSection, "workspace"> };
     }

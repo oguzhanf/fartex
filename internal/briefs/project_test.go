@@ -26,7 +26,7 @@ func projectionFixture() (Record, Audience, []ClaimKey) {
 		allow = append(allow, ClaimKey{c.ID, c.Revision})
 	}
 	begin := at.Add(-time.Hour)
-	r.Claims[0].When = &TimeRange{&begin, &at, "Asia/Dubai", "+04:00", "minute"}
+	r.Claims[0].When = &TimeRange{&begin, &at, "Pacific/Auckland", "+13:00", "minute"}
 	r.Claims[0].Contrary = []EvidenceRef{{"observation", "conflict", hash, 2, "excerpt"}}
 	r.Claims[13].Text = "Unknown pending field review"
 	return r, a, allow
@@ -185,7 +185,7 @@ func TestM7ProjectionIsolation(t *testing.T) {
 			t.Fatal("unsafe display", s)
 		}
 	}
-	for _, s := range []string{"Résumé", "[U+202E]", "[U+000A]", "site[U+200B]A", "site[U+005B]U+200B]A", "Asia/Dubai", "+04:00", "minute", "conflict"} {
+	for _, s := range []string{"Résumé", "[U+202E]", "[U+000A]", "site[U+200B]A", "site[U+005B]U+200B]A", "Pacific/Auckland", "+13:00", "minute", "conflict"} {
 		if !bytes.Contains(b, []byte(s)) {
 			t.Fatal("missing provenance", s)
 		}
