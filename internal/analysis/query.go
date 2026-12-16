@@ -24,6 +24,7 @@ var (
 )
 
 const CoverageSegmentRefused CoverageReason = "segment_refused"
+const CoverageQueryCapacity CoverageReason = "query_capacity"
 
 // Query searches the interval overlapping the supplied bounds. IncludeUnknown
 // appends events without justified bounds after the time-ordered group.

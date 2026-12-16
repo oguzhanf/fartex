@@ -43,6 +43,11 @@ const (
 	authorityPoll   = 200 * time.Millisecond
 	cursorTTL       = 2 * time.Minute
 	maxCursors      = 64
+
+	// Provisional, awaiting owner. Leave eight slots free for other actors
+	// while allowing one 50-page export and its originating search.
+	maxActorCursors = maxCursors - maxCursors/8
+	maxScanActors   = maxCursors
 )
 
 func (l Limits) bounded() Limits {
@@ -78,6 +83,7 @@ type Broker struct {
 	RecordRefusal func(context.Context, analysis.Snapshot, string, analysis.CoverageReason) error
 
 	scanMu   sync.Mutex
+	scans    []*scanTicket
 	cursorMu sync.Mutex
 	cursors  map[string]cursorState
 }
@@ -174,18 +180,8 @@ func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analy
 			return empty, err
 		}
 		if result.refused != "" {
-			record := b.RecordRefusal
-			if record == nil {
-				if recorder, ok := b.Authority.(interface {
-					RecordQueryRefusal(context.Context, analysis.Snapshot, string, analysis.CoverageReason) error
-				}); ok {
-					record = recorder.RecordQueryRefusal
-				}
-			}
-			if record != nil {
-				if err := record(ctx, *snap, result.refused, analysis.CoverageSegmentRefused); err != nil {
-					return empty, authorityError(ctx, err, resuming)
-				}
+			if err := b.auditRefusal(ctx, *snap, resuming, result.refused, analysis.CoverageSegmentRefused); err != nil {
+				return empty, err
 			}
 		}
 		return empty, result.err
@@ -217,14 +213,40 @@ func (b *Broker) search(ctx context.Context, incoming analysis.Snapshot, q analy
 	if err := b.checkAuthority(ctx, *snap, resuming); err != nil {
 		return empty, err
 	}
-	if pin && !resuming {
-		b.saveCursor(state.token, state)
-	}
-	if page.NextCursor != "" {
-		state.after = eventKey(page.Events[q.Limit-1])
-		b.saveCursor(page.NextCursor, state)
+	if pin {
+		if err := b.publishCursors(ctx, state, &page, resuming); err != nil {
+			if err == ErrCapacity {
+				return empty, b.refuseCapacity(ctx, *snap, resuming)
+			}
+			return empty, err
+		}
 	}
 	return page, nil
+}
+
+func (b *Broker) auditRefusal(ctx context.Context, snap analysis.Snapshot, cursor bool, segment string, reason analysis.CoverageReason) error {
+	record := b.RecordRefusal
+	if record == nil {
+		if recorder, ok := b.Authority.(interface {
+			RecordQueryRefusal(context.Context, analysis.Snapshot, string, analysis.CoverageReason) error
+		}); ok {
+			record = recorder.RecordQueryRefusal
+		}
+	}
+	if record == nil {
+		return nil
+	}
+	return authorityError(ctx, record(ctx, snap, segment, reason), cursor)
+}
+
+func (b *Broker) refuseCapacity(ctx context.Context, snap analysis.Snapshot, cursor bool) error {
+	if err := b.checkAuthority(ctx, snap, cursor); err != nil {
+		return err
+	}
+	if err := b.auditRefusal(ctx, snap, cursor, "", analysis.CoverageQueryCapacity); err != nil {
+		return err
+	}
+	return ErrCapacity
 }
 
 func (b *Broker) checkAuthority(ctx context.Context, snap analysis.Snapshot, cursor bool) error {
@@ -253,11 +275,69 @@ func authorityError(ctx context.Context, err error, cursor bool) error {
 	}
 }
 
-// The poll cancels staging and execution when a live scope changes. The scan
+// The head owns the one engine slot. One outstanding ticket per actor
+// prevents a busy actor from queuing more work ahead of another actor.
+type scanTicket struct {
+	actor string
+	ready chan struct{}
+}
+
+func (b *Broker) enqueueScan(actor string) *scanTicket {
+	b.scanMu.Lock()
+	defer b.scanMu.Unlock()
+	if len(b.scans) >= maxScanActors {
+		return nil
+	}
+	for _, ticket := range b.scans {
+		if ticket.actor == actor {
+			return nil
+		}
+	}
+	ticket := &scanTicket{actor: actor, ready: make(chan struct{})}
+	b.scans = append(b.scans, ticket)
+	if len(b.scans) == 1 {
+		close(ticket.ready)
+	}
+	return ticket
+}
+
+func (b *Broker) releaseScan(ticket *scanTicket) {
+	b.scanMu.Lock()
+	defer b.scanMu.Unlock()
+	i := slices.Index(b.scans, ticket)
+	b.scans = slices.Delete(b.scans, i, i+1)
+	if i == 0 && len(b.scans) != 0 {
+		close(b.scans[0].ready)
+	}
+}
+
+// The poll cancels waiting, staging and execution when a live scope changes. The scan
 // retains its single slot until the engine exits, even if its caller has gone.
 func (b *Broker) runScan(ctx context.Context, snap analysis.Snapshot, req EngineRequest, l Limits, cursor bool) scanResult {
-	if !b.scanMu.TryLock() {
-		return scanResult{err: ErrUnavailable}
+	ticket := b.enqueueScan(snap.ActorID)
+	if ticket == nil {
+		return scanResult{err: b.refuseCapacity(ctx, snap, cursor)}
+	}
+	tick := time.NewTicker(authorityPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			b.releaseScan(ticket)
+			return scanResult{err: ErrUnavailable}
+		case <-ticket.ready:
+			if err := b.checkAuthority(ctx, snap, cursor); err != nil {
+				b.releaseScan(ticket)
+				return scanResult{err: err}
+			}
+		case <-tick.C:
+			if err := b.checkAuthority(ctx, snap, cursor); err != nil {
+				b.releaseScan(ticket)
+				return scanResult{err: err}
+			}
+			continue
+		}
+		break
 	}
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer func() {
@@ -270,11 +350,9 @@ func (b *Broker) runScan(ctx context.Context, snap analysis.Snapshot, req Engine
 	done := make(chan scanResult, 1)
 	go func() {
 		result := b.scan(scanCtx, snap, req, l)
-		b.scanMu.Unlock()
+		b.releaseScan(ticket)
 		done <- result
 	}()
-	tick := time.NewTicker(authorityPoll)
-	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -781,28 +859,60 @@ func (b *Broker) readCursor(token string) (cursorState, bool) {
 	b.cursorMu.Lock()
 	defer b.cursorMu.Unlock()
 	state, ok := b.cursors[token]
-	return state, ok && time.Now().Before(state.expires)
+	if ok && !time.Now().Before(state.expires) {
+		delete(b.cursors, token)
+		return cursorState{}, false
+	}
+	return state, ok
 }
 
-func (b *Broker) saveCursor(token string, state cursorState) {
+// Publish both tokens or neither. A replay of the same pinned position
+// (e.g. CSV check followed by download) uses its existing continuation.
+func (b *Broker) publishCursors(ctx context.Context, state cursorState, page *analysis.QueryPage, resuming bool) error {
 	b.cursorMu.Lock()
 	defer b.cursorMu.Unlock()
-	if b.cursors == nil {
-		b.cursors = make(map[string]cursorState)
+	if ctx.Err() != nil {
+		return ErrUnavailable
 	}
 	now := time.Now()
-	var oldest string
+	if !now.Before(state.expires) {
+		return ErrStaleCursor
+	}
+	var after EventKey
+	needed := 0
+	if !resuming {
+		needed++
+	}
+	if page.NextCursor != "" {
+		after = eventKey(page.Events[len(page.Events)-1])
+		needed++
+	}
+	owned := 0
 	for id, saved := range b.cursors {
 		if !now.Before(saved.expires) {
 			delete(b.cursors, id)
 			continue
 		}
-		if id != state.token && (oldest == "" || saved.expires.Before(b.cursors[oldest].expires)) {
-			oldest = id
+		if saved.snapshot.ActorID == state.snapshot.ActorID {
+			owned++
+			if resuming && after.ID != "" && saved.token == state.token && compareKey(saved.after, after) == 0 {
+				page.NextCursor = id
+				return nil
+			}
 		}
 	}
-	if len(b.cursors) >= maxCursors {
-		delete(b.cursors, oldest)
+	if owned+needed > maxActorCursors || len(b.cursors)+needed > maxCursors {
+		return ErrCapacity
 	}
-	b.cursors[token] = state
+	if b.cursors == nil {
+		b.cursors = make(map[string]cursorState)
+	}
+	if !resuming {
+		b.cursors[state.token] = state
+	}
+	if page.NextCursor != "" {
+		state.after = after
+		b.cursors[page.NextCursor] = state
+	}
+	return nil
 }

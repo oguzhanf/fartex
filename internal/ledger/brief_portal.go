@@ -10,7 +10,8 @@ import (
 )
 
 // The original candidate and clock fixtures can run before provisioning an
-// audience. HTTP calls must repeat the assignment check under the case lock.
+// audience. For HTTP calls brief_access preflights the assignment, locks
+// the case, then rechecks it. Do not take the case lock before preflight.
 type briefRequest struct{}
 
 func WithBriefAuthorization(ctx context.Context) context.Context {
@@ -19,7 +20,7 @@ func WithBriefAuthorization(ctx context.Context) context.Context {
 
 func checkBriefRequest(ctx context.Context, tx pgx.Tx, c, actor string) error {
 	if ctx.Value(briefRequest{}) != true {
-		return nil
+		return lockCase(ctx, tx, c)
 	}
 	var allowed bool
 	if err := tx.QueryRow(ctx, "SELECT brief_access($1,$2,'review')", c, actor).Scan(&allowed); err != nil || !allowed {

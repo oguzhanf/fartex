@@ -133,13 +133,54 @@ func compareRef(a, b EvidenceRef) int {
 	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ID, b.ID), cmp.Compare(a.Revision, b.Revision))
 }
 
+// BindLedgerConfirmations is for records returned by the validating ledger
+// functions only. It binds confirmation to the original claim in memory.
+// Request JSON cannot supply this binding, and editing a citation breaks it.
+func (r *Record) BindLedgerConfirmations() {
+	for i, c := range r.Claims {
+		if c.Certainty == "confirmed" && slices.ContainsFunc(c.Support, func(ref EvidenceRef) bool {
+			return ref.Kind == "finding" || ref.Kind == "evidence" || ref.Kind == "observation" || ref.Kind == "effect"
+		}) {
+			r.Claims[i].confirmation = confirmationDigest(c)
+		}
+	}
+}
+
+func confirmationDigest(c Claim) [32]byte {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return [32]byte{}
+	}
+	return sha256.Sum256(data)
+}
+
 // Pending work must retain exact source text and ledger locators. Only the
 // reviewed display path may discard locators or project untrusted prose.
 func copyClaim(c Claim, pending bool) (Claim, error) {
 	if !opaque.MatchString(c.ID) || !opaque.MatchString(c.TopicKey) || c.Revision < 1 ||
 		len(c.Products) == 0 || len(c.Products) > 5 || len(c.Support) == 0 || len(c.Support) > 32 ||
 		len(c.Contrary) > 32 || len(c.Qualifiers) > 32 || len(c.Contrary) > 0 && len(c.Qualifiers) == 0 ||
-		utf8.RuneCountInString(c.Certainty) > 64 || (c.Certainty == "judgement") != (c.JudgementID != "") {
+		(c.Certainty == "judgement") != (c.JudgementID != "") {
+		return Claim{}, errProjection
+	}
+	switch c.Certainty {
+	case "uncertain", "judgement":
+	case "reported":
+		if !slices.ContainsFunc(c.Support, func(r EvidenceRef) bool {
+			switch r.Kind {
+			case "third_party_statement", "observation", "finding", "evidence", "effect", "deadline", "event_awareness", "event_submission":
+				return true
+			}
+			return false
+		}) {
+			return Claim{}, errProjection
+		}
+	case "confirmed":
+		if c.confirmation == [32]byte{} || c.confirmation != confirmationDigest(c) {
+			return Claim{}, errProjection
+		}
+		c.confirmation = [32]byte{}
+	default:
 		return Claim{}, errProjection
 	}
 	c.Products = slices.Clone(c.Products)

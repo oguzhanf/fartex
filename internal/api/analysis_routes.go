@@ -439,6 +439,9 @@ func writeEventReadError(w http.ResponseWriter, err error, object string) {
 		writeNotFound(w, object)
 	case errors.Is(err, lakequery.ErrQuery):
 		writeError(w, http.StatusBadRequest, "invalid_query", "Check the event filters and use a page limit between 1 and 200.")
+	case errors.Is(err, lakequery.ErrCapacity):
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "query_capacity", "Event query capacity reached. Wait before trying again.")
 	case errors.Is(err, lakequery.ErrLimit), errors.Is(err, export.ErrLimit):
 		writeError(w, http.StatusUnprocessableEntity, "filter_too_wide", "Narrow the event filters and try again.")
 	default:

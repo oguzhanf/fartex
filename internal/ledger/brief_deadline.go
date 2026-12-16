@@ -13,9 +13,6 @@ import (
 // function repeats access checks even for a direct service-role call.
 func (db *DB) clockTx(ctx context.Context, c, a string, fn func(func(string, any, any) error) error) error {
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
-		if err := lockCase(ctx, tx, c); err != nil {
-			return err
-		}
 		if err := checkBriefRequest(ctx, tx, c, a); err != nil {
 			return err
 		}

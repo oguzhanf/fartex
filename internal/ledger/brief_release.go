@@ -28,6 +28,9 @@ type briefAuthority struct {
 func loadBriefAuthority(ctx context.Context, tx pgx.Tx, c, stream string, historical *int64) (briefAuthority, error) {
 	var a briefAuthority
 	err := tx.QueryRow(ctx, "SELECT brief_authority($1,$2,$3)", c, stream, historical).Scan(&a)
+	if err == nil {
+		a.Record.BindLedgerConfirmations()
+	}
 	a.At = a.At.UTC()
 	slices.Sort(a.Recipients)
 	return a, err

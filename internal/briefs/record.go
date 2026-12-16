@@ -24,6 +24,8 @@ type TimeRange struct {
 	Precision      string     `json:"precision"`
 }
 type Claim struct {
+	confirmation [32]byte
+
 	ID          string        `json:"id"`
 	TopicKey    string        `json:"topic_key"`
 	Text        string        `json:"text"`

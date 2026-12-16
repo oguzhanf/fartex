@@ -107,6 +107,9 @@ func scheduledView(ctx context.Context, tx pgx.Tx, a briefAuthority, s briefs.Sc
 func loadBriefQueue(ctx context.Context, tx pgx.Tx, c, stream string) (briefAuthority, error) {
 	var a briefAuthority
 	err := tx.QueryRow(ctx, "SELECT brief_queue($1,$2)", c, stream).Scan(&a)
+	if err == nil {
+		a.Record.BindLedgerConfirmations()
+	}
 	a.queue = true
 	a.At = a.At.UTC()
 	slices.Sort(a.Recipients)

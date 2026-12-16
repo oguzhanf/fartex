@@ -32,7 +32,7 @@ const labels = {
   added: "Added", changed: "Changed", withdrawn: "Withdrawn", corrected: "Corrected",
   accept: "Accept", edit: "Edit", reject: "Reject", checked: "Checked", declined: "Declined", reworded: "Reworded",
   pending: "Pending", accepted: "Accepted", rejected: "Rejected", evidence: "Evidence", judgement: "Judgement",
-  reported: "Reported", observed: "Observed", possible: "Possible", inferred: "Inferred", likely: "Likely",
+  uncertain: "Uncertain", reported: "Reported", observed: "Observed", possible: "Possible", inferred: "Inferred", likely: "Likely",
   finding: "Finding", deadline: "Deadline", event: "Event", analyst: "Analyst", source: "Source",
   available: "Available", unavailable: "Unavailable", confirmed: "Confirmed", failed: "Failed", unknown: "Unknown",
   retrieved: "Retrieved", downloaded: "Downloaded", unreported: "Unreported", portal: "Portal", internal: "Internal", txt: "TXT",

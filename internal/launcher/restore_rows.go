@@ -17,7 +17,7 @@ import (
 // The launcher is built independently of the ledger. The real restore test
 // checks this contract against the embedded migrations. An archive must have
 // exactly one COPY block for every table, including those that are empty.
-const restoreSchemaVersion = 45
+const restoreSchemaVersion = 46
 
 const restoreTables = `
 agent_authorities agent_epochs agent_exercises agent_handoffs agent_notes agent_permits

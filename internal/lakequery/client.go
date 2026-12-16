@@ -13,6 +13,7 @@ var (
 	ErrStaleCursor = errors.New("stale_cursor")
 	ErrSegment     = errors.New("segment_refused")
 	ErrLimit       = analysis.ErrQueryLimit
+	ErrCapacity    = errors.New("query_capacity")
 	ErrUnavailable = analysis.ErrQueryUnavailable
 )
 

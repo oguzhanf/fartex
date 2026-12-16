@@ -7,6 +7,7 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	// parameter names. The types include PostgreSQL's expanded spellings.
 	for _, object := range []string{
 		"FUNCTION public brief_authority(uuid, text, bigint) fartex",
+		"FUNCTION public brief_certainty(uuid, jsonb) fartex",
 		"FUNCTION public brief_access(uuid, uuid, text) fartex",
 		"FUNCTION public brief_snapshot(uuid, uuid) fartex",
 		"FUNCTION public brief_support(uuid, uuid, jsonb) fartex",
@@ -270,6 +271,8 @@ func TestM2BackupDumpObjects(t *testing.T) {
 		"FUNCTION public graph_read_assertions(uuid, uuid, integer) fartex",
 		"POLICY public findings unexpected_policy fartex",
 		"FUNCTION public brief_authority(uuid, text, text) fartex",
+		"FUNCTION public brief_certainty(uuid, text) fartex",
+		"FUNCTION public brief_certainty(uuid, jsonb) fartex_api",
 		"FUNCTION public brief_access(uuid, text, text) fartex",
 		"FUNCTION public brief_snapshot(uuid, text) fartex",
 		"FUNCTION public brief_support(uuid, uuid, text) fartex",

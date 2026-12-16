@@ -187,6 +187,19 @@ func (db *DB) GetBriefRecord(ctx context.Context, actorID string, key briefs.Rec
 
 The final task run passed 2 named tests and 2 subtests, with 0 failures and 0 skips. Both named tests initially failed because `brief_sources` was missing (42P01). Review tests then exposed an omitted visible alternative, a secondary reference substituted for the primary alternative and unnormalized timestamps. The tests caught all six implementation mutations, which were restored. `TestM7RecordRejectsUnverifiedSupport` caught a missing digest check, bypassed support attestation and ignored withdrawal. `TestM7RecordReviewAndPromotion` caught an unchanged edit revision, lost judgement rationale and promotion of two conflicting claims.
 
+**Claim certainty as built (provisional, awaiting owner).** Migration `0046_brief_certainty.sql` uses the four existing M7 gateway labels. The owner-only `brief_certainty` function grades supporting citations for the same case and topic. Each source must match the exact kind, ID, revision, digest and locator. The existing checks still require a readable current source at cutoff. Contrary citations cannot raise certainty. Effect sources always require independent verification.
+
+| Level | Minimum support |
+| --- | --- |
+| `uncertain` | One valid source. This is the weakest level and the limit for an unrecognized source kind. |
+| `reported` | A third-party statement (`third_party_statement`), observation, finding, evidence item, verified effect, deadline, awareness event (`event_awareness`) or submission event (`event_submission`). |
+| `confirmed` | A finding marked reviewed or an independently verified evidence item, observation or effect. The owner provisions these flags on the exact source revision. New and existing findings default to unreviewed. |
+| `judgement` | A recorded judgement with the analyst's rationale, the matching judgement reference and its underlying sources bound to the same claim and wording. The separate judgement command creates this classification. |
+
+The ledger checks each claim during staging, edits, acceptance, promotion and retrieval. For staging and edits Go also compares each request against the ledger's resolved limits before committing. Unsupported edits receive a plain explanation. Stale or inaccessible work stays unavailable. The brief portal checks the assignment, locks the case and rechecks access before proceeding.
+
+The upgrade maps `possible` to `uncertain` and `observed` to at most `reported`. A known level can only stay the same or fall to its support limit. Unmapped wording becomes `uncertain`. Every changed claim gets a new revision, loses its prior approval and returns to pending review. Its work revision advances too. Frozen decisions, records and issued bytes keep their original digests. Retrieval refuses historical claims that fail the current checks.
+
 See [Task 4](#task-4-track-notification-clocks-from-recorded-events) for the integrated proof covering both tasks.
 
 **Container command.** `docker run --rm --network "$FXM7_NET" -e FARTEX_TEST_DB_URL fxm7-db:dev go test ./internal/ledger -count=1 -p 1 -run '^TestM7Record'`

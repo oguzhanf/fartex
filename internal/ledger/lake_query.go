@@ -238,18 +238,26 @@ func recheckQuerySnapshot(ctx context.Context, tx pgx.Tx, snap analysis.Snapshot
 	return nil
 }
 
-// RecordQueryRefusal records the stable reason and manifested ID under the
-// same live authority that permitted the scan.
+// RecordQueryRefusal derives the audit object from the sealed snapshot.
+// Capacity refusals have no segment and disclose no queue or cursor state.
 func (db *DB) RecordQueryRefusal(ctx context.Context, snap analysis.Snapshot, segmentID string, reason analysis.CoverageReason) error {
-	if reason != analysis.CoverageSegmentRefused || !validQuerySnapshotSeal(snap) ||
-		!slices.ContainsFunc(snap.Segments, func(s analysis.Segment) bool { return s.ID == segmentID }) {
+	if !validQuerySnapshotSeal(snap) {
+		return ErrNotFound
+	}
+	var objectType, objectID string
+	switch {
+	case reason == analysis.CoverageQueryCapacity && segmentID == "":
+		objectType, objectID = "case", snap.CaseID
+	case reason == analysis.CoverageSegmentRefused && slices.ContainsFunc(snap.Segments, func(s analysis.Segment) bool { return s.ID == segmentID }):
+		objectType, objectID = "lake_segment", segmentID
+	default:
 		return ErrNotFound
 	}
 	return db.lakeQueryTx(ctx, pgx.ReadWrite, func(ctx context.Context, tx pgx.Tx) error {
 		if err := recheckQuerySnapshot(ctx, tx, snap); err != nil {
 			return err
 		}
-		return writeAudit(ctx, tx, now(), snap.ActorID, "lake.query_refused", "lake_segment", segmentID,
+		return writeAudit(ctx, tx, now(), snap.ActorID, "lake.query_refused", objectType, objectID,
 			map[string]analysis.CoverageReason{"reason": reason})
 	})
 }

@@ -218,6 +218,15 @@ func m3RouteBroker(f *dbFixture, root *os.Root, events []analysis.Event) *lakequ
 	}}
 }
 
+func TestM3OperatorCapacityResponse(t *testing.T) {
+	response := httptest.NewRecorder()
+	writeEventReadError(response, lakequery.ErrCapacity, "case")
+	assertError(t, response, http.StatusTooManyRequests, "query_capacity")
+	if response.Header().Get("Retry-After") == "" {
+		t.Fatal("capacity refusal lacks retry guidance")
+	}
+}
+
 func TestM3AnalysisRouteScope(t *testing.T) {
 	f := newDBFixture(t)
 	caseID := f.createCase("Scoped analysis")["id"].(string)

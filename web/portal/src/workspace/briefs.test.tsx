@@ -40,6 +40,17 @@ const view: BriefsView = {
   products, audiences: [preview.audience], previews: [preview], releases: [release], schedules: [], deadlines: [],
 };
 
+it("M7 shows the reviewed certainty in claims and reports and preserves it on text edits", () => {
+  for (const [certainty, label] of [["uncertain", "Uncertain"], ["reported", "Reported"], ["confirmed", "Confirmed"], ["judgement", "Judgement"]]) {
+    const item = { ...claim, certainty };
+    expect(briefLabel(certainty)).toBe(label);
+    expect(render(<BriefReview view={{ ...view, claims: [item] }} decide={vi.fn()} openSupport={vi.fn()} />)).toContain(label);
+    const product = { ...products[0], sections: [{ code: "impact", claims: [item] }] };
+    expect(render(<BriefReports products={[product]} schedules={[]} openSupport={vi.fn()} />)).toContain(label);
+    if (certainty !== "judgement") expect(reviewCommand(view, item, "edit", "Changed").replacement?.certainty).toBe(certainty);
+  }
+});
+
 it("M7 reviews each claim with scoped support and invalidates an edited approval", async () => {
   const markup = render(<BriefReview view={view} decide={vi.fn()} openSupport={vi.fn()} />);
   for (const label of ["Pending", "Edited", "Accepted", "Rejected", "Possible", "Extent uncertain", "Open evidence"]) {

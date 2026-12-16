@@ -155,6 +155,7 @@ func TestM7ProjectionOutbriefParity(t *testing.T) {
 		} {
 			other, _, _ := projectionFixture()
 			edit(&other.Claims[0])
+			other.BindLedgerConfirmations()
 			w := makeViews()
 			w[i] = projected(t, other, w[i].Kind, a, keys, nil)
 			if check(w) == nil {

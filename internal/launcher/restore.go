@@ -594,7 +594,8 @@ func allowedDumpObject(object string) bool {
 		case "custody_json(jsonb)", "custody_append(uuid, timestamp with time zone, text, text, jsonb)",
 			"audit_append(timestamp with time zone, text, text, text, text, jsonb)":
 			return true
-		case "brief_access(uuid, uuid, text)", "brief_snapshot(uuid, uuid)", "brief_support(uuid, uuid, jsonb)", "brief_queue(uuid, text)", "brief_invalidate()":
+		case "brief_access(uuid, uuid, text)", "brief_snapshot(uuid, uuid)", "brief_support(uuid, uuid, jsonb)",
+			"brief_certainty(uuid, jsonb)", "brief_queue(uuid, text)", "brief_invalidate()":
 			return true
 		case "brief_authority(uuid, text, bigint)", "brief_clock(uuid, uuid, text, jsonb)", "brief_base_ref(uuid, jsonb, timestamp with time zone)", "brief_command(uuid, uuid, text, jsonb)", "brief_ref(uuid, jsonb, timestamp with time zone)", "brief_claim(uuid, jsonb, timestamp with time zone)":
 			return true

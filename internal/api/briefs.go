@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -165,6 +166,10 @@ func (s *Server) reviewBriefClaim(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rev, err := s.backend.Ledger.ReviewBriefClaim(r.Context(), actor, cmd)
+	if errors.Is(err, ledger.ErrBriefCertainty) {
+		badRequest(w, "The cited support does not justify this certainty. Choose a lower level or add stronger support.")
+		return
+	}
 	if err != nil {
 		briefUnavailable(w)
 		return
