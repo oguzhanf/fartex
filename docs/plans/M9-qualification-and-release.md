@@ -288,6 +288,8 @@ The controller built offline in a private Docker engine with matching local base
 
 **Container command.** `docker run --rm --network "$FXM9_REVIEW_NET" fxm9-controller:dev /tests/score-live.sh`. This scorer reads previously approved defender receipts. It has no ability to control the lab stimulus.
 
+**As built, 2026-12-16.** [TestM9LiveScorerRejectsReplayAndMissingBoundaries](../../internal/qualification/m9/live_test.go) first failed to compile with undefined `liveFixture`, `CandidateRef`, `ScopeReceipt` and `SpendReceipt`. It then passed and caught 24/24 mutations. The test-only helper checks synthetic capture origin separately from lane labels, rejecting replay relabeled as live. It also checks candidate and evidence bindings, isolation, decision and pre-run spend records, and independent truth. Even the intact control returned `blocked: thresholds unset` with no score rows. Thresholds are **provisional, awaiting owner**. No live exercise ran.
+
 ### Task 5. Build and qualify the release site privately
 
 **Goals and requirements.** DG-1–DG-5, DG-9, DG-18, DG-19 and DG-23. Requirements 20, 22 and 27. Depends on M0 Task 4 **Documentation site skeleton**, M1e Task 6 **packages, site and exit test** and M8 Task 9 **Qualify the deploy-anywhere exit and update Quick Start**. Private work can start before the signed candidate arrives.
@@ -310,6 +312,14 @@ The controller built offline in a private Docker engine with matching local base
 - [ ] Compare two independently prepared clean builds using pinned inputs, declared toolchain, normalized metadata and timestamps. Compare deterministic unsigned payloads and inventories byte for byte. Verify authenticated signatures and provenance separately and bind them to the identical payloads. Verify installer, update, bundle and supported package channels with the independent trust anchor, including rejection of missing or wrong trust material. Review the exact publicity surface, then stage only the signed artifacts and the reviewed site output when authorized.
 
 **Container command.** `docker run --rm --network none fxm9-controller:dev /tests/release-gate.sh` with the reviewed candidate and receipts mounted read-only by the test controller.
+
+**As built, 2026-12-16.** [TestM9ReleaseGateRequiresEveryExitAndArtifact](../../internal/qualification/m9/release_gate_test.go) first failed to compile with undefined `Receipt` and `Candidate`, then passed. It caught 21/21 release gate mutations and 5/5 mutations in a disposable copy of the M8 verifier covering signature, artifact bytes, CPU architecture, SBOM and provenance. The [gate](../../internal/qualification/m9/release_gate.go) checks 28 signed receipts, including separate repository visibility and site publication records. Synthetic tests exercise M8 artifact verification, tag source matching and two fixture directories under one digest pin. No independent production build ran. The four decision blockers remain unconditional and `Ready` stays false.
+
+`TestM9ReleaseGateRealRepository` passed by reproducing the ordered blockers below. After checking for `go.mod`, the repository check reads only the contract and exit matrix paths. No production inventory was supplied. The missing inventory and receipts describe the inputs to this check.
+
+```text
+not-ready: [blocked: thresholds unset blocked: release trust roots unset blocked: signing key unset blocked: platforms unset missing deploy/qualification/m9/contract.json missing docs/qualification/m9/exit-matrix.json missing M8 signed inventory missing M0 missing M1 missing M1a missing M1b missing M1c missing M1d missing M1e missing M2 missing M3 missing M4 missing M5 missing M6 missing M7 missing M8 missing M9 missing live-A missing live-B missing live-C missing safety missing hostile missing recovery missing replay missing review-closure missing newcomer missing repository-visibility missing site-publication missing tag missing independent-rebuild]
+```
 
 ## Score sheet and proposed thresholds
 
