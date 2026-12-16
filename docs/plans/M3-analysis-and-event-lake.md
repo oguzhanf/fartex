@@ -1,5 +1,7 @@
 # M3 Analysis and the Event Lake Implementation Plan
 
+**Owner record, 2026-12-16.** The owner permits a Claude agent to run the M3 rendering-safety browser test. Gate B still needs evidence. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and the passing result. Give each task a fresh review. A skipped required test leaves its check open.
 
 **Goal.** Analysts can search and inspect the events from a complete lab run in one case, follow matches back to preserved evidence, and see when sources or processing leave gaps.
@@ -23,7 +25,7 @@
 - Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
 - Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
 - Other workloads on the build machine are never touched.
-- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- Fable delegates coding to Codex. Claude agents may perform only independent security review and the M3 rendering-safety browser test. Agent names start with model and effort.
 - All builds and tests run in containers. GitHub Actions is not used as a test runner.
 - Each design goal a milestone touches is checked by a test or a measured lab step.
 
@@ -854,3 +856,13 @@ The following paths are relative to `web/portal/src`. Each screenshot pattern co
 | D2. Label counts by latest analysis run and distinguish separately recorded observations. | `m3-evidence-{light,dark}.png` | `detect.ts:21–23`, `workspace/Inspector.tsx:234`, `detect.test.ts:25–28` |
 | D3. Clip long labels inside the analysis pill and preserve the complete label and message on hover. | `m3-evidence-{light,dark}.png` | `workspace/tables.tsx:52–57`, `styles/app.css:905–911`, `workspace/tables.test.tsx:10–19` |
 | D4. Label the graph count “Findings in graph” and reserve room for the evidence hash chip and gutters to remove the extra ellipsis. | `m3-case-{light,dark}.png`, `m3-graph-{light,dark}.png`, `m3-search-{light,dark}.png`, `m3-evidence-{light,dark}.png` | `graph/model.ts:419`, `graph/docModel.test.ts:222`, `workspace/tables.tsx:63–80`, `workspace/tables.test.tsx:5–8` |
+
+### As built — rendering-safety browser gate, 16 December 2026
+
+Owner allowed a Claude agent for this test, 2026-12-16. Task 7's `hostile.browser.mjs` line stays unticked.
+
+Added `scripts/test/m3/hostile.browser.mjs`, `hostile.fixture.mjs`, `hostile.mutations.mjs`, `hostile.Dockerfile` and `hostile.sh`. The gate serves the built portal from the image by request interception and answers every `/api/v1` route with made-up JSON. The container has no network (`--network none`, 2 GiB, 2 CPUs, all capabilities dropped). Chromium `156.0.8078.149` ran with both safety flags verified. It writes `focus-1.json` and screenshots to `.private/status-page/m3h/`. `receipt.mjs` now reads `focus-1.json`: absent gives `skip`, a strictly valid all-pass file with every mutation caught gives `pass`, anything else gives `fail`. The receipt stays `incomplete` and `milestone: false`.
+
+**What ran.** Nine payload classes (script, handler, SVG and MathML, `javascript:` and `data:` links, CSS injection, bidi and zero-width, terminal escapes, markdown, UI imitation, 6,000-character tokens) went through the case list and shell, the event search rows, chronology and event inspector, the finding timeline, findings and finding inspector, entity inspector, evidence and custody, collections, endpoints, the endpoint picker, source health and coverage strips, the CSV export form and download, clipboard copy, and the graph in card, hosts, activity and canvas-shapes levels (hostile text on canvas proven drawn). Each view was checked in light and dark for: no script ran, no element built from payload markup, no foreign link or navigation, zero off-origin or `m3h-` requests, no raw invisible character in text, tooltip, accessible name or canvas, no horizontal overflow, literal text on screen, no fake control, no style takeover, bounded titles, focus return. On the real portal: 68 checks passed, 0 failed, 0 off-origin requests.
+
+**Not verified.** The sealed fixture does not exercise the Go projection end to end, so `TestM3HostileAPIFrames` and the CSV tests are separate. Not covered: investigator history and notes, reach approval, brokered download headers, SSE frames, upload tray, the palette, the briefs views, mixed-direction truncation measured pixel by pixel, spreadsheet import, terminal emulators, arm64, and any live or replay data. Accessible names were checked as attributes, not through the accessibility tree. The plan's `--network "$FXM3_NET"` command against a live API was not run, and `m3-exit.sh` does not yet call `hostile.sh`. Incidental, not hostile-text related and not fixed: an uncaught TypeError in `graph/relationshipLayout.ts` `relationshipAnchor` after switching graph view with a relationship in focus.
