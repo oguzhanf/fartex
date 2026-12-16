@@ -68,10 +68,6 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		writeNotFound(w, "case")
 		return
 	}
-	if allowed, err := s.backend.Ledger.AgentRosterStreamAccess(ctx, caseID, actor); err != nil || !allowed {
-		writeNotFound(w, "case")
-		return
-	}
 	var sessionToken string
 	if cookie, err := r.Cookie(auth.CookieName); err == nil {
 		sessionToken = cookie.Value
@@ -122,11 +118,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		allowed, err := s.backend.Ledger.AgentRosterStreamAccess(ctx, caseID, actor)
-		if err != nil {
-			return err
-		}
-		if isRegistered != registered || current != access || !allowed {
+		if isRegistered != registered || current != access {
 			_ = write("event: reach.access_changed\ndata: {}\n\n")
 			return errClientGone
 		}
@@ -243,6 +235,10 @@ func (state *analysisStreamState) changed(current analysis.Progress, now time.Ti
 func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {
 	switch event.Type {
 	case ledger.EventAgentRun, ledger.EventAgentStep, ledger.EventAgentNote:
+		// Roster access controls only agent frames, including historical replay.
+		if allowed, err := s.backend.Ledger.AgentRosterStreamAccess(ctx, event.CaseID, actor); err != nil || !allowed {
+			return "", nil, nil
+		}
 		var ref struct {
 			RunID string `json:"run_id"`
 		}

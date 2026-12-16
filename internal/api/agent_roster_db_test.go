@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/reach"
 )
 
 func rosterFixture(t *testing.T, f *dbFixture) (caseID, actor, source, lead, child string) {
@@ -85,14 +86,6 @@ func TestM5RosterAuthorization(t *testing.T) {
 	}
 	emit(id)
 	f.start(10*time.Second, 10*time.Second)
-	original := f.cookie
-	f.cookie = outsider
-	denied := f.openStream(id, "")
-	f.cookie = original
-	denied.cancel()
-	if denied.response.StatusCode != 404 {
-		t.Fatal("foreign operator opened stream")
-	}
 	foreign := f.openStream(other, "")
 	defer foreign.cancel()
 	if event, ok := foreign.next(t, time.Second); !ok || event.Type != "case.created" {
@@ -117,16 +110,11 @@ func TestM5RosterAuthorization(t *testing.T) {
 	}
 	execReachFixture(t, f, "UPDATE agent_authorities SET revoked=true")
 	emit(id)
-	for {
-		event, ok := stream.next(t, 2*time.Second)
-		if event.Type == "analysis.updated" {
-			continue
-		}
-		if !ok || event.Type != "reach.access_changed" || event.Data != "{}" {
-			t.Fatalf("missing withdrawal %v", event)
-		}
-		break
+	uploaded := f.upload(id, "", `filename="after.txt"`, []byte("after withdrawal"))
+	if uploaded.Code != 201 {
+		t.Fatalf("upload after withdrawal = %d %s", uploaded.Code, uploaded.Body)
 	}
+	expectRosterHiddenUntilEvidence(t, stream, decodeJSON(t, uploaded)["id"].(string), lead, child)
 	for _, uri := range []string{path, path + "?cursor=" + cursor, run} {
 		assertError(t, f.do("GET", uri, nil, ""), 404, "not_found")
 	}
@@ -138,6 +126,92 @@ func TestM5RosterAuthorization(t *testing.T) {
 	execReachFixture(t, f, "UPDATE agent_authorities SET revoked=false")
 	execReachFixture(t, f, "UPDATE operators SET investigator=false WHERE id=$1", actor)
 	assertError(t, f.do("GET", path, nil, ""), 404, "not_found")
+}
+
+func expectRosterHiddenUntilEvidence(t *testing.T, stream *sseStream, want, lead, child string) {
+	t.Helper()
+	timeout := time.After(3 * time.Second)
+	for {
+		select {
+		case event, ok := <-stream.events:
+			if !ok {
+				t.Fatalf("stream closed before evidence %s", want)
+			}
+			if strings.HasPrefix(event.Type, "agent.") || strings.Contains(event.Data, lead) ||
+				strings.Contains(event.Data, child) || strings.Contains(event.Data, "private-marker") {
+				t.Fatalf("roster exposed to case reader: %+v", event)
+			}
+			if event.Type == "evidence.added" {
+				if event.ID <= 0 || !strings.Contains(event.Data, want) {
+					t.Fatalf("unexpected evidence frame %+v, want %s", event, want)
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatalf("missing evidence %s after hidden agent events", want)
+		}
+	}
+}
+
+func TestM5RosterCaseStream(t *testing.T) {
+	for _, name := range []string{"ordinary", "reach"} {
+		t.Run(name, func(t *testing.T) {
+			fastStream(t)
+			f := newDBFixture(t)
+			id, owner, source, lead, child := rosterFixture(t, f)
+			reader := ledger.NewID()
+			member := secondReachSession(t, f, reader)
+			m3RouteGrant(t, f, id, source, reader, true)
+			f.start(10*time.Second, 10*time.Second)
+			if name == "reach" {
+				seedReachTarget(t, f, reach.Scope{CaseID: id, TenantID: "fixture", PolicyRevision: 1,
+					Target: reach.Target{ID: ledger.NewID(), ProfileID: "brokered:fixture-logs", Operation: "read"}}, owner, reader)
+				execReachFixture(t, f, "UPDATE operators SET investigator=true WHERE id=$1", reader)
+				if _, err := f.db.GraphAccessScope(t.Context(), id, reader); err != nil {
+					t.Fatalf("Reach member should have graph access: %v", err)
+				}
+				// Only registered cases require Reach membership for the case stream.
+				original := f.cookie
+				f.cookie = secondReachSession(t, f, ledger.NewID())
+				denied := f.openStream(id, "")
+				f.cookie = original
+				denied.cancel()
+				if denied.response.StatusCode != 404 {
+					t.Fatalf("nonmember stream status = %d", denied.response.StatusCode)
+				}
+			}
+			assertError(t, doRequest(f.server, "GET", "/api/v1/cases/"+id+"/agent-roster", "", member, true), 404, "not_found")
+			assertError(t, doRequest(f.server, "GET", "/api/v1/investigations/"+lead, "", member, true), 404, "not_found")
+			var checkpoint string
+			if err := f.db.QueryRow(t.Context(), "SELECT max(id)::text FROM case_events WHERE case_id=$1", id).Scan(&checkpoint); err != nil {
+				t.Fatal(err)
+			}
+			// Each upload leaves a public event after the hidden rows in the ledger.
+			emit := func(label string) string {
+				t.Helper()
+				for _, kind := range []string{ledger.EventAgentRun, ledger.EventAgentStep, ledger.EventAgentNote} {
+					execReachFixture(t, f, `INSERT INTO case_events(case_id,at,type,payload)
+						VALUES ($1,now(),$2,jsonb_build_object('run_id',$3::text,'reasoning','private-marker'))`, id, kind, lead)
+				}
+				r := f.upload(id, "", `filename="public.txt"`, []byte(label))
+				if r.Code != 201 {
+					t.Fatalf("upload = %d %s", r.Code, r.Body)
+				}
+				return decodeJSON(t, r)["id"].(string)
+			}
+			replayed := emit("replay")
+			original := f.cookie
+			f.cookie = member
+			stream := f.openStream(id, checkpoint)
+			f.cookie = original
+			defer stream.cancel()
+			if stream.response.StatusCode != 200 {
+				t.Fatalf("member stream status = %d", stream.response.StatusCode)
+			}
+			expectRosterHiddenUntilEvidence(t, stream, replayed, lead, child)
+			expectRosterHiddenUntilEvidence(t, stream, emit("live"), lead, child)
+		})
+	}
 }
 
 func TestM5RosterRedirectWithdrawnEvidence(t *testing.T) {
