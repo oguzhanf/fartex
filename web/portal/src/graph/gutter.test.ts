@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { crossesCard } from "./bundles";
-import { nearestRoute, routeRelationship, touchesRoute } from "./gutter";
+import { crossesBox, nearestRoute, routeRelationship, touchesRoute } from "./gutter";
 import type { LabelBox } from "./labels";
 import { admitPairs, routePairs } from "./liveGraph";
 
@@ -101,11 +101,110 @@ it("does not admit a route through another caption, even with labels off", () =>
   }
 });
 
-it("suppresses obstructed or too short branches and branches whose arrow is outside the canvas", () => {
+it("rejects invalid preferred routes before looking for alternatives", () => {
   const a = card(30, 80), b = card(340, 150);
   expect(routeRelationship(a, b, [a, b], 100, size)).toBeUndefined();
   expect(routeRelationship(a, b, [a, b, card(275, 200, 12, 600)], 46, size)).toBeUndefined();
   expect(routeRelationship(a, card(340, 500), [a], 46, size)).toBeUndefined();
+});
+
+it("slides a caption along a straight path when only its preferred position is obstructed", () => {
+  const source = card(20, 80, 100), target = card(380, 80, 100);
+  const nearArrow = card(300, 70, 70, 10);
+  const [pair] = routePairs([{ id: "a", source, target, w: 60, label: "involves", priority: 0 }],
+    size, [source, target, nearArrow], true);
+  expect(pair?.path).toHaveLength(2);
+  expect(pair.caption).toBe("involves");
+  expect(pair.marker).toBeUndefined();
+  expect(pair.box.x1).toBeLessThan(nearArrow.x0);
+  expect((pair.box.y0 + pair.box.y1) / 2).toBe(80);
+});
+
+it("uses distinct lanes and full captions for parallel assertions when there is room", () => {
+  const source = card(20, 80, 100), target = card(380, 80, 100);
+  const edges = ["b", "a"].map(id => ({ id, source, target, label: "supports", w: 55, priority: 0 }));
+  const pairs = routePairs(edges, size, [source, target], true);
+  expect(pairs.map(p => p.id)).toEqual(["a", "b"]);
+  expect(pairs.every(p => !p.marker && p.caption === "supports")).toBe(true);
+  expect(pairs[0].path[0].y).not.toBe(pairs[1].path[0].y);
+  expect(pairs[0].path.at(-1)!.y).not.toBe(pairs[1].path.at(-1)!.y);
+  expect(crossesBox(pairs[0].path, pairs[1].box)).toBe(false);
+  expect(crossesBox(pairs[1].path, pairs[0].box)).toBe(false);
+});
+
+it("numbers crowded paths deterministically, retaining the full caption and identical hidden geometry", () => {
+  const source = card(20, 84, 100), target = card(165, 84, 100);
+  const boxes = [source, target];
+  const edges = ["z", "a"].map(id => ({ id, source, target, w: size.w + 1,
+    label: "relates to " + id.repeat(144), priority: 0 }));
+  const pairs = routePairs(edges, size, boxes, true);
+  expect(pairs.map(p => p.marker)).toEqual([1, 2]);
+  expect(routePairs(edges.reverse(), size, boxes, true)).toEqual(pairs);
+  expect(routePairs(edges, size, boxes, false)).toEqual(pairs.map(p => ({ ...p, caption: null })));
+  for (const { id, path, box, caption } of pairs) {
+    expect(caption).toBe(edges.find(e => e.id === id)!.label);
+    expect(box.x1 - box.x0).toBeLessThanOrEqual(24);
+    expect(box.x0).toBeGreaterThan(source.x1);
+    expect(box.x1).toBeLessThan(target.x0);
+    const x = (box.x0 + box.x1) / 2, y = (box.y0 + box.y1) / 2;
+    expect(crossesBox(path, { x0: x, x1: x, y0: y, y1: y })).toBe(true);
+  }
+  expect(pairs[0].box.y1 <= pairs[1].box.y0 || pairs[1].box.y1 <= pairs[0].box.y0).toBe(true);
+});
+
+it("keeps blocked and same-column assertions even when a clear preferred route is impossible", () => {
+  const source = card(30, 80, 100), target = card(260, 150, 100), below = card(30, 200, 100);
+  const wall = card(180, 200, 12, 600);
+  const edges = [target, below].map((target, i) => ({
+    id: String(i), source, target, label: "involves", w: 54, priority: 0,
+  }));
+  const boxes = [source, target, wall, below];
+  const pairs = routePairs(edges, size, boxes, true);
+  expect(new Set(pairs.map(p => p.id))).toEqual(new Set(["0", "1"]));
+  for (const { path, box } of pairs) {
+    expect(path.length).toBeGreaterThan(1);
+    expect(path.at(-2)!.y).toBe(path.at(-1)!.y);
+    expect(crossesBox(path, box)).toBe(true);
+  }
+});
+
+it.each([38, 52])("keeps every dense Activity relationship across staggered files at %ipx pitch", pitch => {
+  const columns = Array.from({ length: 6 }, (_, col) =>
+    Array.from({ length: col === 5 ? 9 : 10 }, (_, row) =>
+      card(49 + col * 205, 59.5 + row * pitch + (col === 3 ? pitch / 2 : 0), 101, 26)));
+  const [hosts, accounts, processes, files, addresses, findings] = columns;
+  const boxes = [{ x0: 0, x1: size.w, y0: 0, y1: 34 }, ...columns.flat()];
+  const edges: Parameters<typeof routePairs>[0] = [];
+  function add(source: LabelBox, target: LabelBox, label: string, w: number) {
+    edges.push({ id: "edge-" + (edges.length + 3), source, target, label, w, priority: 0 });
+  }
+  // Rounded-up text measurements from the 1440 x 900 browser fixture.
+  for (let i = 0; i < 10; i++) {
+    add(accounts[i], hosts[i], "logged on to", 76);
+    if (hosts[i + 1]) add(accounts[i], hosts[i + 1], "logged on to", 76);
+    add(processes[i], hosts[i], "ran on", 39);
+    add(processes[i], accounts[i], "ran as", 38);
+    add(processes[i], addresses[i], "connected to", 79);
+    add(processes[i], files[i], "wrote", 34);
+    if (findings[i]) {
+      for (const target of i ? [hosts[i], processes[i], files[i], addresses[i]] : [processes[i], hosts[i]]) {
+        add(findings[i], target, "involves", 50);
+      }
+    }
+  }
+  const pairs = routePairs(edges, { w: size.w, h: 57 + 10 * pitch }, boxes, true);
+  expect(pairs.map(p => p.id).sort()).toEqual(edges.map(e => e.id).sort());
+  const conflicts = pairs.flatMap(({ id, path, box, caption }) => {
+    const edge = edges.find(e => e.id === id)!;
+    const errors = [];
+    if (boxes.some(b => b !== edge.source && b !== edge.target && crossesBox(path, b))) errors.push("card");
+    if (caption !== edge.label || !crossesBox(path, box)) errors.push("missing caption");
+    // In a compressed viewport a marker can share pixels with another
+    // route. At opening scale every measured caption and marker fits.
+    if (pitch === 52 && pairs.some(p => p.id !== id && crossesBox(p.path, box))) errors.push("caption");
+    return errors.length ? [id + " " + edge.label + " " + errors.join(",")] : [];
+  });
+  expect(conflicts).toEqual([]);
 });
 
 it("separates fan segments in both directions and keeps the same-row branch straight", () => {

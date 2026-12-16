@@ -36,7 +36,7 @@ function paintLines(ctx: CanvasRenderingContext2D, lines: Line[], ratio: number)
     for (const p of path.slice(1)) ctx.lineTo(p.x, p.y);
     ctx.stroke();
     const { x, y } = path[path.length - 1];
-    const base = x + (path[0].x < x ? -ARROW : ARROW);
+    const base = x + (path[path.length - 2].x < x ? -ARROW : ARROW);
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(base, y - 4);

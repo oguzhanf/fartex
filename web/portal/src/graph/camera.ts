@@ -5,7 +5,7 @@
  * view, never the other way round, so everything that sits over it (the cards,
  * the headers, the minimap) uses the same numbers in the same frame.
  */
-import { CARD_H, CARD_W, COL_W, GUTTER, slotToXY, type Slot } from "./layout";
+import { CARD_H, CARD_W, COL_W, ROW_H, GUTTER, slotToXY, type Slot } from "./layout";
 import { LOD } from "./lod";
 
 export interface View {
@@ -14,7 +14,7 @@ export interface View {
   cy: number;
   /** Pixels per world unit. */
   s: number;
-  /** Compact trails can fit more width than height. Stretch the spacing, never the text. */
+  /** Compact cards can use surplus width in Trail or height in Activity. */
   spread?: number;
 }
 export interface Size {
@@ -59,8 +59,23 @@ const R = 2 * BBOX_HALF;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+const ACTIVITY_ROW_SCALE = 52 / ROW_H;
+
 export function horizontalScale(v: View) {
+  if (v.spread !== undefined && v.spread < 1) {
+    // Return to uniform scaling before a zoom can reveal full-size cards.
+    const remaining = clamp((LOD.cardsLeaveScale - v.s) / (LOD.cardsLeaveScale - ACTIVITY_ROW_SCALE), 0, 1);
+    return v.s * (1 - (1 - v.spread) * remaining);
+  }
   return Math.max(v.s, Math.min(LOD.cardsLeaveScale, v.s * (v.spread ?? 1)));
+}
+
+/** Keep the fitted columns and use spare height for separate relationship lanes. */
+export function spreadActivityRows(v: View, bounds: Rect, size: Size): View {
+  const header = 36;
+  const s = Math.min(ACTIVITY_ROW_SCALE, (size.h - header) / (bounds.y1 - bounds.y0));
+  if (s <= v.s) return v;
+  return { ...v, s, spread: horizontalScale(v) / s, cy: (bounds.y0 + bounds.y1) / 2 - header / (2 * s) };
 }
 
 export function worldToScreen(v: View, size: Size, p: P): P {
@@ -84,6 +99,21 @@ export function zoomAt(v: View, size: Size, factor: number, anchor: P): View {
   const w = screenToWorld(v, size, anchor);
   const next = { ...v, s };
   return { ...next, cx: w.x - (anchor.x - size.w / 2) / horizontalScale(next), cy: w.y - (anchor.y - size.h / 2) / s };
+}
+
+/** A step cut short at 1:1 must undo by the same amount. A pan, refit, wheel
+ * or pinch produces a different view, so it cannot restore an old camera. */
+export function createButtonZoom() {
+  let capped: { before: View; after: View } | undefined;
+  return (v: View, size: Size, direction: "in" | "out"): View => {
+    const last = capped;
+    capped = undefined;
+    if (direction === "out" && v === last?.after) return last.before;
+    const factor = direction === "in" ? 1.4 : 1 / 1.4;
+    const next = zoomAt(v, size, factor, { x: size.w / 2, y: size.h / 2 });
+    if (v.s < MAX_SCALE && v.s * factor > MAX_SCALE) capped = { before: v, after: next };
+    return next;
+  };
 }
 
 /** Move the content by (dx, dy) screen pixels. */

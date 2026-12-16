@@ -2,7 +2,33 @@ import { expect, it } from "vitest";
 import type { GraphAssertion, GraphProjection } from "../graphApi";
 import { doc, entity, gedge, gnode, kase } from "../fixtures";
 import { buildDocModel } from "./model";
-import { adaptProjection, admitPairs, projectModel, viewSlots } from "./liveGraph";
+import { bundleGraph } from "./bundles";
+import { allFilters } from "./filter";
+import { adaptProjection, admitPairs, projectModel, routePairs, viewSlots } from "./liveGraph";
+
+it("draws every on-screen relationship after counting a bundle, including more than 60 on expansion", () => {
+  const findings = Array.from({ length: 64 }, (_, i) => gnode(`finding:${i}`, { kind: "finding", label: `Rule ${i}` }));
+  const graph = doc(findings, []);
+  const full = projectModel(buildDocModel({ kase: kase(), doc: graph }, { view: "trail" }), graph);
+  const slots = viewSlots(full, new Map());
+  const folded = bundleGraph(full, slots, allFilters(), new Set());
+  expect(folded.model.edges.map(e => e.label)).toEqual(["records (64)"]);
+  const expanded = bundleGraph(full, slots, allFilters(), new Set(folded.bundles.keys()));
+  expect(expanded.model.edges).toHaveLength(64);
+  for (const { model } of [folded, expanded]) {
+    const source = { x0: 10, x1: 120, y0: 20, y1: 1300 };
+    const branches = model.edges.map(({ id, label }, i) => ({
+      id, label, priority: 0, w: label.length * 7, source,
+      target: { x0: 360, x1: 470, y0: 22 + 20 * i, y1: 38 + 20 * i },
+    }));
+    const size = { w: 480, h: 1320 };
+    const boxes = [source, ...branches.map(b => b.target)];
+    const pairs = routePairs(branches, size, boxes, true);
+    expect(pairs.map(p => p.id).sort()).toEqual(model.edges.map(e => e.id).sort());
+    expect(pairs.every(p => p.caption === model.edges.find(e => e.id === p.id)!.label)).toBe(true);
+    expect(routePairs(branches, size, boxes, false)).toEqual(pairs.map(p => ({ ...p, caption: null })));
+  }
+});
 
 it("leaves a passage through files for process to address lines without moving reserved cards", () => {
   const nodes = [entity("p", "process", "P"), entity("f", "file", "F"), entity("a", "address", "A")];

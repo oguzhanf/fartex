@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { showText } from "../text";
 import { SEV_TONE, type HostLink, type HostRow, type SevKey } from "./hosts";
 import { linkMap, miniTimelines } from "./hostsMapLayout";
 import { hostRelationshipId, type RelationshipControls } from "./RelationshipTools";
-import { HostRelationship, hostPairFits, placeHostLabels, useHostViewport } from "./HostRelationship";
+import { HostRelationship, placeHostRelationships, useHostViewport } from "./HostRelationship";
 
 const SEV_WORD: Record<SevKey, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info", unrated: "Not rated" };
 const TONE_VAR: Record<string, string> = { critical: "var(--tone-critical)", bad: "var(--tone-bad)", wait: "var(--tone-wait)", neutral: "var(--text-2)" };
@@ -33,6 +33,8 @@ const utc = (t: number) => {
 };
 
 interface Props extends RelationshipControls {
+  markerOffset: number;
+  onCounts: (counts: { lines: number; markers: number }) => void;
   turns?: ReadonlyMap<string, number>;
   rows: readonly HostRow[];
   links: readonly HostLink[];
@@ -68,12 +70,18 @@ function LinkMap(p: Props & { w: number }) {
   const { ref, view } = useHostViewport(m);
   const shown = useMemo(() => {
     const at = new Map(m.nodes.map(n => [n.id, n]));
-    const visible = m.chords.filter(c => hostPairFits(view, at.get(c.a)!, at.get(c.b)!, p.labelsOn ? c : undefined));
-    return p.labelsOn ? placeHostLabels(
-      visible.map(c => ({ ...c, id: hostRelationshipId(c) })), { w, h },
+    return placeHostRelationships(
+      m.chords.map(c => ({ ...c, id: hostRelationshipId(c), a: at.get(c.a)!, b: at.get(c.b)! })),
+      { x0: Math.max(0, view.x0), x1: Math.min(w, view.x1), y0: Math.max(0, view.y0), y1: Math.min(h, view.y1) },
       m.nodes.map(({ x, y }) => ({ x0: x - 8, y0: y - 8, x1: x + 8, y1: y + 8 })),
-    ) : new Set(visible.map(hostRelationshipId));
-  }, [p.labelsOn, m, w, h, view]);
+      p.markerOffset,
+    );
+  }, [p.markerOffset, m, w, h, view]);
+  const { onCounts } = p;
+  const markers = [...shown.values()].filter(placement => placement.marker).length;
+  useLayoutEffect(() => {
+    onCounts({ lines: shown.size, markers });
+  }, [onCounts, shown.size, markers]);
   const [hover, setHover] = useState<string | null>(null);
   const active = hover ?? (selectedHostId ? `entity:${selectedHostId}` : null);
   return (
@@ -82,8 +90,10 @@ function LinkMap(p: Props & { w: number }) {
         {m.chords.map((c) => {
           const on = active !== null && (c.a === active || c.b === active);
           const id = hostRelationshipId(c);
+          const placement = shown.get(id);
+          if (!placement) return null;
           return <HostRelationship key={id} link={linkById.get(id)!} source={nameById.get(c.a) ?? ""} target={nameById.get(c.b) ?? ""}
-            x={c.x} y={c.y} show={shown.has(id)} controls={p}
+            svg={ref} placement={placement} controls={p}
             className={`hm-chord${on ? " on" : active !== null ? " off" : ""}`} d={c.d} />;
         })}
         {m.nodes.map((n) => {
@@ -123,7 +133,6 @@ function LinkMap(p: Props & { w: number }) {
       <p className="muted small">
         A line joins two hosts that share an account or an address, as in the list above; dashes mean inferred and dots mean possible. A dot has the colour of the worst finding on the host.
         {m.hidden > 0 ? ` The ${m.nodes.length} most linked hosts are drawn; ${m.hidden} more are in the rows.` : ""}
-        {p.labelsOn && shown.size < m.chords.length ? " Links that do not fit are listed below." : ""}
       </p>
     </>
   );

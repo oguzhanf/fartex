@@ -9,7 +9,8 @@ import { formatSpan, hostLinkLabel, MAX_PAIR_HOSTS, SEV_ORDER, SEV_TONE, type Ho
 import type { WorkView } from "./model";
 import { HostsMap } from "./HostsMap";
 import { hostDetail, hostRelationshipId, RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
-import { hostArc, HostRelationship, hostPairFits, placeHostLabels, useHostViewport } from "./HostRelationship";
+import { hostArc, HostRelationship, placeHostRelationships, useHostViewport } from "./HostRelationship";
+import { lineStatus, RelationshipTip } from "./RelationshipFeedback";
 import { ViewSwitch } from "./ViewSwitch";
 
 /** The height of a row, in pixels. The arcs are placed by it, so a row never grows: a long title is cut at two lines (the full text is in its title). */
@@ -82,15 +83,17 @@ export function HostsOverviewView(p: Props) {
     [o.links, index],
   );
   const { ref, view } = useHostViewport(arcs);
-  const drawnArcs = useMemo(() => arcs.slice(0, 120).map(({ l, i, j }) => {
+  const drawnArcs = useMemo(() => arcs.map(({ l, i, j }) => {
     const y1 = i * ROW_H + ROW_H / 2;
     const y2 = j * ROW_H + ROW_H / 2;
     return { l, id: hostRelationshipId(l), ...hostArc(y1, y2, hostLinkLabel(l)) };
   }), [arcs]);
   const gutter = Math.max(0, ...drawnArcs.map(c => c.width));
-  const visible = drawnArcs.filter(c => hostPairFits(view, c.a, c.b, p.labelsOn ? c : undefined) && c.apex <= view.x1);
-  const shown = p.labelsOn ? placeHostLabels(visible, { w: gutter, h: o.rows.length * ROW_H })
-    : new Set(visible.map(c => c.id));
+  const shown = useMemo(() => placeHostRelationships(drawnArcs, view), [drawnArcs, view]);
+  const markers = [...shown.values()].filter(p => p.marker).length;
+  const [ring, setRing] = useState({ lines: 0, markers: 0 });
+  const [listFocus, setListFocus] = useState<HostLink | null>(null);
+  const focusedButton = useRef<HTMLButtonElement>(null);
   // The hosts that the hovered or selected host is linked to: their rows are marked, so a link can be followed with the eye.
   const partners = useMemo(() => {
     const s = new Set<string>();
@@ -138,6 +141,8 @@ export function HostsOverviewView(p: Props) {
         <ViewSwitch view={p.view} onView={p.onView} />
         <RelationshipToggle labelsOn={p.labelsOn} toggleLabels={p.toggleLabels} />
         <p className="hosts-summary" role="status">
+          {o.links.length > 0 && <span className="relationship-hint" data-labels-on={p.labelsOn}>
+            {lineStatus(shown.size + ring.lines, p.labelsOn ? markers + ring.markers : 0)} · </span>}
           <span className="mono">{o.totals.hosts}</span> {o.totals.hosts === 1 ? "host" : "hosts"}
           {o.totals.hosts > 0 && (
             <>
@@ -215,12 +220,14 @@ export function HostsOverviewView(p: Props) {
           {arcs.length > 0 && (
             <svg ref={ref} className="host-arcs" width={gutter} height={o.rows.length * ROW_H} role="group" aria-label="Links between hosts">
               {drawnArcs.map(arc => {
-                const { l, id, x, y, d } = arc;
+                const { l, id, d } = arc;
+                const placement = shown.get(id);
+                if (!placement) return null;
                 const on = active !== null && (l.a === active || l.b === active);
                 const cls = `host-arc${on ? " on" : active !== null ? " off" : ""}`;
                 return (
                   <HostRelationship key={id} link={l} source={hostLabel(l.a)} target={hostLabel(l.b)}
-                    d={d} x={x} y={y} arc={arc} className={cls} show={shown.has(id)} controls={p} />
+                    d={d} svg={ref} placement={placement} left={arc.left} className={cls} controls={p} />
                 );
               })}
               {o.rows.map((r, i) => (r.links > 0 ? <circle key={r.id} className={`host-dot${active === r.id ? " on" : ""}`} cx={0} cy={i * ROW_H + ROW_H / 2} r={3} /> : null))}
@@ -230,6 +237,7 @@ export function HostsOverviewView(p: Props) {
         {o.noHost && <NoHost row={o.noHost} onOpen={p.onOpenNoHost} />}
 
         {o.rows.length > 0 && <HostsMap turns={p.turns} rows={o.rows} links={o.links} selectedHostId={p.selectedHostId} onOpenHost={p.onOpenHost}
+          markerOffset={markers} onCounts={setRing}
           labelsOn={p.labelsOn} toggleLabels={p.toggleLabels} onInspectRelationship={p.onInspectRelationship} selectedRelationshipId={p.selectedRelationshipId} />}
 
         <section className="hosts-links" aria-label="Links between hosts">
@@ -251,7 +259,8 @@ export function HostsOverviewView(p: Props) {
                 <span className="muted small">
                   {" "}
                   <button type="button" className="linkish inspect-link"
-                    aria-label={showText(`${hostLabel(l.a)} and ${hostLabel(l.b)}, ${hostLinkLabel(l)}. Inspect relationship.`)}
+                    ref={listFocus === l ? focusedButton : undefined} onFocus={() => setListFocus(l)} onBlur={() => setListFocus(null)}
+                    aria-label={showText(`${showText(hostLabel(l.a), 120)} and ${showText(hostLabel(l.b), 120)}, ${hostLinkLabel(l)}. Inspect relationship.`, 4096)}
                     onClick={() => p.onInspectRelationship(hostDetail(l, hostLabel(l.a), hostLabel(l.b)))}>
                     {hostLinkLabel(l)}
                   </button> · <Safe text={viaWords(l)} max={200} />
@@ -259,6 +268,7 @@ export function HostsOverviewView(p: Props) {
               </li>
             ))}
           </ul>
+          {listFocus && shownLinks.includes(listFocus) && <RelationshipTip anchor={focusedButton} text={hostLinkLabel(listFocus)} />}
           {o.links.length > 8 && (
             <button type="button" className="btn small" onClick={() => setAllLinks((v) => !v)}>
               {allLinks ? "Show fewer links" : `Show all ${o.links.length} links`}

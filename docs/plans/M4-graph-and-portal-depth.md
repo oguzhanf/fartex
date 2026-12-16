@@ -1,6 +1,6 @@
 # M4 Graph and Portal Depth Implementation Plan
 
-**Owner record, 2026-12-16.** The owner selected Cytoscape.js with fartex's own label layer. The other 25 Task 0 choices remain undecided. Renderer qualification and implementation remain open. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+**Owner record, 2026-12-16.** The owner selected Cytoscape.js with fartex's own label layer. The other 25 Task 0 choices remain undecided. Renderer qualification and implementation remain open. Until the owner says otherwise, no lab isolation work, lab network changes or live ARTEX runs. All lab-dependent work, including live exit tests, is blocked.
 
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and passing result. Give each task a fresh review. A skipped required test leaves its check open.
 
@@ -466,6 +466,22 @@ The browser caught 4/4 relationship, 9/9 geometry and 3/3 bundle mutations. It r
 **Screenshot review.** All six Activity stills under `.private/status-page/m4/` show the 1440 × 900 synthetic workspace. Both themes show five lines in the 8-node case with labels on and off, and 48 labelled lines in the 60-node case. Process-to-address lines run straight between staggered file cards. The only finding in the small case and the first in the larger case still have no visible line. Their relationships remain available through bracket navigation.
 
 **Provisional, awaiting owner.** Lane spacing, the bounded search, file offsets, dot weights and the contrast check remain provisional. The synthetic runs do not establish real-service behaviour, hardware performance, screen-reader output or owner approval.
+
+#### As built. Task 4 visible relationships and numbered captions (slice 6)
+
+**Evidence trail and Activity.** After filtering and counted grouping, [GraphView](../../web/portal/src/graph/GraphView.tsx) draws every relationship whose two endpoint centres are inside the canvas below the header and clear of the drawer. The line quota is gone. [Placement](../../web/portal/src/graph/liveGraph.ts) tries the target caption, other positions along the path and [alternate lanes](../../web/portal/src/graph/gutter.ts) in a deterministic order. If the words still cannot fit, a numbered marker stays on the path. The mounted view caches its latest routes. Hover, keyboard focus and the label toggle reuse unchanged geometry.
+
+**Hosts and controls.** [Row arcs and ring links](../../web/portal/src/graph/HostRelationship.tsx) require both endpoints in view and try positions along each curve before using a marker. The status counts visible lines and captions available on hover. Hover or keyboard focus reveals the caption. The bracket keys browse relationships and Enter opens the inspector. **Relationship labels** or L hides captions and markers while preserving lines and accessible names.
+
+**Dense Activity.** Above 60 relationships, the default Activity panel leaves more room for the graph. A saved panel height takes precedence. The [camera](../../web/portal/src/graph/camera.ts) keeps the fitted columns and uses available height for up to 52 px between compact rows. If **Zoom in** reaches the scale limit early, an immediate **Zoom out** restores the previous view.
+
+**Tests first.** Five routing checks initially failed. Expanding a bundle drew only 26 of 64 relationships. The 8-node browser fixture drew five Activity lines and missed the first finding. All 1,130 portal tests across 88 files, typecheck and production build then passed. Initial JavaScript measured 189,322 bytes against 190,000. The lazy GraphView chunk measured 513,693 bytes against the provisional 610,000.
+
+**Browser verification.** The [sealed graph test](../../scripts/test/m4/graph.browser.mjs) passed 24/24 synthetic states with zero off-origin requests. Activity drew eight lines in the small case and 93 in the 60-node case, including both links from the first finding in each. With labels on, 17 of the 93 used numbered markers. The 60-node Evidence trail drew 11 lines and Hosts showed five row arcs. Both long-caption cases passed hover and keyboard checks. The browser caught 4/4 relationship, 9/9 Activity, 10/10 geometry and 3/3 bundle mutations. It reached all 500 members in both themes and all 4,993 members in light mode. Eight screenshots across both themes were reviewed and saved.
+
+**M3 regression.** The `hostile.sh all` run passed 90/90 checks and caught 18/18 mutations. No injected scripts executed and no off-origin requests occurred.
+
+**Limits and owner review.** The search is bounded. In compressed views markers can overlap other paths and cards can obscure parts of a line. Real data, hardware rendering, assistive technology, other viewport combinations and owner screenshot review remain unverified.
 
 ### Task 5. Replay incident time and recorded case knowledge
 

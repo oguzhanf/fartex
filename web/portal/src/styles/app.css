@@ -1387,6 +1387,20 @@ table.mini td {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.relationship-tooltip {
+  position: fixed;
+  z-index: 45;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 12px));
+  overflow-wrap: anywhere;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: var(--text);
+  color: var(--canvas);
+  font-size: var(--fs-small);
+  font-weight: 500;
+}
 .relationship-inspector-head {
   display: flex;
   align-items: center;
@@ -1413,6 +1427,23 @@ table.mini td {
 }
 .host-relationship[data-label-shown="true"] .host-relationship-label {
   visibility: visible;
+  pointer-events: visiblePainted;
+  cursor: pointer;
+}
+.host-marker-box {
+  fill: var(--surface);
+  stroke: var(--text);
+  cursor: pointer;
+}
+.host-relationship:is(:focus, :hover, [data-selected="true"]) .host-marker-box {
+  stroke: var(--accent);
+  stroke-width: 2px;
+}
+.host-relationship .host-relationship-marker {
+  font-size: 12px;
+  fill: var(--text);
+  font-weight: 600;
+  pointer-events: none;
 }
 .host-relationship:hover > path:first-of-type,
 .host-relationship:focus > path:first-of-type,
@@ -2621,10 +2652,6 @@ button.entity-row .entity-name {
 .host-arcs {
   flex: none;
   overflow: visible;
-}
-.host-arcs .host-relationship-label {
-  pointer-events: visiblePainted;
-  cursor: pointer;
 }
 .host-arcs .host-relationship:is(:hover, :focus, [data-selected="true"]) > line {
   stroke: var(--accent);

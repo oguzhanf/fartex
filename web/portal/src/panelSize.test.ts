@@ -13,6 +13,14 @@ const RUN_CARD = 221;
 const CONFIRM = 85;
 
 describe("panelHeightForTab: the height of the lower panel until the person sets one", () => {
+  it("gives dense Activity room without replacing a manual height or changing other tabs", () => {
+    const lower = panelHeightForTab(null, COLUMN_900, "activity", true);
+    expect(lower).toBeGreaterThanOrEqual(PANEL_MIN);
+    expect(COLUMN_900 - lower).toBeGreaterThanOrEqual(700);
+    expect(panelHeightForTab(310, COLUMN_900, "activity", true)).toBe(310);
+    expect(panelHeightForTab(null, COLUMN_900, "evidence", true)).toBe(defaultPanelHeight(COLUMN_900));
+  });
+
   it("is the usual default for every tab but the Investigator", () => {
     for (const tab of ["activity", "evidence", "findings", "timeline", "collections", "endpoints"] as const) {
       expect(panelHeightForTab(null, COLUMN_900, tab)).toBe(defaultPanelHeight(COLUMN_900));

@@ -7,8 +7,11 @@ import {
   minScaleFor,
   cameraToView,
   centerOn,
+  createButtonZoom,
   defaultView,
   fitView,
+  spreadActivityRows,
+  horizontalScale,
   panBy,
   panIntoView,
   safeRect,
@@ -53,6 +56,36 @@ describe("visibleRect", () => {
 });
 
 describe("zoomAt", () => {
+  it("undoes a capped button zoom exactly without changing other zoom gestures", () => {
+    const step = createButtonZoom();
+    const start = { cx: 920, cy: 300, s: 52 / ROW_H, spread: (205 / COL_W) / (52 / ROW_H) };
+    const capped = step(start, size, "in");
+    expect(capped.s).toBe(MAX_SCALE);
+    const back = step(capped, size, "out");
+    expect(back).toEqual(start);
+    near(horizontalScale(back) * COL_W, 205);
+    const moved = panBy(step(start, size, "in"), 20, -40);
+    const ordinary = step(moved, size, "out");
+    near(ordinary.s, MAX_SCALE / 1.4);
+    near(ordinary.cx, moved.cx);
+    near(ordinary.cy, moved.cy);
+    near(step({ ...start, s: 0.5 }, size, "in").s, 0.7);
+  });
+  it("uses spare stage height for dense Activity without losing the outer columns or the zoom anchor", () => {
+    const bounds = { x0: 0, x1: COL_W * 5 + CARD_W, y0: -26, y1: ROW_H * 9.5 + 26 };
+    const size = { w: 1224, h: 577 };
+    const v = spreadActivityRows({ cx: bounds.x1 / 2, cy: ROW_H * 4.75, s: 205 / COL_W }, bounds, size);
+    near(v.s * ROW_H, 52);
+    near(horizontalScale(v) * COL_W, 205);
+    const anchor = worldToScreen(v, size, { x: CARD_W / 2, y: 0 });
+    expect(anchor.y - 13).toBeGreaterThanOrEqual(34);
+    expect(worldToScreen(v, size, { x: 0, y: 9.5 * ROW_H }).y + 13).toBeLessThan(size.h);
+    const z = zoomAt(v, size, 1.3, anchor);
+    near(horizontalScale(z), z.s);
+    const fixed = worldToScreen(z, size, { x: CARD_W / 2, y: 0 });
+    near(fixed.x, anchor.x);
+    near(fixed.y, anchor.y);
+  });
   it("keeps the same anchor and drag distances when a compact trail uses spare horizontal space", () => {
     const v: View = { cx: 140, cy: 60, s: 0.75, spread: 1.2 };
     const p = { x: 240, y: 100 };

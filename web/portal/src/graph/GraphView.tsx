@@ -1,6 +1,6 @@
 import { createRenderer, type Dot } from "./cyRenderer";
 import { bundleGraph, openingCards } from "./bundles";
-import { nearestRoute } from "./gutter";
+import { nearestRoute, type Pair } from "./gutter";
 import { routePairs } from "./liveGraph";
 import { BundleDrawer } from "./BundleDrawer";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from "react";
@@ -15,7 +15,9 @@ import {
   MAX_SCALE,
   MIN_SCALE,
   centerOn,
+  createButtonZoom,
   horizontalScale,
+  spreadActivityRows,
   minScaleFor,
   panBy,
   panIntoView,
@@ -52,12 +54,14 @@ import { ViewSwitch } from "./ViewSwitch";
 import { neighbor, pathHighlight, relatedSet, type Dir } from "./paths";
 import { headerForm } from "./header";
 import { RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
+import { lineStatus, RelationshipTip } from "./RelationshipFeedback";
 import { compactLevel } from "./route";
 import { shapeScale } from "./shapeSize";
 import { readTheme, type GraphTheme } from "./theme";
 
 export interface GraphViewProps extends RelationshipControls {
   model: GraphModel;
+  denseActivity?: boolean;
   slots: ReadonlyMap<string, Slot>;
   /** The selected node's id. */
   selectedId: string | null;
@@ -136,7 +140,6 @@ const CERTAINTY_STYLE: Record<string, number> = {
 const FRESH_HOLD_MS = 6000;
 /** Cards are drawn this far (in world units) outside the canvas, so that a pan does not show a gap. */
 const CARD_MARGIN = 120;
-const MAX_EDGES = 800;
 const MAX_CARDS = 400;
 /** How far from a shape a click or a hover still counts, in pixels. */
 const HIT_PX = 14;
@@ -312,6 +315,8 @@ export default function GraphView(p: GraphViewProps) {
   const gridEl = useRef<HTMLDivElement>(null);
   const labelsEl = useRef<HTMLCanvasElement>(null);
   const [pairCount, setPairCount] = useState(0);
+  const [markers, setMarkers] = useState<ReadonlyMap<string, number>>(new Map());
+  const [tipPoint, setTipPoint] = useState<P>();
   const [moreBelow, setMoreBelow] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const tools = useRef<HTMLDivElement>(null);
@@ -424,11 +429,15 @@ export default function GraphView(p: GraphViewProps) {
   const accessibleEdges = useMemo(() => model.edges.map(e => {
     const index = edgeIndex.get(e.id);
     if (index === undefined || !shown(geo.edges[index].src) || !shown(geo.edges[index].dst)) return null;
-    const source = showText(model.byId.get(e.source)?.raw ?? "");
-    const target = showText(model.byId.get(e.target)?.raw ?? "");
+    // Even fully escaped endpoint names must leave room for the predicate
+    // and certainty in the bounded accessible name.
+    const source = showText(model.byId.get(e.source)?.raw ?? "", 180);
+    const target = showText(model.byId.get(e.target)?.raw ?? "", 180);
     const name = `${source} ${e.label} ${target} · ${e.presentation?.certaintyText ?? "Not stated"}`;
-    return <span key={e.id} role="listitem" aria-label={showText(name, 4096)}>{e.label}</span>;
-  }), [model, geo, edgeIndex, shown]);
+    const marker = markers.get(e.id);
+    return <span key={e.id} role="listitem" data-marker={marker} aria-label={showText(name, 4096)}
+      aria-description={showText(marker ? `Marker ${marker}` : "") || undefined}>{e.label}</span>;
+  }), [model, geo, edgeIndex, shown, markers]);
   const relationships = useRef({ edgeIndex, edgeFocus, props: p, ownerByEdge });
   relationships.current = { edgeIndex, edgeFocus, props: p, ownerByEdge };
   const describeEdge = (id: string) => {
@@ -476,7 +485,10 @@ export default function GraphView(p: GraphViewProps) {
     const th = readTheme(el);
     state.current.theme = th;
     let renderer: ReturnType<typeof createRenderer>;
-    let hits: { id: string; box: LabelBox; path: P[] }[] = [];
+    let hits: Pair[] = [];
+    let routeKey = "";
+    let lastMarkers = new Map<string, number>();
+    let lastTip: P | undefined;
     try {
       setTheme(th);
       renderer = createRenderer();
@@ -572,14 +584,13 @@ export default function GraphView(p: GraphViewProps) {
       const occupied: LabelBox[] = [{ x0: 0, y0: 0, x1: size.w, y1: 34 }];
       if (drawerWidth.current) occupied.push({ x0: size.w - drawerWidth.current, y0: 0, x1: size.w, y1: size.h });
       const cards = new Map<number, LabelBox>();
-      const opened = [...s.bundles.keys()].some(id => !g.index.has(id));
       const inFrame = (i: number) => {
         const { x, y } = worldToScreen(v, size, { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y });
         return x >= 0 && x <= size.w - drawerWidth.current && y >= 34 && y <= size.h;
       };
-      // In an expanded fan there may be thousands of off-screen targets.
-      // Cull before applying the edge cap so later lanes are still reachable.
-      const indices = visibleEdges(g, visibleRect(v, size), opened ? i => show(i) && inFrame(i) : show, MAX_EDGES);
+      // An expanded fan can have thousands of off-screen targets. Only route
+      // between visible endpoints, with no quota on their relationships.
+      const indices = visibleEdges(g, visibleRect(v, size), i => show(i) && inFrame(i), g.edges.length);
       const needed = new Set(visibleIndices(g.pts, visibleRect(v, size), CARD_W, CARD_H).filter(show));
       for (const i of indices) {
         needed.add(g.edges[i].src);
@@ -608,13 +619,36 @@ export default function GraphView(p: GraphViewProps) {
         const a = cards.get(e.reversed ? e.dst : e.src), b = cards.get(e.reversed ? e.src : e.dst);
         if (!a || !b || e.src === e.dst) return [];
         const w = measureText(e.label);
-        const priority = edgeFocus === e.id ? 3 : relationships.current.ownerByEdge.has(e.id) ? 2 : s.relatedEdges?.has(e.id) ? 1 : 0;
+        const priority = relationships.current.ownerByEdge.has(e.id) ? 2 : 0;
         return [{ id: e.id, source: a, target: b, priority, label: e.label, w }];
       });
-      const pairs = routePairs(candidates, size, occupied, props.labelsOn);
+      // Cache just the latest geometry for this mounted case. Hover, bracket
+      // focus, certainty colours and the label toggle only change the paint.
+      const nextKey = JSON.stringify([size, occupied, candidates]);
+      if (routeKey !== nextKey) {
+        hits = routePairs(candidates, size, occupied, true);
+        routeKey = nextKey;
+      }
+      const pairs = hits;
       if (pairs.length !== lastPairCount) {
         lastPairCount = pairs.length;
         setPairCount(lastPairCount);
+      }
+      const numbered = new Map<string, number>();
+      for (const pair of pairs) {
+        if (props.labelsOn && pair.marker) numbered.set(pair.id, pair.marker);
+      }
+      if (numbered.size !== lastMarkers.size || [...numbered].some(([id, n]) => lastMarkers.get(id) !== n)) {
+        lastMarkers = numbered;
+        setMarkers(numbered);
+      }
+      const focused = edgeFocus && pairs.find(pair => pair.id === edgeFocus);
+      const point = hoverEdge.current?.point ?? (focused ? {
+        x: (focused.box.x0 + focused.box.x1) / 2, y: (focused.box.y0 + focused.box.y1) / 2,
+      } : undefined);
+      if (point?.x !== lastTip?.x || point?.y !== lastTip?.y) {
+        lastTip = point;
+        setTipPoint(point);
       }
       const lines = pairs.map(({ id, path }) => {
         const i = relationships.current.edgeIndex.get(id)!;
@@ -623,7 +657,6 @@ export default function GraphView(p: GraphViewProps) {
         const pattern = s.model.edges[i].presentation?.style ?? "solid";
         return { path, ...relationshipStroke(pattern, style, s.theme.text, active === id ? s.theme.accent : undefined) };
       });
-      hits = pairs;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       renderer.paint(ctx, dots, lines, f);
       ctx.setTransform(f, 0, 0, f, 0, 0);
@@ -661,9 +694,20 @@ export default function GraphView(p: GraphViewProps) {
         ctx.fillStyle = unknown ? th.tones.wait : th.text;
         lines.forEach((line, i) => ctx.fillText(line, (box.x0 + box.x1 - measureText(line)) / 2, (box.y0 + box.y1) / 2 + (i - (lines.length - 1) / 2) * 13));
       };
-      for (const { id, box, caption } of pairs) {
-        if (!caption) continue;
-        drawEdgeLabel(box, [caption], active === id, caption === UNKNOWN_RELATION);
+      for (const { id, box, caption, marker } of pairs) {
+        if (!props.labelsOn || !caption) continue;
+        if (marker) {
+          ctx.fillStyle = active === id ? th.accent : th.text;
+          ctx.beginPath();
+          ctx.roundRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, 9);
+          ctx.fill();
+          ctx.fillStyle = th.canvas;
+          ctx.font = `500 11px ${th.font}`;
+          ctx.textAlign = "center";
+          ctx.fillText(String(marker), (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2);
+          ctx.textAlign = "left";
+          ctx.font = font;
+        } else drawEdgeLabel(box, [caption], active === id, caption === UNKNOWN_RELATION);
       }
     };
 
@@ -810,10 +854,15 @@ export default function GraphView(p: GraphViewProps) {
       const t0 = performance.now();
       const tick = (now: number) => {
         const t = Math.min(1, (now - t0) / ms);
+        if (t === 1) {
+          anim = 0;
+          apply(to);
+          return;
+        }
         const e = easeOut(t);
         const spread = (from.spread ?? 1) * (1 - e) + (to.spread ?? 1) * e;
         apply({ cx: from.cx + (to.cx - from.cx) * e, cy: from.cy + (to.cy - from.cy) * e, s: from.s * (to.s / from.s) ** e, spread });
-        anim = t < 1 ? requestAnimationFrame(tick) : 0;
+        anim = requestAnimationFrame(tick);
       };
       anim = requestAnimationFrame(tick);
     };
@@ -855,6 +904,7 @@ export default function GraphView(p: GraphViewProps) {
       // Fitting a tall Activity column must not squeeze out the caption
       // gutter when the canvas has room for the full compact-card pitch.
       if (!trail && cardable) v.spread = Math.max(1, Math.min(205 / COL_W, (size.w - 32) / (b.x1 - b.x0)) / v.s);
+      if (cardable && relationships.current.props.denseActivity) return spreadActivityRows(v, b, size);
       return v;
     };
     const contentChanged = () => {
@@ -902,13 +952,19 @@ export default function GraphView(p: GraphViewProps) {
       const n = geo.nodeAt(w.x, w.y, HIT_PX / Math.max(v.s, 0.02));
       return n >= 0 && shown(n) ? geo.ids[n] : null;
     };
-    const edgeUnder = (target: EventTarget | null, pt: P) => {
-      if (onFurniture(target)) return null;
-      for (const { id, box } of hits) {
-        if (pt.x >= box.x0 && pt.x <= box.x1 && pt.y >= box.y0 && pt.y <= box.y1) return relationships.current.edgeIndex.has(id) ? id : null;
+    const hitAt = (target: EventTarget | null, pt: P) => {
+      if (onFurniture(target)) return { node: null, line: null };
+      // A painted marker takes precedence over the extra hit padding around
+      // nearby shapes. Hidden captions must not steal hits from another path.
+      for (let i = relationships.current.props.labelsOn ? hits.length - 1 : -1; i >= 0; i--) {
+        const { id, box, caption } = hits[i];
+        if (caption && pt.x >= box.x0 && pt.x <= box.x1 && pt.y >= box.y0 && pt.y <= box.y1 &&
+          relationships.current.edgeIndex.has(id)) return { node: null, line: id };
       }
+      const node = modeRef.current === "shapes" ? shapeUnder(pt) : null;
+      if (node !== null) return { node, line: null };
       const id = nearestRoute(hits, pt);
-      return id && relationships.current.edgeIndex.has(id) ? id : null;
+      return { node, line: id && relationships.current.edgeIndex.has(id) ? id : null };
     };
     const setLineHover = (id: string | null, point?: P) => {
       if (id === (hoverEdge.current?.id ?? null)) return;
@@ -972,8 +1028,7 @@ export default function GraphView(p: GraphViewProps) {
           hoverRaf = requestAnimationFrame(() => {
             hoverRaf = 0;
             if (!hoverAt) return;
-            const id = modeRef.current === "shapes" && !onFurniture(hoverTarget) ? shapeUnder(hoverAt) : null;
-            const line = id === null ? edgeUnder(hoverTarget, hoverAt) : null;
+            const { node: id, line } = hitAt(hoverTarget, hoverAt);
             setLineHover(line, hoverAt);
             st.style.cursor = id || line ? "pointer" : "";
             if (id !== state.current.hovered) {
@@ -1014,7 +1069,7 @@ export default function GraphView(p: GraphViewProps) {
       if (suppressClick.current) return;
       if ((e.target as HTMLElement).closest?.(".gcard, .graph-ui, .legend, .graph-note")) return;
       const pt = rel(e);
-      const node = modeRef.current === "shapes" ? shapeUnder(pt) : null;
+      const { node, line } = hitAt(e.target, pt);
       if (node !== null) {
         if (state.current.bundles.has(node)) {
           setDrawerId(node);
@@ -1024,8 +1079,7 @@ export default function GraphView(p: GraphViewProps) {
         onSelect.current(node, { open: true });
         return;
       }
-      const edge = edgeUnder(e.target, pt);
-      if (edge !== null) { inspectEdge(edge); return; }
+      if (line !== null) { inspectEdge(line); return; }
       fromGraph.current = null;
       onSelect.current(null, { open: false });
     };
@@ -1189,13 +1243,13 @@ export default function GraphView(p: GraphViewProps) {
     userMoved.current = false;
     ctl.current?.refit(true);
   }, []);
-  const zoomBy = useCallback((factor: number) => {
+  const stepZoom = useMemo(createButtonZoom, []);
+  const zoomBy = useCallback((direction: "in" | "out") => {
     userMoved.current = true;
-    const size = sizeRef.current;
-    ctl.current?.animateTo(zoomAt(viewRef.current, size, factor, { x: size.w / 2, y: size.h / 2 }), 160);
-  }, []);
-  const zoomIn = useCallback(() => zoomBy(1.4), [zoomBy]);
-  const zoomOut = useCallback(() => zoomBy(1 / 1.4), [zoomBy]);
+    ctl.current?.animateTo(stepZoom(viewRef.current, sizeRef.current, direction), 160);
+  }, [stepZoom]);
+  const zoomIn = useCallback(() => zoomBy("in"), [zoomBy]);
+  const zoomOut = useCallback(() => zoomBy("out"), [zoomBy]);
   const focusSearch = useCallback(() => {
     search.current?.focus();
     search.current?.select();
@@ -1524,6 +1578,8 @@ export default function GraphView(p: GraphViewProps) {
           aria-label="Case graph. Bracket keys focus relationships. Arrow keys move along connections. Enter opens the inspector."
         />
         <canvas ref={labelsEl} className="graph-labels" aria-hidden="true" />
+        {preview && <RelationshipTip anchor={stage} point={tipPoint}
+          text={`${preview.label} · ${preview.presentation?.certaintyText ?? "Not stated"}`} />}
         <CardLayer
           ref={layer}
           model={model}
@@ -1627,7 +1683,7 @@ export default function GraphView(p: GraphViewProps) {
         {model.edges.length > 0 && <span className="relationship-hint muted small" data-labels-on={p.labelsOn}>
           {preview && <strong>{preview.label} · {preview.presentation?.certaintyText ?? "Not stated"} · </strong>}
           {moreBelow && <strong>↓ More below · </strong>}
-          {pairCount} {pairCount === 1 ? "line" : "lines"} visible · Labels {p.labelsOn ? "on" : "off"} · Use [ and ] to browse relationships.
+          {lineStatus(pairCount, markers.size)} · Labels {p.labelsOn ? "on" : "off"} · Use [ and ] to browse relationships.
         </span>}
         {theme && <Minimap geo={geo} model={model} theme={theme} shown={shown} narrow={narrow} footprint={footprint} register={registerMinimap} onMove={onMinimap} />}
       </div>

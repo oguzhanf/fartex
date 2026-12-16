@@ -777,7 +777,10 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     ro?.observe(el);
     return () => ro?.disconnect();
   }, []);
-  const panelH = panelHeightForTab(prefs.panelHeight, mainH || 600, prefs.panelTab === "timeline" ? "investigator" : prefs.panelTab);
+  // Choose once on entering Activity. A stream append must not resize either
+  // pane or reset the camera merely because the graph became denser.
+  const denseActivity = useMemo(() => workView === "activity" && model.edges.length > 60, [caseId, operatorId, graphEpoch, workView]);
+  const panelH = panelHeightForTab(prefs.panelHeight, mainH || 600, prefs.panelTab === "timeline" ? "investigator" : prefs.panelTab, denseActivity);
   const showInspector = sel !== null && inspOpen && !entityGone;
   const counts: Record<PanelTab, number | null> = {
     activity: activity ? activity.length : null,
@@ -864,6 +867,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       <Suspense fallback={<div className="graph-note quiet">Loading the graph...</div>}>
         <GraphView
           key={graphEpoch}
+          denseActivity={denseActivity}
           {...relationshipControls}
           model={model}
           slots={slots}
