@@ -26,7 +26,7 @@ func TestRestoreRefusesABackupWithoutTheInstallationMACKey(t *testing.T) {
 	}
 }
 
-func TestLegacyRestoreRequiresTypedConfirmationAndUsesARestrictedRole(t *testing.T) {
+func TestLegacyRestoreRequiresTypedConfirmationAndNeverConnectsPgRestore(t *testing.T) {
 	f := dataFixture(t)
 	backup := filepath.Join(t.TempDir(), "copy.fxbak")
 	if f.run("backup", "--out", backup) != 0 {
@@ -42,17 +42,19 @@ func TestLegacyRestoreRequiresTypedConfirmationAndUsesARestrictedRole(t *testing
 	if f.run(args...) != 0 {
 		t.Fatal("a typed legacy restore did not complete")
 	}
+	var extracted bool
 	for _, call := range f.engine.calls {
-		if hasSeq(call, []string{"pg_restore", "-U"}) {
-			for i, arg := range call {
-				if arg == "pg_restore" && !strings.HasPrefix(call[i+2], "fartex_restore_") {
-					t.Fatal("an unauthenticated dump was passed to a privileged restore session")
-				}
+		if hasSeq(call, []string{"pg_restore"}) && !hasSeq(call, []string{"--list"}) {
+			if hasSeq(call, []string{"-U"}) || hasSeq(call, []string{"-d"}) ||
+				!hasSeq(call, []string{"--data-only"}) || !hasSeq(call, []string{"--file=-"}) {
+				t.Fatal("an unauthenticated dump was passed to a restore session")
 			}
-			return
+			extracted = true
 		}
 	}
-	t.Fatal("the backup was not restored")
+	if !extracted {
+		t.Fatal("the backup was not restored")
+	}
 }
 
 func TestRestoreValidatesEvidenceBeforeDroppingDatabase(t *testing.T) {
@@ -77,7 +79,7 @@ func TestRestoreValidatesEvidenceBeforeDroppingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := f.engine.count("psql")
-	err = f.app.restoreData(context.Background(), f.home, inst, parts, false, false)
+	err = f.app.restoreData(context.Background(), f.home, inst, parts, false)
 	if err == nil || f.engine.count("psql") != before {
 		t.Fatal("restore did not reject an evidence link before accessing the database")
 	}

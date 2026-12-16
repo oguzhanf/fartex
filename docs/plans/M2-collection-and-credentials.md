@@ -1173,3 +1173,9 @@ Both full Go suites ran with `-p 1 -count=1`, 2 CPUs, 2 GiB of memory, `GOMAXPRO
 Migration 0043 and `ClaimBrokered` commit a failed job and one `reach.claim_failed` audit record when SQL denies the live approval or Go cannot verify the binding or checkpoint. The failure path requires the claiming transaction and matching generation with no session for that generation. The next poll can reach another case. A database error still rolls the transaction back. Migration 0044 checks the investigator lease before waiting for the case row and repeats the check under lock.
 
 PostgreSQL fixtures covered a changed approver revision, a changed approval key, rejection after commit and lock contention. No live collection or deployment was exercised.
+
+### As built 2026-12-16 — restore from table rows
+
+The [owner decision](../decisions/2026-12-16-owner-decisions.md) requires cancellation of restored pending and approved requests. The launcher now initializes the replacement ledger from shipped migrations before loading data. The owner loads rows in one transaction with application triggers disabled and foreign keys deferred. Row security remains configured throughout. The privileged ledger owner uses transaction-local `row_security = off` so a session subject to filtering fails the load. The loader checks deferred references, restores constraint and trigger settings, and restarts sequences before calling the shipped migration 0041 function. Failure prevents commit and service startup. The earlier database replacement is separate from that transaction. Retain the pre-restore safety backup for recovery.
+
+Cancellation adds a cancellation record, case event and audit receipt for each affected request. A fresh preview and approval are still required. A real Kit restore with running services remains unverified.

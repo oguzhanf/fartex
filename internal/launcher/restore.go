@@ -87,7 +87,7 @@ func (l *Launcher) cmdRestore(ctx context.Context, args []string) int {
 		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
 		return 1
 	}
-	_, authenticated, err := l.authenticateBackup(home, meta, o)
+	_, _, err = l.authenticateBackup(home, meta, o)
 	if err != nil {
 		fmt.Fprintf(l.out, "The backup was refused: %s. Nothing was changed.\n", err)
 		return 1
@@ -127,7 +127,11 @@ func (l *Launcher) cmdRestore(ctx context.Context, args []string) int {
 		return 1
 	}
 	fmt.Fprintf(l.out, "The current data is saved in %s.\n", safety)
-	if err := l.restoreData(ctx, home, inst, parts, false, !authenticated); err != nil {
+	if err := l.restoreData(ctx, home, inst, parts, false); err != nil {
+		if errors.Is(err, errRestoreRefused) {
+			fmt.Fprintf(l.out, "%s. The database was not replaced.\n", redact(err.Error(), inst.secrets()...))
+			return 1
+		}
 		fmt.Fprintf(l.out, "The restore failed: %s. The data may be incomplete. To go back, run: fartex restore %s --yes\n", redact(err.Error(), inst.secrets()...), safety)
 		return 1
 	}
@@ -252,7 +256,7 @@ func extractSecrets(plain []byte, dir string) error {
 
 // restoreData puts the database (and, unless dbOnly, the evidence) of a verified
 // backup into the running installation, then starts everything.
-func (l *Launcher) restoreData(ctx context.Context, home string, inst installation, parts string, dbOnly, limited bool) error {
+func (l *Launcher) restoreData(ctx context.Context, home string, inst installation, parts string, dbOnly bool) error {
 	if !dbOnly {
 		if err := validateEvidenceFile(filepath.Join(parts, partEvidence)); err != nil {
 			return err
@@ -288,13 +292,15 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 	var list bytes.Buffer
 	result := l.streamCommand(ctx, dump, &list, l.composeArgs(home, "exec", "-T", "ledger", "pg_restore", "--list")...)
 	if !result.ok() {
-		return errors.New("the database archive could not be listed")
+		return fmt.Errorf("%w: its contents could not be listed", errRestoreRefused)
+	}
+	// Check the full migration history before stopping workers or replacing
+	// any data. The listing is only an additional format check.
+	if err := l.extractRows(ctx, home, dump, nil, io.Discard); err != nil {
+		return fmt.Errorf("%w: %v", errRestoreRefused, err)
 	}
 	if err := validateDumpList(list.String()); err != nil {
-		return err
-	}
-	if _, err := dump.Seek(0, io.SeekStart); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errRestoreRefused, err)
 	}
 	if err := l.stopAnalysis(ctx, home); err != nil {
 		return err
@@ -308,49 +314,15 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 	if err := run("stop", "api", "collector", "detect", "gateway", "agents", "velociraptor"); err != nil {
 		return err
 	}
-	user := "fartex"
-	if limited {
-		// Connect as the restricted user itself. SET ROLE in a superuser
-		// session could be reversed by SQL from the archive.
-		user = "fartex_restore_" + randomSuffix()
-		if err := l.restoreSQL(ctx, home, "postgres", "CREATE ROLE "+user+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"); err != nil {
-			return err
-		}
-	}
-	cleanupUser := func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
-		defer cancel()
-		if err := l.restoreSQL(ctx, home, "fartex", "REASSIGN OWNED BY "+user+" TO fartex", "DROP OWNED BY "+user); err != nil {
-			return err
-		}
-		return l.restoreSQL(ctx, home, "postgres", "DROP ROLE "+user)
-	}
-	if limited {
-		defer func() {
-			if user != "fartex" {
-				_ = cleanupUser()
-			}
-		}()
-	}
-	if err := l.restoreSQL(ctx, home, "postgres", "DROP DATABASE IF EXISTS fartex WITH (FORCE)", "CREATE DATABASE fartex OWNER "+user); err != nil {
+	if err := l.restoreSQL(ctx, home, "postgres", "DROP DATABASE IF EXISTS fartex WITH (FORCE)", "CREATE DATABASE fartex OWNER fartex TEMPLATE template0"); err != nil {
 		return err
 	}
-	r := l.streamCommand(ctx, dump, io.Discard, l.composeArgs(home, "exec", "-T", "ledger", "pg_restore", "-U", user, "-d", "fartex",
-		"--no-password", "--no-owner", "--exit-on-error")...)
-	dump.Close()
-	if !r.ok() {
-		return fmt.Errorf("the database could not be restored: %s", firstLine(redact(r.stderr, secrets...)))
-	}
-	if limited {
-		if err := cleanupUser(); err != nil {
-			return err
-		}
-		user = "fartex"
-	}
-	// Run migrations and cancel approvals from the previous ledger incarnation
-	// before any worker starts, including on a database-only rollback.
+	// Both restore modes and update rollback use only the shipped definitions.
 	if err := run("run", "--rm", "--no-deps", "ledger-init"); err != nil {
 		return fmt.Errorf("restored ledger initialization failed: %w", err)
+	}
+	if err := l.loadLedgerRows(ctx, home, dump); err != nil {
+		return err
 	}
 	if !dbOnly {
 		ev, err := os.Open(filepath.Join(parts, partEvidence))
@@ -499,7 +471,7 @@ func (l *Launcher) reconcileRestoredLake(ctx context.Context, home string, inst 
 }
 
 func (l *Launcher) restoreSQL(ctx context.Context, home, database string, statements ...string) error {
-	args := []string{"exec", "-T", "ledger", "psql", "-w", "-U", "fartex", "-d", database, "-v", "ON_ERROR_STOP=1"}
+	args := []string{"exec", "-T", "ledger", "psql", "-X", "-w", "-U", "fartex", "-d", database, "-v", "ON_ERROR_STOP=1"}
 	for _, statement := range statements {
 		args = append(args, "-c", statement)
 	}
@@ -652,6 +624,12 @@ func allowedDumpObject(object string) bool {
 			"legacy_lock_case(uuid, uuid)",
 			"agent_model_projection(jsonb, jsonb)", "agent_model_ref(uuid, text, text)",
 			"agent_settle_turn(uuid, jsonb)", "agent_legacy_fence()":
+			return true
+		case "agent_roster_access(uuid, uuid)", "agent_roster_base_spawn(jsonb, jsonb)",
+			"agent_roster_event()", "agent_roster_fanout()",
+			"agent_roster_page(uuid, uuid, uuid, timestamp with time zone, uuid, integer)",
+			"agent_roster_redirect(uuid, uuid, uuid, jsonb)", "agent_roster_revision(uuid)",
+			"agent_roster_stop(uuid, uuid, uuid)", "sync_detection_occurrence_time()":
 			return true
 		case "agent_tree_pin(jsonb, text)", "agent_tree_binding(uuid, bigint)",
 			"agent_tree_spawn(jsonb, jsonb)", "agent_tree_claim(jsonb, uuid)",

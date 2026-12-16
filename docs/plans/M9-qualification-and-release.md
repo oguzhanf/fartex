@@ -421,3 +421,13 @@ Each goal needs a separate verdict and receipt in the exit matrix. An integrated
 - **Release verdict.** Candidate, tag, adopted M0 decision, evaluated support matrix and authorization or publication status.
 - **Verified.** Passed milestone and design-goal rows, three live score sheets, hostile inputs, recovery drills, review closures, artifact integrity, independent build reproduction and the newcomer journey. For each give scope, candidate, lane, sample count, receipt, reviewer and evidence type.
 - **Not verified.** Failed, blocked, skipped, unobserved and out-of-scope checks, plus known limits and any pending public verification. For each give status, expected proof, current evidence, responsible role and impact on release eligibility.
+
+### As built 2026-12-16 — launcher database restore checks
+
+The original launcher failed the altered-archive case. With the row loader, `TestRestorePG17` (build tag `restorepg17`) passed on disposable PostgreSQL 17.12. The fixture uses the launcher's backup and typed unauthenticated restore commands, real `pg_dump`, `pg_restore` and `psql`, and the embedded Go migrator. It simulates Compose orchestration and substitutes the migrator for the installed initialization container. A real Kit restore through the launcher with running services, including password provisioning and service readiness, remains unverified.
+
+The altered source changed two functions, a trigger, an RLS policy, grants, migration timestamps and a sequence. Checks compared the restored catalog and roles with a fresh migration, retained the exact new migration rows, verified custody and accounted for cancellation receipts in row counts. Older, newer and unknown migration histories and an extra table left the destination intact. An orphaned reference rolled back the row load.
+
+The tests caught 5/5 changes to disposable copies of the implementation. They detected missing approval cancellation, missing case-reference or table-owned sequence resets, triggers left disabled and acceptance of an incomplete migration history.
+
+With Go 1.26.12 the default suite recorded 3,664 passed, 0 failed and 35 skipped. The `fartex_fake` suite recorded 3,679 passed, 0 failed and 35 skipped. Focused reruns supplied PostgreSQL 17 clients and a read-only Git index for three skipped tests in each variant. Including their subtests, the combined totals were 3,669 and 3,684 passed respectively, with 0 failed and 32 skipped in each. The separate launcher PostgreSQL fixture passed all six scenarios plus the parent test.

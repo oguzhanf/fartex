@@ -1,0 +1,345 @@
+//go:build restorepg17
+
+package launcher
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/oguzhanf/fartex/internal/evidence"
+	"github.com/oguzhanf/fartex/internal/ledger"
+)
+
+// Route the launcher's exact exec arguments and streams to local PostgreSQL
+// clients. Run the same embedded migrations as ledger-init, without passwords.
+type pg17Engine struct {
+	*fakeEngine
+	dumps, restores int
+	history         string
+}
+
+func (e *pg17Engine) Run(ctx context.Context, name string, args ...string) (string, string, int, error) {
+	tail := composeTail(args)
+	if len(tail) >= 4 && slices.Equal(tail[:3], []string{"exec", "-T", "ledger"}) {
+		return (ExecRunner{}).Run(ctx, tail[3], tail[4:]...)
+	}
+	if slices.Equal(tail, []string{"run", "--rm", "--no-deps", "ledger-init"}) {
+		history, err := migratePG17(ctx)
+		if err != nil {
+			return "", "ledger migration failed", 1, err
+		}
+		if e.history == "" {
+			e.history = history
+		}
+		return "", "", 0, nil
+	}
+	return e.fakeEngine.Run(ctx, name, args...)
+}
+
+func (e *pg17Engine) RunStream(ctx context.Context, in io.Reader, out io.Writer, name string, args ...string) (string, int, error) {
+	tail := composeTail(args)
+	if len(tail) >= 4 && slices.Equal(tail[:3], []string{"exec", "-T", "ledger"}) {
+		switch tail[3] {
+		case "pg_dump":
+			e.dumps++
+		case "pg_restore":
+			e.restores++
+		}
+		return (ExecRunner{}).RunStream(ctx, in, out, tail[3], tail[4:]...)
+	}
+	return e.fakeEngine.RunStream(ctx, in, out, name, args...)
+}
+
+const historyPG17 = "SELECT jsonb_agg(m ORDER BY version)::text FROM schema_migrations m"
+
+func migratePG17(ctx context.Context) (string, error) {
+	db, err := ledger.Open(ctx, "dbname=fartex")
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	if _, err = ledger.Migrate(ctx, db.Pool); err != nil {
+		return "", err
+	}
+	var history string
+	err = db.QueryRow(ctx, historyPG17).Scan(&history)
+	return history, err
+}
+
+func openPG17(t *testing.T, database string) *ledger.DB {
+	t.Helper()
+	db, err := ledger.Open(t.Context(), "dbname="+database)
+	if err != nil {
+		t.Fatal("open fixture database")
+	}
+	t.Cleanup(db.Close)
+	return db
+}
+
+func execPG17(t *testing.T, db *ledger.DB, sql string) {
+	t.Helper()
+	if _, err := db.Exec(t.Context(), sql); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func valuePG17(t *testing.T, db *ledger.DB, sql string) string {
+	t.Helper()
+	var value string
+	if err := db.QueryRow(t.Context(), sql).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+// Snapshot cluster-wide roles before restoring. Querying the reference
+// database only afterwards would miss changes shared across the cluster.
+func catalogPG17(t *testing.T, db *ledger.DB) map[string]string {
+	t.Helper()
+	catalog := map[string]string{}
+	for name, sql := range map[string]string{
+		"functions": `SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='public'::regnamespace`,
+		// PG appends a per-database OID to internal foreign-key trigger names.
+		"triggers": `SELECT CASE WHEN tgisinternal THEN
+			regexp_replace(pg_get_triggerdef(oid), '(RI_ConstraintTrigger_[ac]_)[0-9]+', '\1')
+			ELSE pg_get_triggerdef(oid) END AS definition, tgenabled FROM pg_trigger
+			WHERE tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace)`,
+		"foreign keys": `SELECT conrelid::regclass, conname, pg_get_constraintdef(oid), convalidated
+			FROM pg_constraint WHERE connamespace='public'::regnamespace AND contype='f'`,
+		"policies": `SELECT * FROM pg_policies WHERE schemaname='public'`,
+		"relations": `SELECT relname, relowner::regrole, relacl, relrowsecurity, relforcerowsecurity
+			FROM pg_class WHERE relnamespace='public'::regnamespace`,
+		"column grants": `SELECT attrelid::regclass, attname, attacl FROM pg_attribute
+			WHERE attacl IS NOT NULL AND attrelid IN (SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace)`,
+		"function grants": `SELECT oid::regprocedure, proowner::regrole, proacl FROM pg_proc WHERE pronamespace='public'::regnamespace`,
+		"schema grants":   `SELECT nspowner::regrole, nspacl FROM pg_namespace WHERE nspname='public'`,
+		"database grants": `SELECT datdba::regrole, datacl FROM pg_database WHERE datname=current_database()`,
+		"default grants":  `SELECT defaclrole::regrole, defaclnamespace, defaclobjtype, defaclacl FROM pg_default_acl`,
+		"roles": `SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin,
+			rolreplication, rolconnlimit, rolvaliduntil, rolbypassrls, rolconfig FROM pg_roles`,
+		"memberships": `SELECT roleid::regrole, member::regrole, grantor::regrole, admin_option, inherit_option, set_option FROM pg_auth_members`,
+		"migrations":  `SELECT version FROM schema_migrations`,
+	} {
+		catalog[name] = valuePG17(t, db, `SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY to_jsonb(s)), '[]')::text FROM (`+sql+`) s`)
+	}
+	return catalog
+}
+
+func countsPG17(t *testing.T, db *ledger.DB) map[string]int64 {
+	t.Helper()
+	sql := valuePG17(t, db, `SELECT string_agg(format('SELECT %L, count(*) FROM public.%I', tablename, tablename), ' UNION ALL ')
+		FROM pg_tables WHERE schemaname='public'`)
+	rows, err := db.Query(t.Context(), sql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	counts := map[string]int64{}
+	for rows.Next() {
+		var table string
+		var count int64
+		if err := rows.Scan(&table, &count); err != nil {
+			t.Fatal(err)
+		}
+		counts[table] = count
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return counts
+}
+
+func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
+	t.Helper()
+	ctx := t.Context()
+	execPG17(t, db, `INSERT INTO operators(id,name) VALUES (gen_random_uuid(),'operator'),(gen_random_uuid(),'approver');
+		ALTER SEQUENCE case_ref_seq RESTART WITH 42`)
+	operator := valuePG17(t, db, "SELECT id::text FROM operators WHERE name='operator'")
+	c, err := db.CreateCase(ctx, operator, "operator", "Restore fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := ledger.EvidenceMeta{Kind: "file", OriginalName: "a.bin", Source: []byte(`{"type":"upload"}`), Actor: "operator"}
+	item, _, err := db.AddEvidence(ctx, c.ID, meta, sha256hex([]byte("evidence one")), 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AppendCustody(ctx, item.ID, "operator", "read", map[string]any{"test": true}); err != nil {
+		t.Fatal(err)
+	}
+	execPG17(t, db, `
+		INSERT INTO reach_cases SELECT id,'fixture',1 FROM cases;
+		INSERT INTO reach_requests(id,case_id,requester_id,requester_revision,authority_record,authority_digest,
+			source_owner,scope,expires_at,at,reason)
+		SELECT gen_random_uuid(),id,created_by,1,'fixture',repeat('a',64),'fixture','{}',now()+interval '1 day',now(),state
+			FROM cases CROSS JOIN (VALUES ('pending'), ('approved')) AS fixture(state);
+		INSERT INTO jobs(id,case_id,kind,payload) SELECT gen_random_uuid(),id,'reach.collect','{}' FROM cases;
+		INSERT INTO reach_decisions(id,request_id,kind,actor_id,approver_revision,at,collection_id,job_id,binding)
+		SELECT gen_random_uuid(),q.id,'approved',o.id,1,now(),gen_random_uuid(),j.id,decode(repeat('00',32),'hex')
+			FROM reach_requests q, operators o, jobs j WHERE q.reason='approved' AND o.name='approver';`)
+	if valuePG17(t, db, "SELECT count(*)::text FROM reach_requests WHERE reach_request_current(id)") != "2" {
+		t.Fatal("fixture must have two current requests")
+	}
+	return item
+}
+
+// Run with -tags restorepg17 inside a disposable PG17 cluster initialized with
+// POSTGRES_DB=postgres, POSTGRES_USER=fartex and local socket trust.
+func TestRestorePG17(t *testing.T) {
+	if version, err := ledger.LatestSchemaVersion(); err != nil || version != restoreSchemaVersion {
+		t.Fatalf("restore schema %d does not match ledger version %d (%v)", restoreSchemaVersion, version, err)
+	}
+	if os.Getenv("FARTEX_RESTORE_PG17") != "1" {
+		t.Skip("requires a disposable PostgreSQL 17 cluster")
+	}
+	if os.Getenv("PGHOST") != "/var/run/postgresql" || os.Getenv("PGUSER") != "fartex" {
+		t.Fatal("expected local disposable cluster")
+	}
+	admin := openPG17(t, "postgres")
+	if valuePG17(t, admin, `SELECT (current_setting('server_version_num')::int / 10000 = 17 AND
+		NOT EXISTS (SELECT FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'))::text`) != "true" {
+		t.Fatal("requires an empty disposable PostgreSQL 17 cluster")
+	}
+	for _, tc := range []struct{ name, change string }{
+		{"altered", `CREATE OR REPLACE FUNCTION cancel_restored_approvals() RETURNS bigint LANGUAGE sql AS $$SELECT 0::bigint$$;
+			CREATE OR REPLACE FUNCTION custody_json(v jsonb) RETURNS text LANGUAGE sql AS $$SELECT 'changed'::text$$;
+			DROP TRIGGER reach_requests_immutable ON reach_requests;
+			DROP POLICY lake_legacy_scope ON findings;
+			REVOKE SELECT ON schema_migrations FROM fartex_api;
+			SELECT setval('case_ref_seq', 123456);
+			UPDATE schema_migrations SET applied_at='epoch'`},
+		{"newer", `INSERT INTO schema_migrations(version) SELECT max(version)+1 FROM schema_migrations`},
+		{"older", `DELETE FROM schema_migrations WHERE version=(SELECT max(version) FROM schema_migrations)`},
+		{"unknown", `UPDATE schema_migrations SET version=-1 WHERE version=2`},
+		{"extra", `CREATE TABLE extra_fixture(id integer); INSERT INTO extra_fixture VALUES (1)`},
+		{"orphan", `ALTER TABLE reach_cases DROP CONSTRAINT reach_cases_case_id_fkey;
+			INSERT INTO reach_cases VALUES (gen_random_uuid(),'fixture',1)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			execPG17(t, admin, "CREATE DATABASE fartex")
+			defer execPG17(t, admin, "DROP DATABASE fartex WITH (FORCE)")
+			if _, err := migratePG17(ctx); err != nil {
+				t.Fatal(err)
+			}
+			db := openPG17(t, "fartex")
+			fresh := catalogPG17(t, db)
+			item := seedPG17(t, db)
+			before, ok, err := db.Custody(ctx, item.ID)
+			if err != nil || !ok || len(before) != 2 || !evidence.Verify(item.SHA256, item.CaseID, before) {
+				t.Fatal("invalid source custody chain")
+			}
+			counts := countsPG17(t, db)
+			execPG17(t, db, tc.change)
+			if tc.name == "altered" {
+				modified := catalogPG17(t, db)
+				for _, name := range []string{"functions", "triggers", "policies", "relations"} {
+					if modified[name] == fresh[name] {
+						t.Fatalf("fixture did not change %s", name)
+					}
+				}
+			}
+			db.Close()
+
+			f := dataFixture(t)
+			engine := &pg17Engine{fakeEngine: f.engine}
+			f.app.runner = engine
+			file := filepath.Join(t.TempDir(), "copy.fxbak")
+			if f.run("backup", "--out", file) != 0 || engine.dumps != 1 {
+				t.Fatal("real ledger backup failed")
+			}
+			// Start with an unrelated, empty ledger. A refused backup must not
+			// leave any source data behind.
+			execPG17(t, admin, "DROP DATABASE fartex")
+			execPG17(t, admin, "CREATE DATABASE fartex")
+			if _, err := migratePG17(ctx); err != nil {
+				t.Fatal(err)
+			}
+			const databaseID = "SELECT oid::text FROM pg_database WHERE datname='fartex'"
+			targetID := valuePG17(t, admin, databaseID)
+			target := openPG17(t, "fartex")
+			emptyCounts := countsPG17(t, target)
+			target.Close()
+			if err := os.Remove(filepath.Join(f.home, secretsDirName, backupMACKeyFile)); err != nil {
+				t.Fatal("could not prepare legacy backup")
+			}
+			f.app.stdinTTY = func() bool { return true }
+			f.app.in = strings.NewReader("restore unauthenticated backup\n")
+			code := f.run("restore", file, "--yes", "--allow-unauthenticated")
+			if engine.restores == 0 || !strings.Contains(f.out.String(), "restore unauthenticated backup") {
+				t.Fatal("did not reach real unauthenticated restore")
+			}
+			got := openPG17(t, "fartex")
+			if valuePG17(t, got, "SELECT (to_regclass('public.extra_fixture') IS NULL)::text") != "true" {
+				t.Fatal("unexpected table restored")
+			}
+			if code != 0 {
+				if tc.name == "altered" {
+					t.Fatalf("altered archive should restore successfully (pg_restore calls=%d, migrated=%t)", engine.restores, engine.history != "")
+				}
+				if tc.name == "orphan" {
+					if !strings.Contains(f.out.String(), "ledger row load") || engine.history == "" ||
+						!reflect.DeepEqual(countsPG17(t, got), emptyCounts) || !reflect.DeepEqual(catalogPG17(t, got), fresh) {
+						t.Fatal("invalid foreign key did not roll back the entire load")
+					}
+					return
+				}
+				reason := "schema version"
+				if tc.name == "extra" {
+					reason = "outside the Fartex backup format"
+				}
+				if !strings.Contains(f.out.String(), reason) {
+					t.Fatalf("expected refusal for %s", reason)
+				}
+				if valuePG17(t, admin, databaseID) != targetID || !reflect.DeepEqual(countsPG17(t, got), emptyCounts) {
+					t.Fatal("target replaced or rows loaded despite refusal")
+				}
+				return
+			}
+			if tc.name != "altered" {
+				t.Fatal("unsupported migration history, additional table or orphaned rows accepted")
+			}
+			for name, actual := range catalogPG17(t, got) {
+				if actual != fresh[name] {
+					t.Errorf("restored %s differ from fresh migrations", name)
+				}
+			}
+			if valuePG17(t, got, historyPG17) != engine.history {
+				t.Error("restored migration rows differ from the fresh ledger-init history")
+			}
+			counts["case_events"] += 2
+			counts["audit_log"] += 2
+			counts["reach_restore_cancellations"] += 2
+			for table, n := range countsPG17(t, got) {
+				if counts[table] != n {
+					t.Errorf("restored %s has %d rows, want %d", table, n, counts[table])
+				}
+			}
+			if valuePG17(t, got, `SELECT string_agg(q.reason, ',' ORDER BY q.reason)
+				FROM reach_requests q JOIN reach_restore_cancellations c ON c.request_id=q.id
+				LEFT JOIN reach_decisions d ON d.request_id=q.id LEFT JOIN jobs j ON j.id=d.job_id
+				WHERE NOT reach_request_current(q.id) AND (d.id IS NULL OR (d.kind='approved' AND j.status='failed'))`) != "approved,pending" {
+				t.Error("pending and approved requests were not both cancelled")
+			}
+			if valuePG17(t, got, "SELECT nextval('case_ref_seq')::text") != "43" {
+				t.Error("case reference sequence did not resume from the restored reference")
+			}
+			for _, table := range []string{"audit_log", "case_events", "custody_events", "finding_occurrences", "brokered_checkpoints"} {
+				sql := "SELECT (nextval(pg_get_serial_sequence('" + table + "', 'id')) = coalesce(max(id), 0) + 1)::text FROM " + table
+				if valuePG17(t, got, sql) != "true" {
+					t.Errorf("sequence did not resume after the last %s ID", table)
+				}
+			}
+			after, valid, err := got.Custody(ctx, item.ID)
+			if err != nil || !valid || !evidence.Verify(item.SHA256, item.CaseID, after) || !reflect.DeepEqual(before, after) {
+				t.Error("restored custody chain changed or failed verification")
+			}
+		})
+	}
+}

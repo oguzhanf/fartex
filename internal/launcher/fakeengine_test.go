@@ -59,9 +59,11 @@ type fakeEngine struct {
 	evidence   map[string]string
 	collected  map[string]string
 	restricted map[string]string
-	// failRestore makes pg_restore fail.
-	failRestore bool
-	dumpListing string
+	// The offline archive listing and text extraction can be varied independently.
+	failRestore   bool
+	dumpListing   string
+	dumpRows      string
+	restoreScript []byte
 	// runningVersion is the version that the last "up" started. migrateOn is a
 	// version whose first start changes the database. unhealthyVersion never
 	// becomes healthy.
@@ -391,6 +393,15 @@ func (e *fakeEngine) compose(name string, args []string) (string, string, int, e
 	case "logs":
 		return "service log line\n", "", 0, nil
 	case "exec":
+		if hasSeq(args, []string{"-c", restoreColumnsQuery}) {
+			var catalog strings.Builder
+			for _, line := range strings.Split(fakeDumpRows(""), "\n") {
+				if strings.HasPrefix(line, "COPY ") {
+					catalog.WriteString(line + "\n")
+				}
+			}
+			return catalog.String(), "", 0, nil
+		}
 		return testToken + "\n", "", 0, nil
 	}
 	return fail("unexpected compose " + strings.Join(args, " "))

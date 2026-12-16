@@ -494,11 +494,16 @@ func (u *updateRun) rollbackAll(ctx context.Context) bool {
 		}
 		defer os.RemoveAll(work)
 		parts := filepath.Join(work, "parts")
-		if meta, err := readBackup(marker.Backup, parts); err != nil || !verifyBackupMAC(home, meta, "") {
+		meta, err := readBackup(marker.Backup, parts)
+		if err != nil || !verifyBackupMAC(home, meta, "") {
 			fmt.Fprintf(l.out, "The backup could not be read: %v\n", err)
 			return false
 		}
-		if err := l.restoreData(ctx, home, inst, parts, true, false); err != nil {
+		if meta.Version != strings.TrimPrefix(inst.state.Images.API, apiImage) {
+			fmt.Fprintln(l.out, "The rollback backup is from a different Fartex version. Restore requires the same version.")
+			return false
+		}
+		if err := l.restoreData(ctx, home, inst, parts, true); err != nil {
 			fmt.Fprintf(l.out, "The old version could not be started again: %s\n", redact(err.Error(), inst.secrets()...))
 			return false
 		}

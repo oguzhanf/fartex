@@ -62,17 +62,28 @@ func (e *fakeEngine) RunStream(_ context.Context, stdin io.Reader, stdout io.Wri
 				_, _ = io.WriteString(stdout, list)
 				return "", 0, nil
 			}
-			if e.failRestore {
-				return fail("pg_restore: error: could not execute query")
-			}
 			text, ok := strings.CutPrefix(string(data), "DUMP:")
-			if !ok {
+			if !ok || !hasSeq(tail, []string{"--data-only"}) || !hasSeq(tail, []string{"--file=-"}) {
 				return fail("pg_restore: error: input file does not appear to be a valid archive")
 			}
-			e.db = text
+			rows := e.dumpRows
+			if rows == "" {
+				rows = fakeDumpRows(text)
+			}
+			_, _ = io.WriteString(stdout, rows)
 			return "", 0, nil
 		case hasSeq(tail, []string{"psql"}):
-			e.db = ""
+			// The extraction and load commands stream concurrently.
+			e.mu.Unlock()
+			script, err := io.ReadAll(stdin)
+			e.mu.Lock()
+			e.restoreScript = script
+			_, rest, found := strings.Cut(string(script), "COPY public.ledger_meta (key, value) FROM stdin;\nfixture\t")
+			value, _, end := strings.Cut(rest, "\n\\.\n")
+			if err != nil || e.failRestore || !found || !end || !strings.HasSuffix(string(script), "COMMIT;\n") {
+				return fail("database load failed")
+			}
+			e.db = value
 			return "", 0, nil
 		}
 	}

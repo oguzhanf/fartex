@@ -351,3 +351,18 @@ Separately resolve the five M1e not-run categories with receipts for macOS with 
 ### As built 2026-12-16 — S4 coverage
 
 `TestM8S4RegisterMatchesInventory` checks the seven [recorded licence decisions](../decisions/2026-12-16-owner-decisions.md) against the exact name, version, licence and licence-file or image digest. It still checks the 34 unique rows and Node build digest. The schema 1 generator continues to require `clear`. Owner acceptance alone does not change release eligibility. The test caught changes to the classification and image digest. No release or signing operation was exercised.
+
+### As built 2026-12-16 — database restore
+
+The launcher uses the same row loader for authenticated restores, the typed `--allow-unauthenticated` override and database rollback during an update. The backup format stays unchanged. Before replacing the database, the launcher checks the archive against the release table list and requires the complete migration history through 0045. It refuses extra tables and older, newer or unknown histories. Restore already requires the same Fartex release. An older schema can have different columns and data transformations, so recover it on the matching release and then update.
+
+The launcher creates a fresh database and runs the release's `ledger-init`. It uses `pg_restore` as an offline reader. The archive contributes no executable SQL or migration records. The launcher supplies the load statements, derives sequence positions from restored rows and runs the shipped approval cancellation before services restart. The database tests do not establish recovery of a running Kit.
+
+The loader reads the archive twice, first for validation and then for loading. It bounds memory by refusing individual ledger COPY lines of 128 MiB or more during preflight. The limit applies to the encoded text row, including escapes. Evidence and lake files use separate streams.
+
+### Cross-host verification of non-secret backups — provisional, awaiting owner
+
+The backup tag uses a key local to the source installation. A destination without that key cannot verify the tag. Loading rows into a shipped schema does not authenticate those rows. No change to the tag or backup format is implemented here.
+
+Options for a future decision include transferring the existing verification key through a separate protected recovery channel (compatible with existing tags, but recipients can also create tags), or signing a manifest that covers the entire backup with a dedicated source key and independently pinning its public key at the destination (verification without signing authority, with key rotation and legacy recovery still to design). A third option is to keep the explicit unauthenticated override and require operators to compare a digest supplied through an independently authenticated channel. A digest delivered alongside the archive alone provides no assurance of origin.
+

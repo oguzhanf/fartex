@@ -142,7 +142,7 @@ func TestRestoreRoundTripIntoTheSameVersion(t *testing.T) {
 	restored, initialized, started := -1, -1, -1
 	for i, call := range f.engine.calls[before:] {
 		switch {
-		case hasSeq(call, []string{"pg_restore", "-U"}):
+		case hasSeq(call, []string{"psql", "-X"}) && !hasSeq(call, []string{"-c"}):
 			restored = i
 		case hasSeq(call, []string{"run", "--rm", "--no-deps", "ledger-init"}):
 			initialized = i
@@ -150,8 +150,8 @@ func TestRestoreRoundTripIntoTheSameVersion(t *testing.T) {
 			started = i
 		}
 	}
-	if restored < 0 || initialized <= restored || started <= initialized {
-		t.Fatalf("expected restore, approval cancellation, then startup, got %d, %d, %d", restored, initialized, started)
+	if initialized < 0 || restored <= initialized || started <= restored {
+		t.Fatalf("expected shipped migrations, row load and approval cancellation, then startup, got %d, %d, %d", initialized, restored, started)
 	}
 	entries, _ := os.ReadDir(filepath.Join(f.home, "backups"))
 	found := false
@@ -201,7 +201,7 @@ func TestRestoreRefusesAnotherVersion(t *testing.T) {
 	}
 }
 
-func TestRestoreStopsWhenApprovalCancellationFails(t *testing.T) {
+func TestRestoreStopsWhenLedgerInitializationFails(t *testing.T) {
 	f := dataFixture(t)
 	out := filepath.Join(t.TempDir(), "b.fxbak")
 	if f.run("backup", "--out", out) != 0 {
@@ -216,6 +216,25 @@ func TestRestoreStopsWhenApprovalCancellationFails(t *testing.T) {
 	before := len(f.engine.calls)
 	if f.run("restore", out, "--yes") != 1 || !strings.Contains(f.out.String(), "fixture initialization failed") {
 		t.Fatal(f.out)
+	}
+	for _, call := range f.engine.calls[before:] {
+		if strings.Join(composeTail(call), " ") == "up -d" {
+			t.Fatal("services started despite failed ledger initialization")
+		}
+	}
+}
+
+func TestRestoreStopsWhenApprovalCancellationFails(t *testing.T) {
+	f := dataFixture(t)
+	out := filepath.Join(t.TempDir(), "b.fxbak")
+	if f.run("backup", "--out", out) != 0 {
+		t.Fatal(f.out)
+	}
+	f.engine.failRestore = true
+	before := len(f.engine.calls)
+	if f.run("restore", out, "--yes") != 1 || !strings.Contains(f.out.String(), "approval cancellation failed") ||
+		!strings.Contains(string(f.engine.restoreScript), "SELECT public.cancel_restored_approvals()") {
+		t.Fatal("the owner transaction must run cancellation and propagate its failure")
 	}
 	for _, call := range f.engine.calls[before:] {
 		if strings.Join(composeTail(call), " ") == "up -d" {
@@ -252,11 +271,7 @@ func TestRestoreWithoutConfirmationAndWithoutTerminalRefuses(t *testing.T) {
 	}
 }
 
-// The service accounts get their rights from GRANT statements. A dump that
-// leaves them out gives a database that the api cannot read, and the migration
-// step does not repeat them (it sees the migrations as applied). Found by the
-// real-engine lane.
-func TestBackupAndRestoreKeepTheGrantsOfTheServiceAccounts(t *testing.T) {
+func TestRestoreUsesShippedGrantsAndNeverConnectsPgRestore(t *testing.T) {
 	f := dataFixture(t)
 	out := filepath.Join(t.TempDir(), "b.fxbak")
 	if code := f.run("backup", "--out", out); code != 0 {
@@ -267,17 +282,25 @@ func TestBackupAndRestoreKeepTheGrantsOfTheServiceAccounts(t *testing.T) {
 	}
 	f.engine.mu.Lock()
 	defer f.engine.mu.Unlock()
-	seen := 0
+	var sawDump, sawExtraction, sawMigrations bool
 	for _, call := range f.engine.calls {
-		line := strings.Join(call, " ")
-		if strings.Contains(line, "pg_dump") || strings.Contains(line, "pg_restore") {
-			seen++
-			if strings.Contains(line, "--no-privileges") {
-				t.Errorf("privileges are left out: %s", line)
+		switch {
+		case hasSeq(call, []string{"pg_dump"}):
+			sawDump = true
+		case hasSeq(call, []string{"run", "--rm", "--no-deps", "ledger-init"}):
+			sawMigrations = true
+		case hasSeq(call, []string{"pg_restore"}):
+			if hasSeq(call, []string{"--list"}) {
+				continue
 			}
+			if !hasSeq(call, []string{"--data-only"}) || !hasSeq(call, []string{"--file=-"}) ||
+				!hasSeq(call, []string{"--no-privileges"}) || hasSeq(call, []string{"-d"}) {
+				t.Fatal("pg_restore was allowed to apply the archive or its privileges")
+			}
+			sawExtraction = true
 		}
 	}
-	if seen < 2 {
-		t.Fatalf("saw only %d dump or restore calls", seen)
+	if !sawDump || !sawExtraction || !sawMigrations {
+		t.Fatal("missing dump, row extraction or shipped migrations")
 	}
 }
