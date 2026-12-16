@@ -262,7 +262,8 @@ func TestFreshAndUpgradedLedgersGiveTheRolesTheSameRights(t *testing.T) {
 
 	// The investigator works on the old data after the upgrade.
 	roles := ledgertest.RolesFor(t, old)
-	summary, err := roles.Agents.AgentCaseSummary(ctx, "22222222-2222-4222-8222-222222222222")
+	run := claimRun(t, &agentWorld{roles: roles}, "22222222-2222-4222-8222-222222222222")
+	summary, err := roles.Agents.AgentCaseSummary(ledger.WithLegacyRun(ctx, run.ID), run.CaseID)
 	if err != nil || summary.Ref != "C-0001" || summary.Findings != 1 {
 		t.Fatalf("summary of the old case = %+v %v", summary, err)
 	}

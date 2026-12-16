@@ -19,6 +19,7 @@ import (
 	"github.com/oguzhanf/fartex/internal/gateway"
 	"github.com/oguzhanf/fartex/internal/gateway/openaicompat"
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
 )
 
 type modelFixtureGate struct{}
@@ -160,7 +161,7 @@ func TestModelFixture(t *testing.T) {
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
 	client := agents.NewGatewayClient(srv.URL, key)
-	worker := open("fartex_agents")
+	worker := ledgertest.OpenScopedWorker(t, db)
 	runner := agents.Runner{Store: gw, FixtureTree: &agents.FixtureTree{
 		Ledger: worker, Lead: lease, Turn: client.FixtureScopedTurn(worker, ref, 5*time.Second),
 	}}

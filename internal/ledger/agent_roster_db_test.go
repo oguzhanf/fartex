@@ -20,7 +20,7 @@ func TestM5RosterLedgerFence(t *testing.T) {
 	if err != nil || old.Objective != "triage" || old.Provider != "" || old.Revision == "" {
 		t.Fatal("unserved lead", old, err)
 	}
-	child, _, err := roles.Agents.SpawnAgentRun(ctx, lead, spawn)
+	child, _, err := roles.Scoped.SpawnAgentRun(ctx, lead, spawn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestM5RosterLedgerFence(t *testing.T) {
 	if _, _, err := f.db.AgentLease(ctx, lead.RunID, lead.Generation); err == nil {
 		t.Fatal("old lease usable")
 	}
-	if _, _, err := roles.Agents.ClaimAgentChild(ctx, lead, child.ID); err == nil {
+	if _, _, err := roles.Scoped.ClaimAgentChild(ctx, lead, child.ID); err == nil {
 		t.Fatal("old child claimable")
 	}
 	rows, _, err = api.AgentRosterPage(ledger.WithAgentRosterActor(ctx, f.actor), f.caseID, nil, 10)
@@ -135,7 +135,7 @@ func TestM5RosterLedgerBudgetAndRevocation(t *testing.T) {
 func TestM5RosterLedgerChild(t *testing.T) {
 	ctx := t.Context()
 	f, roles, lead, spawn := treeFixture(t)
-	child, _, err := roles.Agents.SpawnAgentRun(ctx, lead, spawn)
+	child, _, err := roles.Scoped.SpawnAgentRun(ctx, lead, spawn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,14 +148,14 @@ func TestM5RosterLedgerChild(t *testing.T) {
 	if err != nil || next.ID == child.ID {
 		t.Fatal(next, err)
 	}
-	retry, created, err := roles.Agents.SpawnAgentRun(ctx, lead, spawn)
+	retry, created, err := roles.Scoped.SpawnAgentRun(ctx, lead, spawn)
 	if err != nil || created || retry.ID != next.ID {
 		t.Fatal("retry resolved to stale child", retry, err)
 	}
-	if _, _, err := roles.Agents.ClaimAgentChild(ctx, lead, child.ID); err == nil {
+	if _, _, err := roles.Scoped.ClaimAgentChild(ctx, lead, child.ID); err == nil {
 		t.Fatal("old child claimable")
 	}
-	lease, _, err := roles.Agents.ClaimAgentChild(ctx, lead, next.ID)
+	lease, _, err := roles.Scoped.ClaimAgentChild(ctx, lead, next.ID)
 	if err != nil || lease.ParentID != lead.RunID || !lease.Deadline.Equal(row.Deadline) {
 		t.Fatal(lease, err)
 	}

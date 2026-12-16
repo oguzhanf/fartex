@@ -9,13 +9,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The reads of the investigator. Each one takes the id of the case, and each query
-// filters on it in SQL. The case id comes from the run, never from the model. An id
-// of another case gives the same answer as an id that does not exist.
-//
-// They name their columns: the investigator role may read only some columns of
-// some tables (migration 0010_agents.sql), and the existing readers of the case
-// screen name columns that it may not read.
+// WithLegacyRun binds the read to a run, independently of the case and cursor
+// parameters. SQL derives the permitted case from the current run row. No
+// connection-local state is shared between concurrent or pooled requests.
+func WithLegacyRun(ctx context.Context, runID string) context.Context {
+	return context.WithValue(ctx, legacyRunKey{}, runID)
+}
+
+type legacyRunKey struct{}
+
+func legacyRunID(ctx context.Context) string {
+	id, _ := ctx.Value(legacyRunKey{}).(string)
+	if !ValidID(id) {
+		return nilUUID
+	}
+	return id
+}
 
 const nilUUID = "00000000-0000-0000-0000-000000000000"
 
@@ -49,8 +58,8 @@ func (db *DB) AgentCaseSummary(ctx context.Context, caseID string) (AgentCaseSum
 	err := pgx.BeginTxFunc(ctx, db.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		s = AgentCaseSummary{FindingsBySeverity: map[string]int{}, Entities: map[string]int{}, CollectionsByState: map[string]int{}, AnalysisByState: map[string]int{}}
 		err := tx.QueryRow(ctx, `SELECT id::text, ref, title, status, created_at, model_restricted, projection_epoch,
-			CASE WHEN model_restricted THEN 0 ELSE COALESCE((SELECT max(id) FROM case_events WHERE case_id = $1), 0) END
-			FROM agent_model_cases WHERE id = $1`, caseID).
+			CASE WHEN model_restricted THEN 0 ELSE COALESCE((SELECT max(id) FROM legacy_events($1) WHERE case_id = $2), 0) END
+			FROM legacy_cases($1) WHERE id = $2`, legacyRunID(ctx), caseID).
 			Scan(&s.ID, &s.Ref, &s.Title, &s.Status, &s.CreatedAt, &s.ModelRestricted, &s.ProjectionEpoch, &s.GraphVersion)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -64,13 +73,13 @@ func (db *DB) AgentCaseSummary(ctx context.Context, caseID string) (AgentCaseSum
 			into  map[string]int
 			total *int
 		}{
-			{`SELECT COALESCE(severity, 'unrated'), count(*) FROM agent_model_findings WHERE case_id = $1 GROUP BY 1`, s.FindingsBySeverity, &s.Findings},
-			{`SELECT kind, count(*) FROM agent_model_entities WHERE case_id = $1 GROUP BY 1`, s.Entities, nil},
-			{`SELECT status, count(*) FROM agent_model_collections WHERE case_id = $1 GROUP BY 1`, s.CollectionsByState, &s.Collections},
-			{`SELECT status, count(*) FROM agent_model_analyses WHERE case_id = $1 GROUP BY 1`, s.AnalysisByState, nil},
+			{`SELECT COALESCE(severity, 'unrated'), count(*) FROM legacy_findings($1) WHERE case_id = $2 GROUP BY 1`, s.FindingsBySeverity, &s.Findings},
+			{`SELECT kind, count(*) FROM legacy_entities($1) WHERE case_id = $2 GROUP BY 1`, s.Entities, nil},
+			{`SELECT status, count(*) FROM legacy_collections($1) WHERE case_id = $2 GROUP BY 1`, s.CollectionsByState, &s.Collections},
+			{`SELECT status, count(*) FROM legacy_analyses($1) WHERE case_id = $2 GROUP BY 1`, s.AnalysisByState, nil},
 		}
 		for _, g := range groups {
-			rows, err := tx.Query(ctx, g.query, caseID)
+			rows, err := tx.Query(ctx, g.query, legacyRunID(ctx), caseID)
 			if err != nil {
 				return err
 			}
@@ -91,7 +100,7 @@ func (db *DB) AgentCaseSummary(ctx context.Context, caseID string) (AgentCaseSum
 				return err
 			}
 		}
-		return tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE event_log) FROM agent_model_evidence WHERE case_id = $1`, caseID).
+		return tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE event_log) FROM legacy_evidence($1) WHERE case_id = $2`, legacyRunID(ctx), caseID).
 			Scan(&s.Evidence, &s.EvidenceEventLogs)
 	})
 	return s, err
@@ -104,7 +113,7 @@ func (db *DB) AgentProjectionEpoch(ctx context.Context, caseID string) (string, 
 		return "", ErrNotFound
 	}
 	var epoch string
-	err := db.QueryRow(ctx, `SELECT projection_epoch FROM agent_model_cases WHERE id=$1`, caseID).Scan(&epoch)
+	err := db.QueryRow(ctx, `SELECT projection_epoch FROM legacy_cases($1) WHERE id=$2`, legacyRunID(ctx), caseID).Scan(&epoch)
 	return epoch, err
 }
 
@@ -114,9 +123,9 @@ func (db *DB) AgentCaseChanged(ctx context.Context, caseID string, since int64) 
 	var changed bool
 	var newest int64
 	err := db.QueryRow(ctx, `SELECT NOT model_restricted AND EXISTS
-		(SELECT 1 FROM case_events WHERE case_id = $1 AND id > $2 AND type NOT LIKE 'agent.%'),
-		CASE WHEN model_restricted THEN 0 ELSE COALESCE((SELECT max(id) FROM case_events WHERE case_id = $1), 0) END
-		FROM agent_model_cases WHERE id=$1`, caseID, since).Scan(&changed, &newest)
+		(SELECT 1 FROM legacy_events($1) WHERE case_id = $2 AND id > $3 AND changed),
+		CASE WHEN model_restricted THEN 0 ELSE COALESCE((SELECT max(id) FROM legacy_events($1) WHERE case_id = $2), 0) END
+		FROM legacy_cases($1) WHERE id=$2`, legacyRunID(ctx), caseID, since).Scan(&changed, &newest)
 	return changed, newest, err
 }
 
@@ -147,7 +156,7 @@ const agentFindingColumns = `f.id::text, f.ref, f.kind, f.title, f.rule_id, f.se
 	f.tactics, f.techniques, h.id::text, h.display, f.evidence_id::text, f.first_seen, f.last_seen,
 	f.occurrence_count, f.host_mismatch, f.created_at`
 
-const agentFindingFrom = ` FROM agent_model_findings f LEFT JOIN agent_model_entities h ON h.id = f.host_entity_id AND h.case_id = f.case_id`
+const agentFindingFrom = ` FROM legacy_findings($1) f LEFT JOIN legacy_entities($1) h ON h.id = f.host_entity_id AND h.case_id = f.case_id`
 
 func scanAgentFinding(row pgx.Row) (AgentFinding, error) {
 	var f AgentFinding
@@ -181,8 +190,8 @@ func (db *DB) AgentFindings(ctx context.Context, caseID string, q AgentFindingsQ
 	default:
 		return nil, false, errors.New("the severity is not one of info, low, medium, high, critical")
 	}
-	args := sqlArgs{caseID}
-	where := ` WHERE f.case_id = $1`
+	args := sqlArgs{legacyRunID(ctx), caseID}
+	where := ` WHERE f.case_id = $2`
 	if q.Severity != "" {
 		where += ` AND f.severity = ` + args.add(q.Severity)
 	}
@@ -191,7 +200,7 @@ func (db *DB) AgentFindings(ctx context.Context, caseID string, q AgentFindingsQ
 			return nil, false, ErrBadCursor
 		}
 		var at time.Time
-		err := db.QueryRow(ctx, `SELECT created_at FROM agent_model_findings WHERE id = $1 AND case_id = $2`, q.After, caseID).Scan(&at)
+		err := db.QueryRow(ctx, `SELECT created_at FROM legacy_findings($1) WHERE id = $2 AND case_id = $3`, legacyRunID(ctx), q.After, caseID).Scan(&at)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, ErrBadCursor
 		}
@@ -250,7 +259,7 @@ func (db *DB) AgentFinding(ctx context.Context, caseID, id string) (AgentFinding
 	}
 	var d AgentFindingDetail
 	err := pgx.BeginTxFunc(ctx, db.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		f, err := scanAgentFinding(tx.QueryRow(ctx, `SELECT `+agentFindingColumns+agentFindingFrom+` WHERE f.case_id = $1 AND f.id = $2`, caseID, id))
+		f, err := scanAgentFinding(tx.QueryRow(ctx, `SELECT `+agentFindingColumns+agentFindingFrom+` WHERE f.case_id = $2 AND f.id = $3`, legacyRunID(ctx), caseID, id))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -258,8 +267,8 @@ func (db *DB) AgentFinding(ctx context.Context, caseID, id string) (AgentFinding
 			return err
 		}
 		d = AgentFindingDetail{AgentFinding: f, Evidence: []string{}, Entities: []AgentFindingEntity{}}
-		rows, err := tx.Query(ctx, `SELECT fe.evidence_id::text FROM finding_evidence fe JOIN agent_model_evidence e ON e.id = fe.evidence_id
-			WHERE fe.finding_id = $1 AND e.case_id = $2 ORDER BY fe.evidence_id::text LIMIT 100`, id, caseID)
+		rows, err := tx.Query(ctx, `SELECT fe.evidence_id::text FROM legacy_finding_evidence($1) fe JOIN legacy_evidence($1) e ON e.id = fe.evidence_id
+			WHERE fe.finding_id = $2 AND e.case_id = $3 ORDER BY fe.evidence_id::text LIMIT 100`, legacyRunID(ctx), id, caseID)
 		if err != nil {
 			return err
 		}
@@ -276,9 +285,9 @@ func (db *DB) AgentFinding(ctx context.Context, caseID, id string) (AgentFinding
 			return err
 		}
 		rows, err = tx.Query(ctx, `SELECT en.id::text, en.kind, en.display, CASE WHEN c.model_restricted THEN '' ELSE fe.role END
-			FROM finding_entities fe JOIN agent_model_entities en ON en.id = fe.entity_id
-			JOIN agent_model_cases c ON c.id=en.case_id WHERE fe.finding_id = $1 AND en.case_id = $2
-			ORDER BY en.kind, en.display, en.id LIMIT $3`, id, caseID, maxFindingEntities)
+			FROM legacy_finding_entities($1) fe JOIN legacy_entities($1) en ON en.id = fe.entity_id
+			JOIN legacy_cases($1) c ON c.id=en.case_id WHERE fe.finding_id = $2 AND en.case_id = $3
+			ORDER BY en.kind, en.display, en.id LIMIT $4`, legacyRunID(ctx), id, caseID, maxFindingEntities)
 		if err != nil {
 			return err
 		}
@@ -313,7 +322,7 @@ type AgentOccurrence struct {
 const agentOccurrenceColumns = `o.id, o.finding_id::text, f.ref, o.evidence_id::text, o.channel, o.event_id, o.record_id::text,
 	o.happened_at, o.time_as_claimed, o.fields`
 
-const agentOccurrenceFrom = ` FROM agent_model_occurrences o JOIN agent_model_findings f ON f.id = o.finding_id AND f.case_id = o.case_id`
+const agentOccurrenceFrom = ` FROM legacy_occurrences($1) o JOIN legacy_findings($1) f ON f.id = o.finding_id AND f.case_id = o.case_id`
 
 func scanAgentOccurrence(row pgx.Row) (AgentOccurrence, error) {
 	var o AgentOccurrence
@@ -364,15 +373,15 @@ func (db *DB) AgentOccurrences(ctx context.Context, caseID, findingID string, af
 		return nil, false, ErrNotFound
 	}
 	var exists bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_model_findings WHERE id = $1 AND case_id = $2)`, findingID, caseID).Scan(&exists); err != nil {
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM legacy_findings($1) WHERE id = $2 AND case_id = $3)`, legacyRunID(ctx), findingID, caseID).Scan(&exists); err != nil {
 		return nil, false, err
 	}
 	if !exists {
 		return nil, false, ErrNotFound
 	}
 	if after > 0 {
-		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_model_occurrences WHERE id=$1 AND case_id=$2 AND finding_id=$3)`,
-			after, caseID, findingID).Scan(&exists); err != nil {
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM legacy_occurrences($1) WHERE id=$2 AND case_id=$3 AND finding_id=$4)`,
+			legacyRunID(ctx), after, caseID, findingID).Scan(&exists); err != nil {
 			return nil, false, err
 		}
 		if !exists {
@@ -380,7 +389,7 @@ func (db *DB) AgentOccurrences(ctx context.Context, caseID, findingID string, af
 		}
 	}
 	return db.collectOccurrences(ctx, `SELECT `+agentOccurrenceColumns+agentOccurrenceFrom+
-		` WHERE o.case_id = $1 AND o.finding_id = $2 AND o.id > $3 ORDER BY o.id LIMIT $4`, []any{caseID, findingID, after, limit + 1}, limit)
+		` WHERE o.case_id = $2 AND o.finding_id = $3 AND o.id > $4 ORDER BY o.id LIMIT $5`, []any{legacyRunID(ctx), caseID, findingID, after, limit + 1}, limit)
 }
 
 // AgentTimelineQuery pages the events of a case in time order. After is the id of
@@ -395,8 +404,8 @@ type AgentTimelineQuery struct {
 // AgentTimeline returns a page of the kept events of the whole case in time order.
 func (db *DB) AgentTimeline(ctx context.Context, caseID string, q AgentTimelineQuery) ([]AgentOccurrence, bool, error) {
 	limit := clampPage(q.Limit)
-	args := sqlArgs{caseID}
-	where := ` WHERE o.case_id = $1`
+	args := sqlArgs{legacyRunID(ctx), caseID}
+	where := ` WHERE o.case_id = $2`
 	if q.Since != nil {
 		where += ` AND o.happened_at >= ` + args.add(q.Since.UTC())
 	}
@@ -405,7 +414,7 @@ func (db *DB) AgentTimeline(ctx context.Context, caseID string, q AgentTimelineQ
 	}
 	if q.After > 0 {
 		var at *time.Time
-		err := db.QueryRow(ctx, `SELECT happened_at FROM agent_model_occurrences WHERE id = $1 AND case_id = $2`, q.After, caseID).Scan(&at)
+		err := db.QueryRow(ctx, `SELECT happened_at FROM legacy_occurrences($1) WHERE id = $2 AND case_id = $3`, legacyRunID(ctx), q.After, caseID).Scan(&at)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, ErrBadCursor
 		}
@@ -446,10 +455,10 @@ func (db *DB) AgentEntity(ctx context.Context, caseID, id string) (AgentEntity, 
 	var e AgentEntity
 	var attrs []byte
 	err := db.QueryRow(ctx, `SELECT en.id::text, en.kind, en.display, en.attrs, en.first_seen, en.last_seen,
-		(SELECT count(*) FROM agent_model_findings f WHERE f.case_id=en.case_id AND (f.host_entity_id=en.id OR EXISTS
-		    (SELECT 1 FROM finding_entities fe WHERE fe.finding_id=f.id AND fe.entity_id=en.id))),
-		(SELECT count(*) FROM agent_model_edges WHERE case_id = en.case_id AND (src_entity_id = en.id OR dst_entity_id = en.id))
-		FROM agent_model_entities en WHERE en.id = $1 AND en.case_id = $2`, id, caseID).
+		(SELECT count(*) FROM legacy_findings($1) f WHERE f.case_id=en.case_id AND (f.host_entity_id=en.id OR EXISTS
+		    (SELECT 1 FROM legacy_finding_entities($1) fe WHERE fe.finding_id=f.id AND fe.entity_id=en.id))),
+		(SELECT count(*) FROM legacy_edges($1) WHERE case_id = en.case_id AND (src_entity_id = en.id OR dst_entity_id = en.id))
+		FROM legacy_entities($1) en WHERE en.id = $2 AND en.case_id = $3`, legacyRunID(ctx), id, caseID).
 		Scan(&e.ID, &e.Kind, &e.Display, &attrs, &e.FirstSeen, &e.LastSeen, &e.Findings, &e.Neighbours)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentEntity{}, ErrNotFound
@@ -489,7 +498,7 @@ func (db *DB) AgentNeighbours(ctx context.Context, caseID, entityID, after strin
 		return nil, false, ErrNotFound
 	}
 	var exists bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_model_entities WHERE id = $1 AND case_id = $2)`, entityID, caseID).Scan(&exists); err != nil {
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM legacy_entities($1) WHERE id = $2 AND case_id = $3)`, legacyRunID(ctx), entityID, caseID).Scan(&exists); err != nil {
 		return nil, false, err
 	}
 	if !exists {
@@ -501,11 +510,11 @@ func (db *DB) AgentNeighbours(ctx context.Context, caseID, entityID, after strin
 	if !ValidID(after) {
 		return nil, false, ErrBadCursor
 	}
-	rows, err := db.Query(ctx, `SELECT e.id::text, (e.src_entity_id = $2), e.kind, e.certainty, e.count, e.first_seen, e.last_seen,
+	rows, err := db.Query(ctx, `SELECT e.id::text, (e.src_entity_id = $3), e.kind, e.certainty, e.count, e.first_seen, e.last_seen,
 		o.id::text, o.kind, o.display
-		FROM agent_model_edges e JOIN agent_model_entities o ON o.id = CASE WHEN e.src_entity_id = $2 THEN e.dst_entity_id ELSE e.src_entity_id END AND o.case_id = $1
-		WHERE e.case_id = $1 AND (e.src_entity_id = $2 OR e.dst_entity_id = $2) AND e.id > $3::uuid
-		ORDER BY e.id LIMIT $4`, caseID, entityID, after, limit+1)
+		FROM legacy_edges($1) e JOIN legacy_entities($1) o ON o.id = CASE WHEN e.src_entity_id = $3 THEN e.dst_entity_id ELSE e.src_entity_id END AND o.case_id = $2
+		WHERE e.case_id = $2 AND (e.src_entity_id = $3 OR e.dst_entity_id = $3) AND e.id > $4::uuid
+		ORDER BY e.id LIMIT $5`, legacyRunID(ctx), caseID, entityID, after, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -551,16 +560,16 @@ type AgentEvidence struct {
 // AgentEvidenceList returns a page of the evidence of a case, oldest first.
 func (db *DB) AgentEvidenceList(ctx context.Context, caseID, after string, limit int) ([]AgentEvidence, bool, error) {
 	limit = clampPage(limit)
-	args := sqlArgs{caseID}
-	where := ` WHERE case_id = $1`
+	args := sqlArgs{legacyRunID(ctx), caseID}
+	where := ` WHERE case_id = $2`
 	if after != "" {
-		at, err := db.cursorTime(ctx, `SELECT added_at FROM agent_model_evidence WHERE id = $1 AND case_id = $2`, after, caseID)
+		at, err := db.cursorTime(ctx, `SELECT added_at FROM legacy_evidence($1) WHERE id = $2 AND case_id = $3`, after, caseID)
 		if err != nil {
 			return nil, false, err
 		}
 		where += ` AND (added_at, id) > (` + args.add(at) + `, ` + args.add(after) + `::uuid)`
 	}
-	query := `SELECT id::text, sha256, size_bytes, kind, original_name, collected_at, added_at, event_log FROM agent_model_evidence` + where +
+	query := `SELECT id::text, sha256, size_bytes, kind, original_name, collected_at, added_at, event_log FROM legacy_evidence($1)` + where +
 		` ORDER BY added_at, id LIMIT ` + args.add(limit+1)
 	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
@@ -593,7 +602,7 @@ func (db *DB) cursorTime(ctx context.Context, query, id, caseID string) (time.Ti
 		return time.Time{}, ErrBadCursor
 	}
 	var at time.Time
-	err := db.QueryRow(ctx, query, id, caseID).Scan(&at)
+	err := db.QueryRow(ctx, query, legacyRunID(ctx), id, caseID).Scan(&at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return time.Time{}, ErrBadCursor
 	}
@@ -619,17 +628,17 @@ type AgentCollection struct {
 // AgentCollectionList returns a page of the collections of a case, oldest first.
 func (db *DB) AgentCollectionList(ctx context.Context, caseID, after string, limit int) ([]AgentCollection, bool, error) {
 	limit = clampPage(limit)
-	args := sqlArgs{caseID}
-	where := ` WHERE c.case_id = $1`
+	args := sqlArgs{legacyRunID(ctx), caseID}
+	where := ` WHERE c.case_id = $2`
 	if after != "" {
-		at, err := db.cursorTime(ctx, `SELECT requested_at FROM agent_model_collections WHERE id = $1 AND case_id = $2`, after, caseID)
+		at, err := db.cursorTime(ctx, `SELECT requested_at FROM legacy_collections($1) WHERE id = $2 AND case_id = $3`, after, caseID)
 		if err != nil {
 			return nil, false, err
 		}
 		where += ` AND (c.requested_at, c.id) > (` + args.add(at) + `, ` + args.add(after) + `::uuid)`
 	}
 	query := `SELECT c.id::text, c.endpoint_id::text, c.hostname, c.os, c.profile, c.status, c.message, c.stats,
-		c.requested_at, c.started_at, c.finished_at FROM agent_model_collections c` + where +
+		c.requested_at, c.started_at, c.finished_at FROM legacy_collections($1) c` + where +
 		` ORDER BY c.requested_at, c.id LIMIT ` + args.add(limit+1)
 	rows, err := db.Query(ctx, query, args...)
 	if err != nil {

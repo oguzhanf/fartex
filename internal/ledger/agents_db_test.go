@@ -292,6 +292,7 @@ func TestAgentReadsAreScopedToTheCase(t *testing.T) {
 	ctx := context.Background()
 	db := w.roles.Agents
 
+	ctx = ledger.WithLegacyRun(ctx, claimRun(t, w, w.caseA.ID).ID)
 	summary, err := db.AgentCaseSummary(ctx, w.caseA.ID)
 	if err != nil || summary.Ref != w.caseA.Ref || summary.Findings != 1 || summary.Evidence != 1 || summary.Collections != 1 {
 		t.Fatalf("summary = %+v %v", summary, err)
@@ -388,13 +389,13 @@ func TestAgentCaseChangedIgnoresItsOwnEvents(t *testing.T) {
 	if _, _, err := w.roles.Agents.AddAgentStep(ctx, run.ID, ledger.AgentStepInput{Kind: "tool_call", Summary: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	changed, _, err := w.roles.Agents.AgentCaseChanged(ctx, w.caseA.ID, *run.GraphVersionRead)
+	changed, _, err := w.roles.Agents.AgentCaseChanged(ledger.WithLegacyRun(ctx, run.ID), w.caseA.ID, *run.GraphVersionRead)
 	if err != nil || changed {
 		t.Fatalf("changed = %v %v after only agent events", changed, err)
 	}
 	// A new finding in the case is a change.
 	mustExec(t, w.roles.Owner, `INSERT INTO case_events (case_id, at, type, payload) VALUES ($1, now(), 'finding.recorded', '{}')`, w.caseA.ID)
-	changed, now, err := w.roles.Agents.AgentCaseChanged(ctx, w.caseA.ID, *run.GraphVersionRead)
+	changed, now, err := w.roles.Agents.AgentCaseChanged(ledger.WithLegacyRun(ctx, run.ID), w.caseA.ID, *run.GraphVersionRead)
 	if err != nil || !changed || now <= *run.GraphVersionRead {
 		t.Fatalf("changed = %v now=%d %v after a finding", changed, now, err)
 	}

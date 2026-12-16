@@ -197,6 +197,7 @@ func (r *Runner) finish(ctx context.Context, runID, status, reason, message stri
 func (r *Runner) investigate(ctx context.Context, run ledger.AgentRun, held modelRef, actor reach.Actor) (Outcome, error) {
 	limits := r.limits()
 	tools := r.tools()
+	ctx = ledger.WithLegacyRun(ctx, run.ID)
 	summary, err := r.Store.AgentCaseSummary(ctx, run.CaseID)
 	if err != nil {
 		r.logf("run %s: the case could not be read", run.ID)

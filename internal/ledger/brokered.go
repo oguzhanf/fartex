@@ -31,6 +31,7 @@ func NewBrokered(db *DB, policy reach.Evaluator, approvalKey []byte, custodyKey 
 }
 
 type brokeredGrant struct {
+	Rejected          bool                          `json:"rejected"`
 	CaseID            string                        `json:"case_id"`
 	CollectionID      string                        `json:"collection_id"`
 	JobID             string                        `json:"job_id"`
@@ -69,23 +70,35 @@ func (b *BrokeredLedger) ClaimBrokered(ctx context.Context, worker string) (*rea
 		return nil, reach.ErrDenied
 	}
 	var attempt *reach.Attempt
+	var rejection error
 	err := b.authority.db.inTx(ctx, func(tx pgx.Tx) error {
 		var g *brokeredGrant
 		if err := tx.QueryRow(ctx, "SELECT brokered_claim($1)", worker).Scan(&g); err != nil || g == nil {
 			return err
 		}
+		if g.Rejected {
+			rejection = reach.ErrDenied
+			return nil
+		}
 		e := reach.Execution{CollectionID: g.CollectionID, JobID: g.JobID, Worker: worker, LeaseGeneration: g.Generation}
-		if err := b.verify(ctx, *g, e); err != nil {
+		// Commit the failure and its audit record before reporting the denial.
+		reject := func(reason error) error {
+			rejection = reason
+			_, err := tx.Exec(ctx, `SELECT brokered_operate($1,$2,$3,$4,$5,'reject_claim',NULL,0,0,0,0)`,
+				g.CaseID, e.CollectionID, e.JobID, worker, e.LeaseGeneration)
 			return err
+		}
+		if err := b.verify(ctx, *g, e); err != nil {
+			return reject(err)
 		}
 		if e.LeaseGeneration > 1 {
 			if g.Checkpoint == nil || g.CheckpointReceipt == nil {
-				return evidence.ErrCustodyVerification
+				return reject(evidence.ErrCustodyVerification)
 			}
 			c, err := b.verifyCheckpoint(*g.Checkpoint, *g.CheckpointReceipt)
 			if err != nil || c.CaseID != g.CaseID || c.TenantID != g.Scope.TenantID || c.RequestID != g.RequestID ||
 				c.CollectionID != e.CollectionID || c.JobID != e.JobID || c.LeaseGeneration >= e.LeaseGeneration {
-				return evidence.ErrCustodyVerification
+				return reject(evidence.ErrCustodyVerification)
 			}
 		}
 		attempt = &reach.Attempt{CaseID: g.CaseID, Execution: e, Scope: g.Scope, Previous: g.Checkpoint, Usage: g.Usage, Deadline: g.Deadline,
@@ -97,7 +110,7 @@ func (b *BrokeredLedger) ClaimBrokered(ctx context.Context, worker string) (*rea
 	if err != nil {
 		return nil, brokeredError(err)
 	}
-	return attempt, nil
+	return attempt, brokeredError(rejection)
 }
 
 func (b *BrokeredLedger) VerifyReach(ctx context.Context, caseID string, e reach.Execution) (reach.Scope, error) {

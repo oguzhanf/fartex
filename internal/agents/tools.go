@@ -435,6 +435,7 @@ func RunTool(ctx context.Context, tools []Tool, env *Env, name string, raw json.
 		}
 		return errorResult(err.Error(), "bad arguments")
 	}
+	ctx = ledger.WithLegacyRun(ctx, env.RunID)
 	data, err := tool.run(ctx, env, args)
 	if err != nil {
 		var te ToolError

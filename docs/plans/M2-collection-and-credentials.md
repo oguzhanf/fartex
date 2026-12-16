@@ -1167,3 +1167,9 @@ Both full Go suites ran with `-p 1 -count=1`, 2 CPUs, 2 GiB of memory, `GOMAXPRO
 **One-time upgrade impact.** Pre-0041 requests lack provenance. The first upgrade also cancels those pending and approved requests, even without a restore. Physical snapshots can preserve the incarnation and escape detection. Open session records remain for reconciliation because cancellation cannot establish which external effects occurred. The real Kit launcher recovery path remains unverified.
 
 **Focused verification.** Go tests passed against PostgreSQL 17.12 using `pg_dump` and `pg_restore`, covering pending and approved requests, live sessions, credential rotation and revocation, fresh approval and a fake read. Simulated launcher order and failure checks passed. Tests caught 8/8 mutations across decision, broker claim, live access, legacy claim and verification, pending cancellation, audit and startup cleanup. Portal tests passed 1,071/1,071, typecheck and build passed, and entry JavaScript measured 189,824 bytes.
+
+### As built 2026-12-16 — claim and lease checks (provisional, awaiting owner)
+
+Migration 0043 and `ClaimBrokered` commit a failed job and one `reach.claim_failed` audit record when SQL denies the live approval or Go cannot verify the binding or checkpoint. The failure path requires the claiming transaction and matching generation with no session for that generation. The next poll can reach another case. A database error still rolls the transaction back. Migration 0044 checks the investigator lease before waiting for the case row and repeats the check under lock.
+
+PostgreSQL fixtures covered a changed approver revision, a changed approval key, rejection after commit and lock contention. No live collection or deployment was exercised.

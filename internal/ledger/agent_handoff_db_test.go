@@ -302,7 +302,7 @@ func TestM5RouteLedgerHandoff(t *testing.T) {
 		t.Fatal("stored unverified citation")
 	}
 	h.Evidence = nil
-	if err := roles.Agents.PauseAgentRun(ctx, a.Lease, h); err != nil {
+	if err := ledgertest.OpenScopedWorker(t, f.admin).PauseAgentRun(ctx, a.Lease, h); err != nil {
 		t.Fatal(err)
 	}
 	_ = f.db.PauseAgentRun(ctx, a.Lease, h)

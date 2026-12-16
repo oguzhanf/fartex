@@ -261,7 +261,7 @@ func (db *DB) FailStaleAgentRuns(ctx context.Context) (int, error) {
 	ended := 0
 	for _, s := range list {
 		err := db.inTx(ctx, func(tx pgx.Tx) error {
-			if err := lockCase(ctx, tx, s.caseID); err != nil {
+			if err := lockLegacyCase(ctx, tx, s.id, s.caseID); err != nil {
 				return err
 			}
 			var run AgentRun
@@ -298,14 +298,15 @@ func (db *DB) BeginAgentRun(ctx context.Context, id string) (AgentRun, bool, err
 			}
 			return err
 		}
-		if err := lockCase(ctx, tx, caseID); err != nil {
+		var version int64
+		if err := tx.QueryRow(ctx, `SELECT legacy_lock_case($1,$2)`, id, caseID).Scan(&version); err != nil {
 			return err
 		}
 		at := now()
 		updated, err := scanAgentRun(tx.QueryRow(ctx,
 			`UPDATE agent_runs SET status = 'running', started_at = $2,
-			        graph_version_read = COALESCE((SELECT max(id) FROM case_events WHERE case_id = $3), 0)
-			 WHERE id = $1 AND status = 'queued' AND stop_requested_at IS NULL RETURNING `+agentRunColumns, id, at, caseID))
+			        graph_version_read = $3
+			 WHERE id = $1 AND status = 'queued' AND stop_requested_at IS NULL RETURNING `+agentRunColumns, id, at, version))
 		if err == nil {
 			run, started = updated, true
 			return writeCaseEvent(ctx, tx, caseID, at, EventAgentRun, agentRunEvent(run))
@@ -317,6 +318,11 @@ func (db *DB) BeginAgentRun(ctx context.Context, id string) (AgentRun, bool, err
 		return err
 	})
 	return run, started && err == nil, err
+}
+
+func lockLegacyCase(ctx context.Context, tx pgx.Tx, runID, caseID string) error {
+	_, err := tx.Exec(ctx, `SELECT legacy_lock_case($1,$2)`, runID, caseID)
+	return err
 }
 
 // AgentStepInput is one step to write.
@@ -357,7 +363,7 @@ func (db *DB) AddAgentStep(ctx context.Context, runID string, in AgentStepInput)
 			}
 			return err
 		}
-		if err := lockCase(ctx, tx, caseID); err != nil {
+		if err := lockLegacyCase(ctx, tx, runID, caseID); err != nil {
 			return err
 		}
 		var err error
@@ -576,7 +582,7 @@ func (db *DB) RecordAgentNote(ctx context.Context, runID string, in NoteInput) (
 			}
 			return err
 		}
-		if err := lockCase(ctx, tx, caseID); err != nil {
+		if err := lockLegacyCase(ctx, tx, runID, caseID); err != nil {
 			return err
 		}
 		var active bool
@@ -586,7 +592,10 @@ func (db *DB) RecordAgentNote(ctx context.Context, runID string, in NoteInput) (
 		if !active {
 			return ErrAgentRunNotActive
 		}
-		existing, err := scanAgentNote(tx.QueryRow(ctx, `SELECT `+agentNoteColumns+` FROM agent_notes WHERE run_id = $1 AND call_id = $2`, runID, callID))
+		readNote := func() (AgentNote, error) {
+			return scanAgentNote(tx.QueryRow(ctx, `SELECT `+agentNoteColumns+` FROM legacy_note($1,$2)`, runID, callID))
+		}
+		existing, err := readNote()
 		if err == nil {
 			note = existing
 			return nil
@@ -594,7 +603,7 @@ func (db *DB) RecordAgentNote(ctx context.Context, runID string, in NoteInput) (
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err := checkCitations(ctx, tx, caseID, in.Citations); err != nil {
+		if err := checkCitations(ctx, tx, runID, caseID, in.Citations); err != nil {
 			return err
 		}
 		citations, err := json.Marshal(in.Citations)
@@ -609,12 +618,16 @@ func (db *DB) RecordAgentNote(ctx context.Context, runID string, in NoteInput) (
 		// The note takes the model of its run in the same statement (INSERT ... SELECT from the
 		// run row), so it cannot name another model. The trigger agent_notes_model holds the same
 		// rule for any other statement.
-		note, err = scanAgentNote(tx.QueryRow(ctx,
+		inserted, err := tx.Exec(ctx,
 			`INSERT INTO agent_notes (id, case_id, run_id, seq, call_id, text, certainty, citations, created_at, model_family, model_id)
 			 SELECT $1::uuid, r.case_id, r.id, $3::integer, $4::text, $5::text, $6::text, $7::jsonb, $8::timestamptz, r.model_family, r.model_id
-			 FROM agent_runs r WHERE r.id = $2::uuid RETURNING `+agentNoteColumns,
-			NewID(), runID, seq, callID, text, in.Certainty, citations, at))
+			 FROM agent_runs r WHERE r.id = $2::uuid ON CONFLICT (run_id, call_id) DO NOTHING`,
+			NewID(), runID, seq, callID, text, in.Certainty, citations, at)
 		if err != nil {
+			return err
+		}
+		note, err = readNote()
+		if err != nil || inserted.RowsAffected() == 0 {
 			return err
 		}
 		if _, _, err := appendStepTx(ctx, tx, runID, caseID, AgentStepInput{
@@ -633,7 +646,7 @@ func (db *DB) RecordAgentNote(ctx context.Context, runID string, in NoteInput) (
 // checkCitations proves that every citation names an item of the case. A citation
 // of another case, of an item that does not exist, or of a kind that is not
 // citable is refused.
-func checkCitations(ctx context.Context, tx pgx.Tx, caseID string, citations []Citation) error {
+func checkCitations(ctx context.Context, tx pgx.Tx, runID, caseID string, citations []Citation) error {
 	if len(citations) == 0 {
 		return &CitationError{Index: -1, Reason: "a note needs at least one citation"}
 	}
@@ -645,13 +658,13 @@ func checkCitations(ctx context.Context, tx pgx.Tx, caseID string, citations []C
 		var arg any = c.ID
 		switch c.Kind {
 		case CiteFinding:
-			query = `SELECT EXISTS (SELECT 1 FROM findings WHERE id = $1 AND case_id = $2)`
+			query = `SELECT EXISTS (SELECT 1 FROM legacy_findings($3) WHERE id = $1 AND case_id = $2)`
 		case CiteEvidence:
-			query = `SELECT EXISTS (SELECT 1 FROM evidence WHERE id = $1 AND case_id = $2)`
+			query = `SELECT EXISTS (SELECT 1 FROM legacy_evidence($3) WHERE id = $1 AND case_id = $2)`
 		case CiteEntity:
-			query = `SELECT EXISTS (SELECT 1 FROM entities WHERE id = $1 AND case_id = $2)`
+			query = `SELECT EXISTS (SELECT 1 FROM legacy_entities($3) WHERE id = $1 AND case_id = $2)`
 		case CiteOccurrence:
-			query = `SELECT EXISTS (SELECT 1 FROM finding_occurrences WHERE id = $1 AND case_id = $2)`
+			query = `SELECT EXISTS (SELECT 1 FROM legacy_occurrences($3) WHERE id = $1 AND case_id = $2)`
 			n, err := strconv.ParseInt(c.ID, 10, 64)
 			if err != nil || n < 1 || strconv.FormatInt(n, 10) != c.ID {
 				return &CitationError{Index: i, Kind: c.Kind, Reason: "an occurrence id is a whole number"}
@@ -664,7 +677,7 @@ func checkCitations(ctx context.Context, tx pgx.Tx, caseID string, citations []C
 			return &CitationError{Index: i, Kind: c.Kind, Reason: "the id is not an id of this kind"}
 		}
 		var exists bool
-		if err := tx.QueryRow(ctx, query, arg, caseID).Scan(&exists); err != nil {
+		if err := tx.QueryRow(ctx, query, arg, caseID, runID).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {
@@ -713,7 +726,7 @@ func (db *DB) FinishAgentRun(ctx context.Context, runID, status, reason, message
 			}
 			return err
 		}
-		if err := lockCase(ctx, tx, caseID); err != nil {
+		if err := lockLegacyCase(ctx, tx, runID, caseID); err != nil {
 			return err
 		}
 		return finishAgentRunTx(ctx, tx, caseID, runID, status, reason, message, &run)
@@ -753,7 +766,7 @@ func failAgentRunOfJobTx(ctx context.Context, tx pgx.Tx, payload []byte, message
 		}
 		return err
 	}
-	if err := lockCase(ctx, tx, caseID); err != nil {
+	if err := lockLegacyCase(ctx, tx, p.RunID, caseID); err != nil {
 		return err
 	}
 	var run AgentRun

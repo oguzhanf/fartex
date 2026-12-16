@@ -44,6 +44,11 @@ func (s *readTrace) AgentModelProjection(ctx context.Context, lease ledger.Agent
 // placeholder is not a wildcard. Only the owner prepares these fixtures.
 func modelFixture(t *testing.T, marker string) (*world, *readTrace, ledger.AgentRunLease, ledger.AgentScope) {
 	t.Helper()
+	return modelFixtureWithExercise(t, marker, nil)
+}
+
+func modelFixtureWithExercise(t *testing.T, marker string, exercise *string) (*world, *readTrace, ledger.AgentRunLease, ledger.AgentScope) {
+	t.Helper()
 	w := newWorld(t, marker)
 	ctx, owner := t.Context(), w.roles.Owner
 	c, actor := w.A.Case.ID, w.A.Case.CreatedBy
@@ -70,7 +75,10 @@ func modelFixture(t *testing.T, marker string) (*world, *readTrace, ledger.Agent
 		exec(`INSERT INTO analysis_readers(case_id,evidence_id,actor_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, c, id, actor)
 	}
 	exec(`INSERT INTO brokered_artifacts(case_id,sha256,size_bytes,restricted) VALUES ($1,$2,12,true)`, c, hashOf(sealed))
-	exec(`INSERT INTO agent_epochs(id,case_id,actor_id,deadline) VALUES ($1,$2,$3,now()+interval '20 minutes')`, epoch, c, actor)
+	if exercise != nil {
+		exec(`INSERT INTO agent_exercises(id,max_spend) VALUES ($1,174000)`, exercise)
+	}
+	exec(`INSERT INTO agent_epochs(id,case_id,actor_id,exercise_id,deadline) VALUES ($1,$2,$3,$4,now()+interval '20 minutes')`, epoch, c, actor, exercise)
 	exec(`INSERT INTO agent_authorities(epoch_id,sources,entities,tools) VALUES ($1,$2,$3,$4)`,
 		epoch, []string{w.A.Evidence, sealed}, []string{w.A.Entity, w.A.Host}, fixtureReads)
 	exec(`INSERT INTO agent_workers(id,epoch_id,root_id,slot,role,deadline,scope)

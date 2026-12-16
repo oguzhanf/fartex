@@ -132,9 +132,9 @@ var matrix = map[string]decision{
 	"graph_events":         {api: none, collector: none, detect: tbl("SI")},
 	// M1d: the investigator. It writes only its own run, step and note rows (and the
 	// agent.* case events), and cannot write evidence, custody, findings or sessions.
-	"agent_runs":  {api: spec{ops: "S", cols: map[byte][]string{'I': {"id", "case_id", "requested_by", "created_at"}, 'U': {"stop_requested_at", "status", "stop_reason", "message", "finished_at"}}}, agents: colU("S", "status", "stop_reason", "message", "graph_version_read", "tokens_in", "tokens_out", "turns", "model_family", "model_id", "started_at", "finished_at")},
-	"agent_steps": {api: tbl("S"), agents: tbl("SI")},
-	"agent_notes": {api: tbl("S"), agents: tbl("SI")},
+	"agent_runs":  {api: spec{ops: "S", cols: map[byte][]string{'I': {"id", "case_id", "requested_by", "created_at"}, 'U': {"stop_requested_at", "status", "stop_reason", "message", "finished_at"}}}, agents: colSU([]string{"id", "case_id", "role", "status", "stop_reason", "message", "requested_by", "graph_version_read", "tokens_in", "tokens_out", "turns", "model_family", "model_id", "stop_requested_at", "created_at", "started_at", "finished_at"}, "status", "stop_reason", "message", "graph_version_read", "tokens_in", "tokens_out", "turns", "model_family", "model_id", "started_at", "finished_at")},
+	"agent_steps": {api: tbl("S"), agents: colS("I", "run_id", "seq")},
+	"agent_notes": {api: tbl("S"), agents: colS("I", "run_id", "seq", "call_id")},
 	// Fixture admission is available exclusively through guarded functions.
 	"agent_exercises":    {},
 	"agent_epochs":       {},
@@ -148,7 +148,7 @@ var matrix = map[string]decision{
 	"agent_handoffs":     {},
 	// M1d post-fixes: the heartbeat of the gateway. The api reads it. The investigator writes the row of the
 	// gateway (a trigger holds it to that row); it reads it too, because an upsert reads the key.
-	"service_health":       {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "SI", cols: map[byte][]string{'U': {"state", "detail"}}}},
+	"service_health":       {api: tbl("S"), collector: none, detect: none, agents: spec{ops: "I", cols: map[byte][]string{'S': {"service", "state", "detail"}, 'U': {"state", "detail"}}}},
 	"reach_cases":          {},
 	"reach_targets":        {},
 	"reach_memberships":    {},
@@ -195,20 +195,10 @@ var matrix = map[string]decision{
 // agentsMatrix holds what the investigator role may do on the older tables. A
 // table that is not here is none for the investigator.
 var agentsMatrix = map[string]spec{
-	"schema_migrations":   tbl("S"),
-	"cases":               colSU([]string{"id", "ref", "title", "status", "created_at"}, "updated_at"),
-	"evidence":            colS("", "id", "case_id", "sha256", "size_bytes", "kind", "original_name", "collected_at", "added_at", "event_log"),
-	"findings":            colS("", "id", "case_id", "ref", "kind", "title", "rule_id", "severity", "certainty", "summary", "occurred_at", "tactics", "techniques", "host_entity_id", "evidence_id", "first_seen", "last_seen", "occurrence_count", "host_mismatch", "created_at"),
-	"finding_evidence":    colS("", "finding_id", "evidence_id"),
-	"finding_occurrences": tbl("S"),
-	"finding_entities":    tbl("S"),
-	"entities":            colS("", "id", "case_id", "kind", "display", "attrs", "first_seen", "last_seen"),
-	"edges":               tbl("S"),
-	"endpoints":           colS("", "id", "hostname", "os"),
-	"collections":         colS("", "id", "case_id", "endpoint_id", "profile", "status", "message", "stats", "requested_at", "started_at", "finished_at"),
-	"detection_runs":      colS("", "case_id", "status"),
-	"jobs":                colU("S", "status", "attempts", "run_after", "locked_by", "locked_at", "error", "finished_at"),
-	"case_events":         colS("I", "id", "case_id", "type"),
+	"schema_migrations": colS("", "version"),
+	"jobs": colSU([]string{"id", "case_id", "kind", "payload", "attempts", "status", "locked_by", "locked_at", "run_after", "created_at"},
+		"status", "attempts", "run_after", "locked_by", "locked_at", "error", "finished_at"),
+	"case_events": spec{cols: map[byte][]string{'I': {"case_id", "at", "type", "payload"}}},
 }
 
 // The isolated brief ledger has no login or runtime membership.
@@ -264,15 +254,16 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		}
 	}
 	perRole := map[string]func(decision) spec{
-		ledger.RoleAPI:        func(d decision) spec { return d.api },
-		ledger.RoleCollector:  func(d decision) spec { return d.collector },
-		ledger.RoleDetect:     func(d decision) spec { return d.detect },
-		ledger.RoleAgents:     func(d decision) spec { return d.agents },
-		ledger.RoleNormalizer: func(decision) spec { return none },
-		ledger.RoleScanner:    func(decision) spec { return none },
-		"fartex_gateway":      func(decision) spec { return none },
-		ledger.RoleBriefs:     func(decision) spec { return none },
-		"fartex_brief_worker": func(decision) spec { return none },
+		ledger.RoleAPI:          func(d decision) spec { return d.api },
+		ledger.RoleCollector:    func(d decision) spec { return d.collector },
+		ledger.RoleDetect:       func(d decision) spec { return d.detect },
+		ledger.RoleAgents:       func(d decision) spec { return d.agents },
+		ledger.RoleNormalizer:   func(decision) spec { return none },
+		ledger.RoleScanner:      func(decision) spec { return none },
+		"fartex_gateway":        func(decision) spec { return none },
+		ledger.RoleScopedWorker: func(decision) spec { return none },
+		ledger.RoleBriefs:       func(decision) spec { return none },
+		"fartex_brief_worker":   func(decision) spec { return none },
 	}
 	for _, table := range tables {
 		decided, ok := matrix[table]

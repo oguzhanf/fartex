@@ -220,7 +220,7 @@ func recordedInvestigation(t *testing.T, raw []byte) replayTrace {
 		t.Fatal("playbook drift")
 	}
 	var trace replayTrace
-	tree := &agents.FixtureTree{Ledger: roles.Agents, Lead: lease}
+	tree := &agents.FixtureTree{Ledger: ledgertest.OpenScopedWorker(t, owner), Lead: lease}
 	tree.Turn = func(ctx context.Context, current ledger.AgentRunLease, q ledger.AgentReadQuery, req gateway.TurnRequest) (gateway.TurnResult, error) {
 		// Preservation has two reads. Both must finish before its turn.
 		if current != lease || gateway.ValidateProjectedTurn(req) != nil || len(trace.Digests) >= 2 ||
@@ -247,7 +247,7 @@ func recordedInvestigation(t *testing.T, raw []byte) replayTrace {
 			Blocks: []gateway.Block{{Kind: gateway.BlockText, Text: "reviewed"}}}, nil
 	}
 	runner := &agents.Runner{Store: store, FixtureTree: tree}
-	mustDo(t, roles.Agents.Pool.Ping(ctx))
+	mustDo(t, tree.Ledger.Pool.Ping(ctx))
 	var trap replayHTTPTrap
 	func() {
 		transport, resolver := http.DefaultTransport, net.DefaultResolver

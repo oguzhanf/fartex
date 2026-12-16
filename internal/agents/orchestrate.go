@@ -17,7 +17,7 @@ import (
 )
 
 // FixtureTree is provisioned in-process by the offline exercise. Ledger
-// uses the agents role. Runner.Store reads projections as the gateway.
+// uses the scoped worker login. Runner.Store reads projections as the gateway.
 // Turn binds the server-side FixtureProjection for this exact read.
 type FixtureTree struct {
 	Ledger *ledger.DB

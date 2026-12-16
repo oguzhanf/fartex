@@ -297,12 +297,18 @@ func (r *Router) dispatch(ctx context.Context, f *fixtureRoute, a RouteAttempt, 
 	}
 	count := a.Operation == "count"
 	out, err := send(ctx, count)
-	reason := classifyRoute(ctx, out, err, count)
-	receipt := RouteReceipt{Provider: f.route.Provider, Model: f.route.Model, Disposition: "unknown", Reason: reason}
 	usage, known := out.Usage, out.UsageKnown
 	if err != nil {
 		usage, known = UsageOf(err)
 	}
+	// A generation must account for both prompt and completion, including
+	// usage attached to a stream error. Counts and explicit pre-generation
+	// rejections have no completion.
+	if a.Operation == "generate" && (usage.InputTokens <= 0 || usage.OutputTokens <= 0) {
+		known, out.UsageKnown = false, false
+	}
+	reason := classifyRoute(ctx, out, err, count)
+	receipt := RouteReceipt{Provider: f.route.Provider, Model: f.route.Model, Disposition: "unknown", Reason: reason}
 	var rejected fixtureRejection
 	transient := errors.As(err, &rejected) && !isNotRetryable(err) && ctx.Err() == nil
 	if transient || (!isNotRetryable(err) && (errors.Is(err, ErrAuth{}) || errors.Is(err, ErrBadRequest{}))) {

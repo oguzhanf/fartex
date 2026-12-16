@@ -20,6 +20,26 @@ type Roles struct {
 	Collector *ledger.DB
 	Detect    *ledger.DB
 	Agents    *ledger.DB
+	Scoped    *ledger.DB
+}
+
+// OpenScopedWorker provisions a separate login in the throwaway test cluster.
+// It is deliberately absent from the deployed service password list.
+func OpenScopedWorker(t testing.TB, owner *ledger.DB) *ledger.DB {
+	t.Helper()
+	const role = ledger.RoleScopedWorker
+	passwordsMu.Lock()
+	defer passwordsMu.Unlock()
+	verifier := ledger.ScramVerifier(TestRolePassword(role), []byte("fixture-only-salt"), 4096)
+	var err error
+	for attempt := 0; attempt < 8; attempt++ {
+		if _, err = owner.Exec(t.Context(), "ALTER ROLE "+role+" PASSWORD '"+verifier+"'"); err == nil {
+			return connectAs(t, owner, role)
+		}
+		time.Sleep(time.Duration(25*(attempt+1)) * time.Millisecond)
+	}
+	t.Fatalf("provision scoped fixture worker: %v", err)
+	return nil
 }
 
 // TestRolePassword is the password of every service role in the test database.

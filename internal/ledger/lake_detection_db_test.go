@@ -334,8 +334,15 @@ func TestM3DetectionLineage(t *testing.T) {
 		if err != nil || len(legacyTimeline) != 1 || legacyTimeline[0].ID != legacyOccurrence {
 			t.Fatalf("unscoped API timeline exposed new projections or lost legacy rows: %+v %v", legacyTimeline, err)
 		}
-		if got := count(t, f.roles.Agents, `SELECT count(*) FROM agent_model_findings WHERE case_id=$1`, f.caseID); got != 1 {
-			t.Fatalf("unscoped model finding count = %d, want one legacy row", got)
+		run, _, err := api.StartInvestigation(ctx, f.caseID, "fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, started, err := f.roles.Agents.BeginAgentRun(ctx, run.ID); err != nil || !started {
+			t.Fatalf("start legacy investigation: %v", err)
+		}
+		if got := count(t, f.roles.Agents, `SELECT count(*) FROM legacy_findings($1) WHERE case_id=$2`, run.ID, f.caseID); got != 1 {
+			t.Fatalf("run-bound model finding count = %d, want one legacy row", got)
 		}
 		t.Run("scoped_discovery_keyset", func(t *testing.T) {
 			wide, next, err := api.FindLakeOccurrences(ctx, f.caseID, f.evidenceID, f.actorID, 0, 10)

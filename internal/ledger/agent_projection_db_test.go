@@ -237,32 +237,6 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 		}
 	})
 
-	t.Run("counts_lookups_and_citations", func(t *testing.T) {
-		summary, err := investigator.AgentCaseSummary(ctx, caseID)
-		if err != nil || summary.Evidence != 1 || summary.Findings != 1 || summary.Entities["account"] != 1 || summary.Collections != 1 {
-			t.Errorf("summary includes restricted material or loses allowed summaries: %+v (%v)", summary, err)
-		}
-		if _, _, err := investigator.AgentEvidenceList(ctx, caseID, restricted.ID, 10); !errors.Is(err, ledger.ErrBadCursor) {
-			t.Errorf("restricted evidence is accepted as a cursor: %v", err)
-		}
-		if _, _, err := investigator.AgentEvidenceList(ctx, caseID, sealedObject, 10); !errors.Is(err, ledger.ErrBadCursor) {
-			t.Errorf("sealed brokered object is accepted as a cursor: %v", err)
-		}
-		if _, err := investigator.AgentFinding(ctx, caseID, restrictedFinding); !errors.Is(err, ledger.ErrNotFound) {
-			t.Errorf("restricted finding resolves: %v", err)
-		}
-		if _, err := investigator.AgentEntity(ctx, caseID, restrictedEntity); !errors.Is(err, ledger.ErrNotFound) {
-			t.Errorf("restricted entity resolves: %v", err)
-		}
-		if _, _, err := investigator.AgentTimeline(ctx, caseID, ledger.AgentTimelineQuery{After: restrictedOccurrence}); !errors.Is(err, ledger.ErrBadCursor) {
-			t.Errorf("restricted occurrence is accepted as a cursor: %v", err)
-		}
-		visible, err := f.roles.API.ReachEvidenceVisible(ctx, caseID, []string{allowed.ID, restricted.ID, sealedID, sealedObject})
-		if err != nil || !visible[allowed.ID] || visible[restricted.ID] || visible[sealedID] || visible[sealedObject] {
-			t.Errorf("legacy API evidence eligibility = %v (%v)", visible, err)
-		}
-	})
-
 	run, created, err := f.roles.API.StartInvestigation(ctx, caseID, "fixture requester")
 	if err != nil || !created {
 		t.Fatalf("start investigation: %v (%v)", created, err)
@@ -351,6 +325,32 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 	if _, begun, err := investigator.BeginAgentRun(ctx, secondRun.ID); err != nil || !begun {
 		t.Fatalf("begin citation run: %v (%v)", begun, err)
 	}
+	t.Run("counts_lookups_and_citations", func(t *testing.T) {
+		ctx := ledger.WithLegacyRun(ctx, secondRun.ID)
+		summary, err := investigator.AgentCaseSummary(ctx, caseID)
+		if err != nil || summary.Evidence != 1 || summary.Findings != 1 || summary.Entities["account"] != 1 || summary.Collections != 1 {
+			t.Errorf("summary includes restricted material or loses allowed summaries: %+v (%v)", summary, err)
+		}
+		if _, _, err := investigator.AgentEvidenceList(ctx, caseID, restricted.ID, 10); !errors.Is(err, ledger.ErrBadCursor) {
+			t.Errorf("restricted evidence is accepted as a cursor: %v", err)
+		}
+		if _, _, err := investigator.AgentEvidenceList(ctx, caseID, sealedObject, 10); !errors.Is(err, ledger.ErrBadCursor) {
+			t.Errorf("sealed brokered object is accepted as a cursor: %v", err)
+		}
+		if _, err := investigator.AgentFinding(ctx, caseID, restrictedFinding); !errors.Is(err, ledger.ErrNotFound) {
+			t.Errorf("restricted finding resolves: %v", err)
+		}
+		if _, err := investigator.AgentEntity(ctx, caseID, restrictedEntity); !errors.Is(err, ledger.ErrNotFound) {
+			t.Errorf("restricted entity resolves: %v", err)
+		}
+		if _, _, err := investigator.AgentTimeline(ctx, caseID, ledger.AgentTimelineQuery{After: restrictedOccurrence}); !errors.Is(err, ledger.ErrBadCursor) {
+			t.Errorf("restricted occurrence is accepted as a cursor: %v", err)
+		}
+		visible, err := f.roles.API.ReachEvidenceVisible(ctx, caseID, []string{allowed.ID, restricted.ID, sealedID, sealedObject})
+		if err != nil || !visible[allowed.ID] || visible[restricted.ID] || visible[sealedID] || visible[sealedObject] {
+			t.Errorf("legacy API evidence eligibility = %v (%v)", visible, err)
+		}
+	})
 	for _, item := range []ledger.Citation{
 		{Kind: ledger.CiteEvidence, ID: restricted.ID}, {Kind: ledger.CiteEvidence, ID: sealedID}, {Kind: ledger.CiteEvidence, ID: sealedObject},
 		{Kind: ledger.CiteFinding, ID: restrictedFinding}, {Kind: ledger.CiteEntity, ID: restrictedEntity},
@@ -374,7 +374,7 @@ func projectionDump(t *testing.T, db *ledger.DB) string {
 		SELECT c.relname || ' ' || pg_get_viewdef(c.oid) || ' ' || c.relacl::text AS entry
 		FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relname LIKE 'agent_model_%' AND c.relkind='v'
 		UNION ALL SELECT p.proname || ' ' || p.proacl::text FROM pg_proc p
-		WHERE p.pronamespace=current_schema()::regnamespace AND (p.proname LIKE 'reach_%' OR p.proname LIKE 'agent_model_%')
+		WHERE p.pronamespace=current_schema()::regnamespace AND (p.proname LIKE 'reach_%' OR p.proname LIKE 'agent_model_%' OR p.proname LIKE 'legacy_%')
 	) projection`).Scan(&dump)
 	if err != nil {
 		t.Fatal(err)

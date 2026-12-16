@@ -69,6 +69,65 @@ func openBrokeredRole(t *testing.T, roles *ledgertest.Roles, name string) *ledge
 	return &ledger.DB{Pool: pool}
 }
 
+func TestM2BrokeredStaleApprovalDoesNotBlockQueue(t *testing.T) {
+	for _, change := range []string{"approver revision", "approval key"} {
+		t.Run(change, func(t *testing.T) {
+			f := newBrokeredFixture(t)
+			ctx := t.Context()
+			owner := f.roles.Owner
+			stale := f.approve(t, f.request(t, f.scope))
+			mustExec(t, owner, `UPDATE jobs SET run_after=now()-interval '1 minute' WHERE id=$1`, stale.JobID)
+			// Free the fixture names for a second case with independent operators.
+			mustExec(t, owner, `UPDATE operators SET name='first ' || name WHERE id IN ($1,$2)`, f.requester.ID, f.approver.ID)
+			next := newReachFixture(t, f.roles)
+			switch change {
+			case "approver revision":
+				mustExec(t, owner, `UPDATE reach_memberships SET revision=revision+1 WHERE actor_id=$1`, f.approver.ID)
+			case "approval key":
+				key := make([]byte, 32)
+				if _, err := rand.Read(key); err != nil {
+					t.Fatal(err)
+				}
+				policy := reach.GoPolicy{Revision: next.scope.PolicyRevision}
+				next.service = ledger.NewReach(f.roles.API, policy, key)
+				f.executor = ledger.NewBrokered(f.connectorDB, policy, key, f.custodyKey)
+			}
+			fresh := next.approve(t, next.request(t, next.scope))
+			var claimed bool
+			for range 2 {
+				a, err := f.executor.ClaimBrokered(ctx, "fixture-worker")
+				if a == nil {
+					t.Logf("no claim: %v", err)
+					continue
+				}
+				if err != nil || a.Execution.JobID != fresh.JobID || a.CaseID != next.scope.CaseID {
+					t.Fatal("unexpected claim or execution of stale approval")
+				}
+				// A later transaction cannot turn a committed lease into a failed claim.
+				refused(t, f.connectorDB, "reject committed claim",
+					`SELECT brokered_operate($1,$2,$3,$4,$5,'reject_claim',NULL,0,0,0,0)`,
+					a.CaseID, fresh.CollectionID, fresh.JobID, a.Execution.Worker, a.Execution.LeaseGeneration)
+				claimed = true
+				break
+			}
+			if !claimed {
+				t.Error("second case blocked after two polls")
+			}
+			var failed bool
+			err := owner.QueryRow(ctx, `SELECT status='failed' AND finished_at IS NOT NULL
+				AND locked_at IS NULL AND locked_by IS NULL AND error ILIKE '%approval%'
+				AND (SELECT count(*) FROM audit_log WHERE action='reach.claim_failed'
+					AND object_type='reach_request' AND object_id=$2 AND detail->>'reason'=j.error
+					AND detail->>'collection_id'=$3 AND at=j.finished_at)=1
+				AND NOT EXISTS (SELECT FROM brokered_sessions WHERE collection_id=$3::text::uuid)
+				FROM jobs j WHERE id=$1`, stale.JobID, stale.RequestID, stale.CollectionID).Scan(&failed)
+			if err != nil || !failed {
+				t.Fatalf("expected failed job, readable reason, one audit record and no session: %v", err)
+			}
+		})
+	}
+}
+
 func (f brokeredFixture) start(t *testing.T) (*reach.Attempt, reach.Request) {
 	t.Helper()
 	r := f.request(t, f.scope)

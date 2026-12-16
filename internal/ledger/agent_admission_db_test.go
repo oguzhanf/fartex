@@ -380,7 +380,7 @@ func TestM5BudgetUpgrade(t *testing.T) {
 		t.Fatal("fixture switch did not stop and audit legacy work")
 	}
 	checkM5GatewayGrants(t, db)
-	for _, role := range []string{"fartex_gateway", ledger.RoleAgents} {
+	for _, role := range []string{"fartex_gateway", ledger.RoleAgents, ledger.RoleScopedWorker} {
 		if count(t, db, `SELECT count(*) FROM pg_roles WHERE rolname=$1 AND (
 			has_column_privilege(oid,'evidence','source','SELECT') OR has_column_privilege(oid,'endpoints','raw','SELECT')
 			OR has_any_column_privilege(oid,'brokered_sessions','SELECT') OR has_any_column_privilege(oid,'reach_targets','INSERT,UPDATE')
@@ -444,13 +444,13 @@ func checkM5GatewayGrants(t *testing.T, db *ledger.DB) {
 		"agent_roster_page(uuid, uuid, uuid, timestamp with time zone, uuid, integer)": ledger.RoleAPI,
 		"agent_roster_stop(uuid, uuid, uuid)":                                          ledger.RoleAPI,
 		"agent_roster_redirect(uuid, uuid, uuid, jsonb)":                               ledger.RoleAPI,
-		"agent_tree_pin(jsonb, text)":                                                  ledger.RoleAgents,
-		"agent_tree_spawn(jsonb, jsonb)":                                               ledger.RoleAgents,
-		"agent_tree_claim(jsonb, uuid)":                                                ledger.RoleAgents,
-		"agent_tree_save(jsonb, jsonb)":                                                ledger.RoleAgents,
-		"agent_tree_steps(jsonb)":                                                      ledger.RoleAgents,
+		"agent_tree_pin(jsonb, text)":                                                  ledger.RoleScopedWorker,
+		"agent_tree_spawn(jsonb, jsonb)":                                               ledger.RoleScopedWorker,
+		"agent_tree_claim(jsonb, uuid)":                                                ledger.RoleScopedWorker,
+		"agent_tree_save(jsonb, jsonb)":                                                ledger.RoleScopedWorker,
+		"agent_tree_steps(jsonb)":                                                      ledger.RoleScopedWorker,
 		"agent_tree_stop(uuid, uuid, uuid)":                                            ledger.RoleAPI,
-		"agent_route_pause(jsonb, jsonb)":                                              ledger.RoleAgents,
+		"agent_route_pause(jsonb, jsonb)":                                              ledger.RoleScopedWorker,
 		"agent_route_handoff(uuid, uuid, uuid)":                                        ledger.RoleAPI,
 	}
 	rows, err := db.Query(t.Context(), `SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')',

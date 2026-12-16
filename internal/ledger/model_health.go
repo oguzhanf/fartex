@@ -51,7 +51,7 @@ func (db *DB) SetAgentRunModel(ctx context.Context, runID, family, model string)
 			}
 			return err
 		}
-		if err := lockCase(ctx, tx, caseID); err != nil {
+		if err := lockLegacyCase(ctx, tx, runID, caseID); err != nil {
 			return err
 		}
 		run, err := scanAgentRun(tx.QueryRow(ctx,

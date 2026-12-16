@@ -16,6 +16,7 @@ import (
 	"github.com/oguzhanf/fartex/internal/gateway"
 	"github.com/oguzhanf/fartex/internal/gateway/openaicompat"
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
 )
 
 func TestM5TreeFixtureReconstructs(t *testing.T) {
@@ -40,7 +41,7 @@ func TestM5TreeFixtureReconstructs(t *testing.T) {
 	key, file := ledger.NewID(), filepath.Join(t.TempDir(), "key")
 	mustDo(t, os.WriteFile(file, []byte(key), 0600))
 	var roles []string
-	tree := &agents.FixtureTree{Ledger: w.roles.Agents, Lead: lead, Turn: func(ctx context.Context, l ledger.AgentRunLease, q ledger.AgentReadQuery, req gateway.TurnRequest) (gateway.TurnResult, error) {
+	tree := &agents.FixtureTree{Ledger: ledgertest.OpenScopedWorker(t, w.roles.Owner), Lead: lead, Turn: func(ctx context.Context, l ledger.AgentRunLease, q ledger.AgentReadQuery, req gateway.TurnRequest) (gateway.TurnResult, error) {
 		roles = append(roles, l.Role)
 		handler, err := gateway.NewServer(gateway.NewRegistry(provider), file, gateway.ServerOptions{FixtureProjection: agents.FixtureProjection(store.DB, l, q)})
 		if err != nil {
@@ -107,7 +108,7 @@ func TestM5TreeRunningChildCancelled(t *testing.T) {
 	mustDo(t, err)
 	def, err := catalog.Pin(lead.RootID)
 	mustDo(t, err)
-	db := w.roles.Agents
+	db := ledgertest.OpenScopedWorker(t, w.roles.Owner)
 	mustDo(t, db.PinAgentPlaybook(ctx, lead, def.Digest))
 	scope.Tools = []string{"list_evidence"}
 	run, _, err := db.SpawnAgentRun(ctx, lead, ledger.AgentSpawn{

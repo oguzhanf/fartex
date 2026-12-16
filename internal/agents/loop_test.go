@@ -218,7 +218,12 @@ func tableCounts(t *testing.T, w *world) [9]int {
 // no tool takes a case id.
 func TestNoToolCanReadAnotherCaseOrTellItApartFromNothing(t *testing.T) {
 	w := newWorld(t, "x")
-	env := &agents.Env{Store: w.roles.Agents, CaseID: w.A.Case.ID, RunID: ledger.NewID(), Limits: agents.DefaultLimits()}
+	run, _, err := w.roles.API.StartInvestigation(t.Context(), w.A.Case.ID, "fixture")
+	mustDo(t, err)
+	if _, started, err := w.roles.Agents.BeginAgentRun(t.Context(), run.ID); err != nil || !started {
+		t.Fatalf("start tool fixture: started=%v, err=%v", started, err)
+	}
+	env := &agents.Env{Store: w.roles.Agents, CaseID: w.A.Case.ID, RunID: run.ID, Limits: agents.DefaultLimits()}
 	tools := agents.Tools()
 	absent := ledger.NewID()
 	type probe struct {

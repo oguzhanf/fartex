@@ -24,6 +24,8 @@ const (
 	RoleDetect    = "fartex_detect"
 	// RoleAgents is the investigator (M1d). Migration 0010_agents.sql creates it.
 	RoleAgents = "fartex_agents"
+	// RoleScopedWorker is only provisioned by the offline fixture harness.
+	RoleScopedWorker = "fartex_scoped_worker"
 	// Brokered collection services receive passwords only once independently wired.
 	RoleConnectors = "fartex_connectors"
 	RoleCustody    = "fartex_custody"

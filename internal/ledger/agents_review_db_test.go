@@ -300,6 +300,7 @@ func TestAgentNeighboursNeverReturnAnEntityOfAnotherCase(t *testing.T) {
 	// An edge of case A whose other end is an entity of case B.
 	mustExec(t, w.roles.Owner, `INSERT INTO edges (id, case_id, src_entity_id, dst_entity_id, kind, certainty, first_seen, last_seen, count)
 		VALUES ($1, $2, $3, $4, 'ran_on', 'observed', now(), now(), 1)`, ledger.NewID(), w.caseA.ID, w.entityA, w.entityB)
+	ctx = ledger.WithLegacyRun(ctx, claimRun(t, w, w.caseA.ID).ID)
 	got, _, err := w.roles.Agents.AgentNeighbours(ctx, w.caseA.ID, w.entityA, "", 50)
 	if err != nil {
 		t.Fatal(err)
@@ -472,8 +473,10 @@ func TestInvestigatorLostTheGrantsNothingUses(t *testing.T) {
 	w := seedAgentWorld(t)
 	refusedWith(t, w.roles.Agents, "read edge sources", "42501", `SELECT count(*) FROM edge_sources`)
 	refusedWith(t, w.roles.Agents, "read an entity key", "42501", `SELECT key FROM entities`)
-	if _, err := w.roles.Agents.Exec(context.Background(), `SELECT id, kind, display, attrs FROM entities`); err != nil {
-		t.Errorf("the investigator can no longer read entities: %v", err)
+	refusedWith(t, w.roles.Agents, "unscoped entity display", "42501", `SELECT id, kind, display, attrs FROM entities`)
+	run := claimRun(t, w, w.caseA.ID)
+	if _, err := w.roles.Agents.AgentEntity(ledger.WithLegacyRun(t.Context(), run.ID), w.caseA.ID, w.entityA); err != nil {
+		t.Errorf("the running investigator cannot read its entity: %v", err)
 	}
 }
 
@@ -588,8 +591,8 @@ func TestFreshAndUpgradedLedgersHoldTheSameRightsAndTriggers(t *testing.T) {
 				if !strings.Contains(dump, "fartex_agents col entities|key|false|false|false|") {
 					t.Error("the investigator still reads entities.key")
 				}
-				if !strings.Contains(dump, "fartex_agents col entities|display|true|") {
-					t.Error("the investigator cannot read entities.display")
+				if !strings.Contains(dump, "fartex_agents col entities|display|false|false|false|") {
+					t.Error("the investigator has direct rights on entities.display")
 				}
 				if !strings.Contains(dump, "fartex_agents col agent_runs|model_id|true|false|true|") {
 					t.Error("the investigator cannot read and update agent_runs.model_id")
@@ -600,9 +603,9 @@ func TestFreshAndUpgradedLedgersHoldTheSameRightsAndTriggers(t *testing.T) {
 				if !strings.Contains(dump, "fartex_api col service_health|state|true|false|false|") {
 					t.Error("the api cannot read service_health")
 				}
-				// 0014: the investigator reads and inserts the time of a heartbeat and cannot update it.
-				if !strings.Contains(dump, "fartex_agents col service_health|checked_at|true|true|false|") {
-					t.Error("the investigator may update service_health.checked_at, or cannot read or insert it")
+				// The heartbeat timestamp is stamped by the database, never read or updated by this role.
+				if !strings.Contains(dump, "fartex_agents col service_health|checked_at|false|true|false|") {
+					t.Error("the investigator needs insert-only access to service_health.checked_at")
 				}
 				if !strings.Contains(dump, "fartex_agents col service_health|state|true|true|true|") {
 					t.Error("the investigator cannot update service_health.state")

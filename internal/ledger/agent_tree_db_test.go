@@ -14,9 +14,10 @@ func treeFixture(t *testing.T) (m5World, *ledgertest.Roles, ledger.AgentRunLease
 	t.Helper()
 	f := m5Fixture(t)
 	roles := ledgertest.RolesFor(t, f.admin)
+	roles.Scoped = ledgertest.OpenScopedWorker(t, f.admin)
 	lead := f.projectionLease(t, []string{ledger.NewID(), ledger.NewID()}, []string{ledger.NewID()},
 		[]string{"list_evidence", "get_entity", "timeline"})
-	if err := roles.Agents.PinAgentPlaybook(t.Context(), lead.Lease, treeDigest); err != nil {
+	if err := roles.Scoped.PinAgentPlaybook(t.Context(), lead.Lease, treeDigest); err != nil {
 		t.Fatal(err)
 	}
 	s := lead.Scope
@@ -30,7 +31,7 @@ func treeFixture(t *testing.T) (m5World, *ledgertest.Roles, ledger.AgentRunLease
 func TestM5TreeInheritsScopeAndLimits(t *testing.T) {
 	ctx := t.Context()
 	f, roles, lead, valid := treeFixture(t)
-	if err := roles.Agents.PinAgentPlaybook(ctx, lead, treeDigest[:63]+"1"); err == nil {
+	if err := roles.Scoped.PinAgentPlaybook(ctx, lead, treeDigest[:63]+"1"); err == nil {
 		t.Fatal("accepted a different release")
 	}
 	variants := map[string]func(*ledger.AgentSpawn){
@@ -58,7 +59,7 @@ func TestM5TreeInheritsScopeAndLimits(t *testing.T) {
 		}
 		in := valid
 		change(&in)
-		if _, _, err := roles.Agents.SpawnAgentRun(ctx, lead, in); err == nil {
+		if _, _, err := roles.Scoped.SpawnAgentRun(ctx, lead, in); err == nil {
 			t.Fatalf("accepted %s before any slot was allocated", name)
 		}
 	}
@@ -73,7 +74,7 @@ func TestM5TreeInheritsScopeAndLimits(t *testing.T) {
 		go func() {
 			in := valid
 			change(&in)
-			run, created, err := roles.Agents.SpawnAgentRun(ctx, lead, in)
+			run, created, err := roles.Scoped.SpawnAgentRun(ctx, lead, in)
 			results <- result{name, run, created, err}
 		}()
 	}
@@ -89,7 +90,7 @@ func TestM5TreeInheritsScopeAndLimits(t *testing.T) {
 			t.Errorf("accepted %s", got.name)
 		}
 	}
-	child, scope, err := roles.Agents.ClaimAgentChild(ctx, lead, id)
+	child, scope, err := roles.Scoped.ClaimAgentChild(ctx, lead, id)
 	if err != nil || child.ParentID != lead.RunID || child.RootID != lead.RootID ||
 		child.Deadline.After(lead.Deadline) || child.Deadline.After(valid.Scope.End.Add(time.Minute)) ||
 		len(scope.Tools) != 1 || scope.Tools[0] != "list_evidence" || !scope.Start.Equal(valid.Scope.Start) ||
@@ -99,7 +100,7 @@ func TestM5TreeInheritsScopeAndLimits(t *testing.T) {
 	second := valid
 	second.Role, second.Slot, second.PlaybookStep = "bulk_extraction", "chronology", "chronology"
 	for _, parent := range []ledger.AgentRunLease{child, lead} {
-		if _, _, err := roles.Agents.SpawnAgentRun(ctx, parent, second); err == nil {
+		if _, _, err := roles.Scoped.SpawnAgentRun(ctx, parent, second); err == nil {
 			t.Fatal("depth or active limit bypassed")
 		}
 	}
@@ -115,30 +116,30 @@ func TestM5TreeInheritsScopeAndLimits(t *testing.T) {
 	// two blocked reviews, with both gaps and no invented references.
 	gaps := []string{"source_gap", "clock_uncertain"}
 	identity := ledger.AgentStepResult{RunID: id, Step: "identity", Code: "identity_uncertain", Gaps: gaps[:1]}
-	if err := roles.Agents.SaveAgentStep(ctx, child, identity); err != nil {
+	if err := roles.Scoped.SaveAgentStep(ctx, child, identity); err != nil {
 		t.Fatal(err)
 	}
-	run, created, err := roles.Agents.SpawnAgentRun(ctx, lead, second)
+	run, created, err := roles.Scoped.SpawnAgentRun(ctx, lead, second)
 	if err != nil || !created {
 		t.Fatal("second slot", err)
 	}
-	chronology, _, err := roles.Agents.ClaimAgentChild(ctx, lead, run.ID)
+	chronology, _, err := roles.Scoped.ClaimAgentChild(ctx, lead, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clock := ledger.AgentStepResult{RunID: run.ID, Step: "chronology", Code: "clock_uncertain", Gaps: gaps[1:]}
-	if err := roles.Agents.SaveAgentStep(ctx, chronology, clock); err != nil {
+	if err := roles.Scoped.SaveAgentStep(ctx, chronology, clock); err != nil {
 		t.Fatal(err)
 	}
 	review := ledger.AgentStepResult{RunID: lead.RunID, Step: "review", Code: "reviews_joined", Children: []string{id, run.ID}, Gaps: gaps}
-	if roles.Agents.SaveAgentStep(ctx, lead, review) == nil {
+	if roles.Scoped.SaveAgentStep(ctx, lead, review) == nil {
 		t.Fatal("claimed an evidence-free success")
 	}
 	review.Code = "review_blocked"
-	if err := roles.Agents.SaveAgentStep(ctx, lead, review); err != nil {
+	if err := roles.Scoped.SaveAgentStep(ctx, lead, review); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := roles.Agents.AgentTreeSteps(ctx, lead); err != nil || len(rows) != 3 {
+	if rows, err := roles.Scoped.AgentTreeSteps(ctx, lead); err != nil || len(rows) != 3 {
 		t.Fatal("blocked reviews", rows, err)
 	}
 }
@@ -146,11 +147,11 @@ func TestM5TreeInheritsScopeAndLimits(t *testing.T) {
 func TestM5TreeIdempotentSpawnAndStop(t *testing.T) {
 	ctx := t.Context()
 	f, roles, lead, in := treeFixture(t)
-	first, created, err := roles.Agents.SpawnAgentRun(ctx, lead, in)
+	first, created, err := roles.Scoped.SpawnAgentRun(ctx, lead, in)
 	if err != nil || !created {
 		t.Fatal("spawn", err)
 	}
-	again, created, err := roles.Agents.SpawnAgentRun(ctx, lead, in)
+	again, created, err := roles.Scoped.SpawnAgentRun(ctx, lead, in)
 	if err != nil || created || again.ID != first.ID || count(t, f.admin, "SELECT count(*) FROM agent_tree_jobs") != 1 ||
 		count(t, f.admin, "SELECT count(*) FROM audit_log WHERE action='agent.tree_spawn' AND object_id=$1", first.ID) != 1 {
 		t.Fatal("duplicate slot", err)
@@ -158,14 +159,14 @@ func TestM5TreeIdempotentSpawnAndStop(t *testing.T) {
 	if _, _, err := f.db.AgentLease(ctx, first.ID, 1); err == nil {
 		t.Fatal("queued child obtained a lease")
 	}
-	old, oldScope, err := roles.Agents.ClaimAgentChild(ctx, lead, first.ID)
+	old, oldScope, err := roles.Scoped.ClaimAgentChild(ctx, lead, first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := roles.Agents.ClaimAgentChild(ctx, lead, first.ID); err == nil {
+	if _, _, err := roles.Scoped.ClaimAgentChild(ctx, lead, first.ID); err == nil {
 		t.Fatal("fresh claim stolen")
 	}
-	if _, _, err := roles.Agents.ClaimAgentChild(ctx, old, first.ID); err == nil {
+	if _, _, err := roles.Scoped.ClaimAgentChild(ctx, old, first.ID); err == nil {
 		t.Fatal("child refreshed itself")
 	}
 	pending := f.turn(t, lead.RunID)
@@ -182,12 +183,12 @@ func TestM5TreeIdempotentSpawnAndStop(t *testing.T) {
 	if _, err := f.db.ReserveAgentTurn(ctx, pending); err == nil {
 		t.Fatal("expired claim reserved before reclaim")
 	}
-	current, scope, err := roles.Agents.ClaimAgentChild(ctx, lead, first.ID)
+	current, scope, err := roles.Scoped.ClaimAgentChild(ctx, lead, first.ID)
 	if err != nil || current.Generation <= old.Generation || !current.Deadline.Equal(old.Deadline) {
 		t.Fatal("reclaim", err)
 	}
 	blocked := ledger.AgentStepResult{RunID: first.ID, Step: "identity", Code: "identity_uncertain", Gaps: []string{"source_gap"}}
-	if roles.Agents.SaveAgentStep(ctx, old, blocked) == nil || roles.API.StopAgentTree(ctx, f.caseID, lead.RunID, ledger.NewID()) == nil {
+	if roles.Scoped.SaveAgentStep(ctx, old, blocked) == nil || roles.API.StopAgentTree(ctx, f.caseID, lead.RunID, ledger.NewID()) == nil {
 		t.Fatal("stale result or unauthorized stop")
 	}
 	turn := f.turn(t, lead.RunID)
@@ -202,12 +203,12 @@ func TestM5TreeIdempotentSpawnAndStop(t *testing.T) {
 		t.Fatal("dispatch survived stop")
 	}
 	if _, _, err := f.db.AgentLease(ctx, first.ID, current.Generation); err == nil ||
-		roles.Agents.SaveAgentStep(ctx, current, blocked) == nil ||
+		roles.Scoped.SaveAgentStep(ctx, current, blocked) == nil ||
 		count(t, f.admin, "SELECT count(*) FROM agent_workers WHERE active") != 0 ||
 		count(t, f.admin, "SELECT count(*) FROM agent_tree_jobs WHERE status='stopped'") != 1 {
 		t.Fatal("child survived stop")
 	}
-	if _, _, err := roles.Agents.SpawnAgentRun(ctx, lead, in); err == nil {
+	if _, _, err := roles.Scoped.SpawnAgentRun(ctx, lead, in); err == nil {
 		t.Fatal("spawn after stop")
 	}
 	if err := roles.API.StopAgentTree(ctx, f.caseID, lead.RunID, f.actor); err != nil ||

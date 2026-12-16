@@ -20,6 +20,7 @@ import (
 	"github.com/oguzhanf/fartex/internal/gateway"
 	"github.com/oguzhanf/fartex/internal/gateway/openaicompat"
 	"github.com/oguzhanf/fartex/internal/ledger"
+	"github.com/oguzhanf/fartex/internal/ledger/ledgertest"
 )
 
 type m5OfflineGate struct{}
@@ -88,7 +89,7 @@ func TestM5RouteDegradedServices(t *testing.T) {
 				execReachFixture(t, f, "UPDATE agent_workers SET max_input=1 WHERE id=$1", run)
 			}
 			db := m5ServiceRole(t, f, "fartex_gateway")
-			worker := m5ServiceRole(t, f, "fartex_agents")
+			worker := ledgertest.OpenScopedWorker(t, f.db)
 			lease, scope, err := db.AgentLease(ctx, run, 1)
 			if err != nil {
 				t.Fatal(err)

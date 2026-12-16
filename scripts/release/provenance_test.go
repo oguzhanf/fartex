@@ -43,7 +43,18 @@ func TestM8S4RegisterMatchesInventory(t *testing.T) {
 		t.Fatal("missing M8 register")
 	}
 	seen := map[string]bool{}
-	held := 0
+	// Owner acceptance is recorded separately from schema 1 clearance.
+	// Pin the reviewed materials so acceptance cannot move to another build.
+	const otel = "v1.47.0 Apache-2.0 AND BSD-3-Clause 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40"
+	accepted := map[string]string{
+		"go.opentelemetry.io/otel":        otel,
+		"go.opentelemetry.io/otel/log":    otel,
+		"go.opentelemetry.io/otel/metric": otel,
+		"go.opentelemetry.io/otel/trace":  otel,
+		"gcr.io/distroless/cc-debian12":   "nonroot Apache-2.0 sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f",
+		"golang":                          "1.26.12-bookworm BSD-3-Clause sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff",
+		"rust":                            "1.95.0-bookworm MIT OR Apache-2.0 sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1",
+	}
 	for _, row := range strings.Split(tables, "\n") {
 		if !strings.HasPrefix(row, "| `") {
 			continue
@@ -59,8 +70,11 @@ func TestM8S4RegisterMatchesInventory(t *testing.T) {
 		}
 		seen[name] = true
 		switch field(len(cells) - 4) {
-		case "needs-owner":
-			held++
+		case "accepted by owner 2026-12-16":
+			if accepted[name] != version+" "+want+" "+field(len(cells)-6) {
+				t.Fatalf("unrecognized owner acceptance for %s", name)
+			}
+			delete(accepted, name)
 			want = ""
 		case "clear":
 		default:
@@ -71,8 +85,8 @@ func TestM8S4RegisterMatchesInventory(t *testing.T) {
 			t.Error("S4 Node digest differs from the registered API builder")
 		}
 	}
-	if len(seen) != 34 || held != 7 || !seen["node"] {
-		t.Fatalf("review S4 coverage: %d rows, %d holds", len(seen), held)
+	if len(seen) != 34 || len(accepted) != 0 || !seen["node"] {
+		t.Fatalf("review S4 coverage: %d rows, %d missing acceptances", len(seen), len(accepted))
 	}
 }
 

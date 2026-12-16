@@ -427,9 +427,17 @@ func TestHeartbeatUsesTheClockAtTheWrite(t *testing.T) {
 	if !beforeWrite.After(transactionStart) {
 		t.Fatal("the heartbeat fixture did not establish a later write")
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO service_health (service, state) VALUES ('gateway', 'reachable')
+		ON CONFLICT (service) DO UPDATE SET state = EXCLUDED.state`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The writer cannot read checked_at. Verify the committed update independently.
 	var checked time.Time
-	if err := tx.QueryRow(ctx, `INSERT INTO service_health (service, state) VALUES ('gateway', 'reachable')
-		ON CONFLICT (service) DO UPDATE SET state = EXCLUDED.state RETURNING checked_at`).Scan(&checked); err != nil {
+	if err := w.roles.Owner.QueryRow(ctx, `SELECT checked_at FROM service_health
+		WHERE service='gateway' AND state='reachable'`).Scan(&checked); err != nil {
 		t.Fatal(err)
 	}
 	if checked.Before(beforeWrite) {
