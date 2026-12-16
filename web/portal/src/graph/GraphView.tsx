@@ -1,7 +1,7 @@
 import { createRenderer, type Dot } from "./cyRenderer";
-import { admitPairs } from "./liveGraph";
 import { bundleGraph, openingCards } from "./bundles";
-import { routeRelationship, touchesRoute } from "./gutter";
+import { nearestRoute } from "./gutter";
+import { routePairs } from "./liveGraph";
 import { BundleDrawer } from "./BundleDrawer";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from "react";
 import { useCommand } from "../commands";
@@ -37,7 +37,7 @@ import type { Focus } from "./activityView";
 import { dimmedBy, type Span, type TimePoint } from "./timebrush";
 import { KIND_ICON } from "./card";
 import { CardLayer } from "./Cards";
-import { mixHex } from "./colors";
+import { mixHex, relationshipStroke } from "./colors";
 import { ALL_SEVERITIES, VIEW_KINDS, activeFilterCount, allFilters, collapseFilters, isFiltered, isVisible, matchNodes, type Filters } from "./filter";
 import { createCoalescer } from "./frame";
 import { buildGeometry, visibleEdges } from "./geometry";
@@ -381,6 +381,7 @@ export default function GraphView(p: GraphViewProps) {
   const [cards, setCards] = useState<number[]>([]);
   const [hovered, setHovered] = useState<string | null>(null);
   const [edgeFocus, setEdgeFocus] = useState<string | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
   const hoverEdge = useRef<{ id: string; point: P } | null>(null);
   const [narrow, setNarrow] = useState(false);
   const [foldFilters, setFoldFilters] = useState(false);
@@ -607,25 +608,22 @@ export default function GraphView(p: GraphViewProps) {
         const a = cards.get(e.reversed ? e.dst : e.src), b = cards.get(e.reversed ? e.src : e.dst);
         if (!a || !b || e.src === e.dst) return [];
         const w = measureText(e.label);
-        const route = routeRelationship(a, b, occupied, w, size);
-        if (!route) return [];
-        const priority = active === e.id ? 3 : relationships.current.ownerByEdge.has(e.id) ? 2 : s.relatedEdges?.has(e.id) ? 1 : 0;
-        return [{ index, ...route, priority, label: e.label, w }];
+        const priority = edgeFocus === e.id ? 3 : relationships.current.ownerByEdge.has(e.id) ? 2 : s.relatedEdges?.has(e.id) ? 1 : 0;
+        return [{ id: e.id, source: a, target: b, priority, label: e.label, w }];
       });
-      const pairs = admitPairs(candidates, size, occupied, props.labelsOn);
+      const pairs = routePairs(candidates, size, occupied, props.labelsOn);
       if (pairs.length !== lastPairCount) {
         lastPairCount = pairs.length;
         setPairCount(lastPairCount);
       }
-      const lines = pairs.map(({ index }) => {
-        const i = candidates[index].index;
+      const lines = pairs.map(({ id, path }) => {
+        const i = relationships.current.edgeIndex.get(id)!;
         const e = g.edges[i];
         const style = reduceEdge({ src: g.ids[e.src], dst: g.ids[e.dst], eid: e.id, label: e.label }, s);
-        return { path: candidates[index].path,
-          color: active === e.id ? s.theme.accent : style.color, width: active === e.id ? 2.4 : Math.max(1.6, style.size),
-          pattern: s.model.edges[i].presentation?.style ?? "solid" };
+        const pattern = s.model.edges[i].presentation?.style ?? "solid";
+        return { path, ...relationshipStroke(pattern, style, s.theme.text, active === id ? s.theme.accent : undefined) };
       });
-      hits = pairs.map(({ index, box }) => ({ id: g.edges[candidates[index].index].id, box, path: candidates[index].path }));
+      hits = pairs;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       renderer.paint(ctx, dots, lines, f);
       ctx.setTransform(f, 0, 0, f, 0, 0);
@@ -663,10 +661,9 @@ export default function GraphView(p: GraphViewProps) {
         ctx.fillStyle = unknown ? th.tones.wait : th.text;
         lines.forEach((line, i) => ctx.fillText(line, (box.x0 + box.x1 - measureText(line)) / 2, (box.y0 + box.y1) / 2 + (i - (lines.length - 1) / 2) * 13));
       };
-      for (const { index, box, caption } of pairs) {
+      for (const { id, box, caption } of pairs) {
         if (!caption) continue;
-        const e = g.edges[candidates[index].index];
-        drawEdgeLabel(box, [caption], active === e.id, e.label === UNKNOWN_RELATION);
+        drawEdgeLabel(box, [caption], active === id, caption === UNKNOWN_RELATION);
       }
     };
 
@@ -855,6 +852,9 @@ export default function GraphView(p: GraphViewProps) {
         selected: i === undefined ? null : { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y },
       });
       if (small && tall) v.spread = Math.max(1, (size.w - 32) / ((b.x1 - b.x0) * v.s));
+      // Fitting a tall Activity column must not squeeze out the caption
+      // gutter when the canvas has room for the full compact-card pitch.
+      if (!trail && cardable) v.spread = Math.max(1, Math.min(205 / COL_W, (size.w - 32) / (b.x1 - b.x0)) / v.s);
       return v;
     };
     const contentChanged = () => {
@@ -907,14 +907,13 @@ export default function GraphView(p: GraphViewProps) {
       for (const { id, box } of hits) {
         if (pt.x >= box.x0 && pt.x <= box.x1 && pt.y >= box.y0 && pt.y <= box.y1) return relationships.current.edgeIndex.has(id) ? id : null;
       }
-      for (const { id, path } of hits) {
-        if (relationships.current.edgeIndex.has(id) && touchesRoute(path, pt)) return id;
-      }
-      return null;
+      const id = nearestRoute(hits, pt);
+      return id && relationships.current.edgeIndex.has(id) ? id : null;
     };
     const setLineHover = (id: string | null, point?: P) => {
       if (id === (hoverEdge.current?.id ?? null)) return;
       hoverEdge.current = id && point ? { id, point } : null;
+      setHoverId(id);
       wake();
     };
     const mark = () => {
@@ -1161,6 +1160,7 @@ export default function GraphView(p: GraphViewProps) {
       return edge && shown(edge.src) && shown(edge.dst) ? id : null;
     });
     hoverEdge.current = null;
+    setHoverId(null);
   }, [geo, edgeIndex, shown, mode]);
 
   // A selection made outside the graph moves the view to the node.
@@ -1291,6 +1291,8 @@ export default function GraphView(p: GraphViewProps) {
         return;
       }
       if (edges.length === 0) return;
+      hoverEdge.current = null;
+      setHoverId(null);
       const step = e.key === "]" ? 1 : -1;
       const next = at < 0 ? (step === 1 ? 0 : edges.length - 1) : (at + step + edges.length) % edges.length;
       setEdgeFocus(geo.edges[edges[next]]?.id ?? null);
@@ -1350,6 +1352,7 @@ export default function GraphView(p: GraphViewProps) {
   }, [p.model]);
   const selected = selectedId ? model.byId.get(selectedId) : undefined;
   const focusedRelationship = edgeFocus === null ? undefined : describeEdge(edgeFocus);
+  const preview = hoverId === null ? focusedRelationship : describeEdge(hoverId);
   // Empty: nothing but the case and the endpoints that are enrolled. The note says how to start.
   const empty = !p.loading && model.nodes.every((n) => n.kind === "case" || n.kind === "endpoint");
   const viewKinds = VIEW_KINDS[p.view];
@@ -1622,6 +1625,7 @@ export default function GraphView(p: GraphViewProps) {
           }}>{openBundles.length === 1 ? "Collapse group" : "Collapse groups"}</button>}
         </div>
         {model.edges.length > 0 && <span className="relationship-hint muted small" data-labels-on={p.labelsOn}>
+          {preview && <strong>{preview.label} · {preview.presentation?.certaintyText ?? "Not stated"} · </strong>}
           {moreBelow && <strong>↓ More below · </strong>}
           {pairCount} {pairCount === 1 ? "line" : "lines"} visible · Labels {p.labelsOn ? "on" : "off"} · Use [ and ] to browse relationships.
         </span>}

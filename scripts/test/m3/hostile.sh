@@ -1,8 +1,9 @@
 #!/bin/sh
 # Run the M3 rendering-safety browser gate in a sealed container (no network, 2 GiB, 2 CPUs).
-# usage: sh scripts/test/m3/hostile.sh [real|mutations|all] [mutation-script]
-# Needs web/portal/dist (npm run build) and Docker. Objects are named fxm3h-*; they are removed at the end.
-# Screenshots and focus-1.json go to .private/status-page/m3h/ (git-ignored).
+# usage: sh scripts/test/m3/hostile.sh [real|mutations|all]
+# Needs web/portal/dist (or FXM3H_DIST) and Docker. FXM3H_OFFLINE=1 requires
+# a preloaded browser base. The base stays cached, the test image and run are removed.
+# Screenshots and focus-1.json go to FXM3H_OUT or .private/status-page/m3h/ (git-ignored).
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH='' cd -- "$here/../../.." && pwd)
@@ -25,6 +26,10 @@ mkdir "$ctx/dist" "$ctx/base"
 cp -R "$dist"/. "$ctx/dist/"
 cp "$here/hostile.Dockerfile" "$here/hostile.browser.mjs" "$here/hostile.fixture.mjs" "$here/hostile.mutations.mjs" "$ctx/"
 if ! docker image inspect "$prefix-browser-base:dev" >/dev/null 2>&1; then
+    if [ "${FXM3H_OFFLINE:-}" = 1 ]; then
+        echo 'hostile: preload the reviewed browser base in the private engine' >&2
+        exit 1
+    fi
     # One time, with network: the reviewed browser image from build/browser.Dockerfile.
     mkdir -p "$ctx/base/scripts/test/browser" "$ctx/base/scripts/test/m2" "$ctx/base/build"
     cp "$root"/scripts/test/browser/package*.json "$root"/scripts/test/browser/*.mjs "$root/scripts/test/browser/run.sh" "$ctx/base/scripts/test/browser/"
@@ -35,7 +40,7 @@ fi
 docker build -q --pull=false --network none -f "$ctx/hostile.Dockerfile" --build-arg "BASE=$prefix-browser-base:dev" -t "$prefix-hostile:dev" "$ctx" >/dev/null
 mkdir -p "$out"
 status=0
-docker run --name "$name" --network none --memory 2g --cpus 2 --cap-drop ALL --security-opt no-new-privileges \
+docker run --pull never --name "$name" --network none --memory 2g --cpus 2 --cap-drop ALL --security-opt no-new-privileges \
     --tmpfs /tmp:mode=1777 -e "FXM3H_MODE=$mode" ${FXM3H_DUMP:+-e FXM3H_DUMP=1} "$prefix-hostile:dev" >"$out/last-run.json" || status=$?
 docker cp "$name:/results/." "$out/" >/dev/null 2>&1 || true
 echo "hostile: mode=$mode status=$status results=$out"

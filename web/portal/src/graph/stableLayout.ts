@@ -49,6 +49,7 @@ class Band {
  * and discards it on access loss. A full read can reuse the same reservations. */
 export function placeStableNodes(
   nodes: readonly (GraphDocNode | { id: string; column: number })[], edges: readonly Pick<GraphAssertion, "sourceId" | "targetId">[], prior: SlotMap,
+  staggerColumn?: number,
 ): SlotMap {
   const slots = new Map(prior);
   const bands = new Map<number, Band>();
@@ -56,7 +57,10 @@ export function placeStableNodes(
     if (!bands.has(col)) bands.set(col, new Band());
     return bands.get(col)!;
   }
-  for (const { col, row } of prior.values()) band(col).reserve(row);
+  // Reserve pins in the column's local grid. Existing world coordinates
+  // never change, even if they predate a staggered layout.
+  const offset = (col: number) => col === staggerColumn ? 0.5 : 0;
+  for (const { col, row } of prior.values()) band(col).reserve(row - offset(col));
 
   const neighbours = new Map<string, string[]>();
   function connect(id: string, other: string) {
@@ -75,7 +79,7 @@ export function placeStableNodes(
     const node = byId.get(id)!;
     const col = "column" in node ? node.column : columns[node.kind];
     const anchor = neighbours.get(id)?.sort().find(other => slots.has(other));
-    const row = band(col).take(anchor === undefined ? 0 : slots.get(anchor)!.row);
+    const row = band(col).take(anchor === undefined ? 0 : slots.get(anchor)!.row - offset(col)) + offset(col);
     slots.set(id, { col, row });
   }
   return slots;

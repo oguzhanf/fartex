@@ -1,5 +1,10 @@
 #!/bin/sh
 # Run in an independent Debian controller. Never mount the host engine socket.
+# Stage m3/ beside this script, including hostile.sh, hostile.Dockerfile and
+# hostile.*.mjs. Before disconnecting, load build/browser.Dockerfile's final
+# image as fxm3h-browser-base:dev in the private engine (or use FXM3H_PREFIX).
+# Set FXM3H_DIST to the absolute path of the reviewed portal build inside
+# the controller if web/portal/dist is not staged in the normal repo layout.
 set -eu
 umask 077
 mode=${1:-}
@@ -54,6 +59,10 @@ exit_check() (
         -v "$FXM3_INPUT:/input:ro" -v "$results:/results" "$@"
 )
 exit_check /tests/receipt.mjs "$mode" /input/receipt.json /input/ground-truth.json
+# Require both the sealed portal run and its negative controls. Keep this
+# invocation's evidence with its receipt, never reuse a previous report.
+FXM3H_OFFLINE=1 FXM3H_OUT="$results" sh "$here/hostile.sh" all
+[ -s "$results/focus-1.json" ] || fail 'missing rendering-safety report'
 exit_check /tests/reconcile.mjs "$mode" /input/ground-truth.json /results
 # Pressure always runs against a separate synthetic case in the disposable kit.
 sh "$here/pressure.sh" > "$work/pressure"

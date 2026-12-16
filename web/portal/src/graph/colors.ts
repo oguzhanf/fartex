@@ -24,3 +24,13 @@ export function mixHex(a: string, b: string, t: number): string {
   if (!x || !y) return a;
   return `#${hex2(x[0] + (y[0] - x[0]) * t)}${hex2(x[1] + (y[1] - x[1]) * t)}${hex2(x[2] + (y[2] - x[2]) * t)}`;
 }
+
+/** Sparse dots need the full theme foreground even when other links are dimmed. */
+export function relationshipStroke(pattern: "solid" | "dashed" | "dotted", style: { color: string; size: number }, foreground: string, active?: string) {
+  const possible = pattern === "dotted";
+  return {
+    pattern,
+    color: active ?? (possible ? foreground : style.color),
+    width: Math.max(style.size, possible ? (active ? 3 : 2.4) : active ? 2.4 : 1.6),
+  };
+}

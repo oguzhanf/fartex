@@ -1,8 +1,20 @@
 import { expect, it } from "vitest";
 import type { GraphAssertion, GraphProjection } from "../graphApi";
-import { doc, entity, gnode, kase } from "../fixtures";
+import { doc, entity, gedge, gnode, kase } from "../fixtures";
 import { buildDocModel } from "./model";
 import { adaptProjection, admitPairs, projectModel, viewSlots } from "./liveGraph";
+
+it("leaves a passage through files for process to address lines without moving reserved cards", () => {
+  const nodes = [entity("p", "process", "P"), entity("f", "file", "F"), entity("a", "address", "A")];
+  const edges = [gedge("wrote", "entity:p", "entity:f"), gedge("connected_to", "entity:p", "entity:a")];
+  const model = buildDocModel({ kase: null, doc: doc(nodes, edges) }, { view: "activity" });
+  const slots = viewSlots(model, new Map());
+  expect(slots.get("entity:f")?.row).toBe(0.5);
+  expect(slots.get("entity:p")?.row).toBe(slots.get("entity:a")?.row);
+  expect(viewSlots(model, slots)).toEqual(slots);
+  const pin = { col: 3, row: 1.75 };
+  expect(viewSlots(model, new Map([["entity:f", pin]])).get("entity:f")).toEqual(pin);
+});
 
 it("reserves hidden rows and fractional pins through overflow in independent live views", () => {
   const findings = Array.from({ length: 81 }, (_, i) => gnode(`finding:${i}`, { kind: "finding", label: `Rule ${i}` }));
@@ -53,4 +65,10 @@ it("admits only whole pairs and retains the same line mask when captions are hid
     expect(pairs[0].caption).toBe(on ? "runs as" : null);
     expect(admitPairs(candidates, { w: 160, h: 120 }, [pairs[0].box], on)).toEqual([]);
   }
+});
+
+it("keeps consecutive decimal revisions distinct past the safe integer range", () => {
+  const revisions = ["9007199254740992", "9007199254740993", "9223372036854775807"];
+  const versions = revisions.map(revision => adaptProjection({ revision, nodes: [], edges: [] } as unknown as GraphProjection).version);
+  expect(versions).toEqual(revisions);
 });

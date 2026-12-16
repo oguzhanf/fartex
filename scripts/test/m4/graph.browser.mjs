@@ -107,6 +107,7 @@ function install() {
         if (name === 'stroke' && path?.points.length >= 2) {
           window.frame.lines.push(path.points)
           window.frame.dashes.push(this.getLineDash())
+          window.frame.strokes.push({ color: this.strokeStyle, alpha: this.globalAlpha, width: this.lineWidth, cap: this.lineCap })
         }
         if (name === 'fill' && path?.points.length === 3) window.frame.arrows.push(path.points)
         if (name === 'fill' && path?.box) window.frame.background = path.box
@@ -117,7 +118,7 @@ function install() {
   const clear = ctx.clearRect, text = ctx.fillText
   ctx.clearRect = function (...args) {
     if (this.canvas.matches('.graph-labels')) {
-      window.frame = { lines: [], dashes: [], arrows: [], captions: [], boxes: [], time: document.timeline.currentTime }
+      window.frame = { lines: [], dashes: [], strokes: [], arrows: [], captions: [], boxes: [], time: document.timeline.currentTime }
       window.framesSeen?.push(window.frame)
     }
     return clear.apply(this, args)
@@ -174,7 +175,22 @@ function canvasGeometry() {
     return { id: card.dataset.id, title: card.title, left: r.left - x, right: r.right - x, top: r.top - y, bottom: r.bottom - y }
   })
   const names = [...document.querySelectorAll('[aria-label="Relationships"] [role=listitem]')].map(el => el.getAttribute('aria-label'))
-  return { ...window.frame, cards, width, height, names }
+  // Composite the actual stroke over the computed stage colour, including
+  // both the colour's own alpha and any opacity set on the drawing context.
+  const pixel = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
+  const background = getComputedStyle(document.querySelector('.graph-stage')).backgroundColor
+  const rgb = () => [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3)
+  const strokes = window.frame.strokes.map(s => {
+    pixel.globalAlpha = 1
+    pixel.fillStyle = background
+    pixel.fillRect(0, 0, 1, 1)
+    const base = rgb()
+    pixel.globalAlpha = s.alpha
+    pixel.fillStyle = s.color
+    pixel.fillRect(0, 0, 1, 1)
+    return { ...s, base, ink: rgb() }
+  })
+  return { ...window.frame, strokes, cards, x, y, width, height, names }
 }
 
 const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -186,15 +202,42 @@ function disjoint(boxes) {
   }
 }
 
-function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, width, height, names }, doc, view, on) {
+function contrast(a, b) {
+  const luminance = rgb => rgb.reduce((sum, value, i) => {
+    const c = value / 255
+    return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  }, 0)
+  const ratio = (luminance(a) + 0.05) / (luminance(b) + 0.05)
+  return Math.max(ratio, 1 / ratio)
+}
+
+function checkLanes(lines) {
+  const segments = []
+  for (const [index, path] of lines.entries()) {
+    for (let j = 1; j < path.length; j++) {
+      const a = path[j - 1], b = path[j]
+      const axis = a.y === b.y ? 'x' : 'y'
+      const lane = axis === 'x' ? a.y : a.x
+      const lo = Math.min(a[axis], b[axis]), hi = Math.max(a[axis], b[axis])
+      for (const s of segments) {
+        if (s.index === index || s.axis !== axis || Math.abs(s.lane - lane) >= 1) continue
+        assert.ok(Math.max(lo, s.lo) >= Math.min(hi, s.hi), 'shared relationship segment ' + index + '/' + s.index)
+      }
+      segments.push({ index, axis, lane, lo, hi })
+    }
+  }
+}
+
+function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, strokes, width, height, names }, doc, view, on) {
   assert.equal(lines.length, arrows.length, 'missing arrow')
   assert.equal(boxes.length, on ? lines.length : 0, 'missing caption box')
   disjoint(boxes)
-  const kinds = new Set(), reached = new Set()
+  const kinds = new Set(), reached = new Set(), details = []
   for (const [i, path] of lines.entries()) {
     const start = path[0], end = path.at(-1)
-    const port = p => cards.find(c => near(midY(c), p.y) && (near(c.left, p.x) || near(c.right, p.x)))
-    const source = port(start), target = port(end)
+    const port = (p, from) => cards.find(c => (from ? p.y > c.top && p.y < c.bottom : near(midY(c), p.y)) &&
+      (near(c.left, p.x) || near(c.right, p.x)))
+    const source = port(start, true), target = port(end, false)
     assert.ok(source && target, 'unanchored route ' + JSON.stringify({ start, end }))
     // Activity folds some uncited items into group cards. In that case
     // check the fixture kind and the complete directed accessible name.
@@ -209,6 +252,18 @@ function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, width, hei
     assert.ok(word, 'unexpected directed pair ' + source.id + ' → ' + target.id)
     kinds.add(word)
     reached.add(target.id)
+    const certainty = edge?.certainty ?? 'observed'
+    details.push({ word, certainty: certainty[0].toUpperCase() + certainty.slice(1) })
+    if (view === 'activity') {
+      const direct = { left: Math.min(start.x, end.x), right: Math.max(start.x, end.x), top: end.y, bottom: end.y }
+      const blocked = cards.some(c => c !== source && c !== target && overlaps(direct, c))
+      if (near(midY(source), midY(target)) && !blocked) assert.equal(path.length, 2, 'same-row elbow')
+      if (certainty === 'possible') {
+        const s = strokes[i]
+        assert.ok(s.width >= 2.4 && s.cap === 'round', 'faint dots')
+        assert.ok(contrast(s.ink, s.base) >= 3, 'low dotted contrast')
+      }
+    }
     assert.deepEqual(dashes[i], { observed: [], inferred: [6, 4], possible: [1, 4] }[edge?.certainty ?? 'observed'],
       'stroke certainty for ' + word)
     // In Activity the source can be in a later column than its target.
@@ -238,7 +293,12 @@ function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, width, hei
     assert.ok(!cards.some(c => overlaps(box, c)), 'caption crosses card')
   }
   if (view === 'activity') {
-    for (const word of ['logged on to', 'connected to', 'involves']) assert.ok(kinds.has(word), 'suppressed ' + word)
+    checkLanes(lines)
+    const required = ['logged on to', 'connected to']
+    if (doc.nodes.length === 60) required.push('involves')
+    for (const word of required) assert.ok(kinds.has(word), 'suppressed ' + word)
+    assert.ok(details.some(d => d.certainty === 'Possible'), 'no dotted Activity line')
+    return details
   } else {
     const visible = cards.filter(c => c.id.startsWith('finding:') &&
       c.top >= 34 && c.bottom <= height && c.left >= 0 && c.right <= width)
@@ -344,7 +404,34 @@ function mutateCanvas(data, doc, view) {
   geometryCaught += 3
 }
 
-let caught = 0, bundleCaught = 0, geometryCaught = 0
+function mutateActivity(data, doc, details) {
+  const index = details.findIndex(d => d.certainty === 'Possible')
+  const change = (edit, expected) => {
+    const copy = structuredClone(data)
+    edit(copy)
+    assert.throws(() => checkCanvas(copy, doc, 'activity', true), expected)
+    activityCaught++
+  }
+  change(d => { d.strokes[index].ink = d.strokes[index].base }, /low dotted contrast/)
+  change(d => { d.strokes[index].width = 1 }, /faint dots/)
+  change(d => { d.dashes[index] = [] }, /stroke certainty/)
+  change(d => { d.captions[index] = '' }, /caption belongs/)
+  const straight = data.lines.findIndex(path => path.length === 2)
+  assert.ok(straight >= 0, 'no straight Activity line')
+  change(d => {
+    const [a, b] = d.lines[straight]
+    d.lines[straight] = [a, { ...a, y: a.y + 8 }, { ...b, y: b.y + 8 }, b]
+  }, /same-row elbow/)
+  const [a, b] = data.lines[straight]
+  assert.throws(() => checkLanes([...data.lines, [b, { x: (a.x + b.x) / 2, y: a.y }]]), /shared relationship segment/)
+  activityCaught++
+}
+
+async function checkHint(page, { word, certainty }) {
+  await page.locator('.relationship-hint').filter({ hasText: word + ' · ' + certainty }).waitFor()
+}
+
+let caught = 0, bundleCaught = 0, geometryCaught = 0, activityCaught = 0
 async function exercise(theme, view, doc, groupWord) {
   const host = view === 'hosts', mid = doc.nodes.length === 60
   const findings = doc.nodes.filter(n => n.kind === 'finding')
@@ -378,7 +465,7 @@ async function exercise(theme, view, doc, groupWord) {
   })
   const shot = name => page.screenshot({ path: '/results/' + name + '.png' })
   const settle = () => page.waitForTimeout(450)
-  const button = page.locator('.relationship-toggle')
+  const button = page.getByRole('button', { name: 'Relationship labels', exact: true })
   const focus = page.locator(host ? '.host-relationship[tabindex="0"]' : 'button.gcard').first()
   const mutate = theme === 'light' && view === 'trail' && !mid
   const grow = async () => {
@@ -406,15 +493,40 @@ async function exercise(theme, view, doc, groupWord) {
       const row = await page.evaluate(sample)
       console.log(doc.nodes.length, theme, view, on, row.lines, row.captions, row.names.length)
       if (!mid) await shot(view + '-' + (on ? 'on-' : 'off-') + theme)
-      else if (on && (theme === 'light' || view === 'trail')) await shot((view === 'trail' ? 'case' : view) + '-60-' + theme)
+      else if (on && (theme === 'light' || !host)) await shot((view === 'trail' ? 'case' : view) + '-60-' + theme)
       else if (!on && view === 'trail' && theme === 'light') await shot('case-60-labels-off-light')
       verify(row, on)
-      if (mid) {
-        const mutateGeometry = on && theme === 'light'
+      if (mid || view === 'activity') {
+        const mutateGeometry = mid && on && theme === 'light'
         if (host) await scrollHosts(page, on, mutateGeometry)
         else {
           const data = await page.evaluate(canvasGeometry)
-          checkCanvas(data, doc, view, on)
+          const details = checkCanvas(data, doc, view, on)
+          if (view === 'activity' && on) {
+            // Hold the camera and focus fixed. Every unlabelled path must
+            // have an identical labelled counterpart when L is pressed.
+            await button.click()
+            await settle()
+            const hidden = await page.evaluate(canvasGeometry)
+            checkCanvas(hidden, doc, view, false)
+            assert.deepEqual(hidden.lines, data.lines, 'toggle changed routes')
+            assert.deepEqual(hidden.names, data.names, 'toggle changed accessible names')
+            await page.keyboard.press('l')
+            await settle()
+            assert.equal(await button.getAttribute('aria-pressed'), 'true')
+            const restored = await page.evaluate(canvasGeometry)
+            assert.deepEqual(restored.lines, data.lines, 'unstable routes')
+            assert.deepEqual(restored.captions, data.captions, 'unstable captions')
+            if (mutateGeometry) mutateActivity(data, doc, details)
+          } else if (view === 'activity') {
+            for (const [i, path] of data.lines.entries()) {
+              const tip = path.at(-1)
+              hover = [data.x + tip.x + Math.sign(path[0].x - tip.x) * 14, data.y + tip.y]
+              await page.mouse.move(...hover)
+              await checkHint(page, details[i])
+            }
+            await page.mouse.move(1, 1)
+          }
           if (mutateGeometry) mutateCanvas(data, doc, view)
         }
       }
@@ -438,6 +550,7 @@ async function exercise(theme, view, doc, groupWord) {
       } else await page.locator('.host-row').first().hover()
       await settle()
       verify(await page.evaluate(sample), on)
+      if (view === 'activity' && !on) await page.mouse.move(1, 1)
       await focus.press(']')
       if (host) {
         // The relationship list receives keyboard focus below both SVGs.
@@ -447,7 +560,7 @@ async function exercise(theme, view, doc, groupWord) {
       }
       await settle()
       verify(await page.evaluate(sample), on)
-      if (!on) await traverse(page, host, row.names)
+      if (!on) await traverse(page, host, row.names, view === 'activity')
       await button.focus()
       await page.mouse.move(1, 1)
       if (!host) await checkFrames(page, on)
@@ -550,13 +663,18 @@ async function checkFrames(page, on) {
 
 // Start with ] already pressed. Check both wrap directions as well as
 // relationships that lost a caption collision and are absent from the canvas.
-async function traverse(page, host, names) {
+async function traverse(page, host, names, activity) {
   if (host) await page.locator('.inspect-link:focus').waitFor()
   const expected = host ? await page.locator('.hosts-link-list li').allTextContents() : names
   const read = () => page.evaluate(host => host ? document.activeElement.closest('li')?.textContent
     : document.querySelector('.graph-stage [aria-live]')?.textContent.replaceAll(' — ', ' ').replace(/\.$/, ''), host)
   for (const name of expected) {
     assert.equal(await read(), name, 'bracket traversal')
+    if (activity) {
+      const word = name.match(/ (logged on to|ran on|ran as|connected to|wrote|involves|supports) /)?.[1]
+      assert.ok(word, 'unknown Activity relationship')
+      await checkHint(page, { word, certainty: name.split(' · ').at(-1) })
+    }
     await page.keyboard.press(']')
   }
   assert.equal(await read(), expected[0])
@@ -712,6 +830,8 @@ try {
     console.log('Relationship mutations caught ' + caught + '/4')
   }
   if (!only || only === '60') {
+    assert.equal(activityCaught, 6)
+    console.log('Activity mutations caught ' + activityCaught + '/6')
     assert.equal(geometryCaught, 9)
     console.log('Geometry mutations caught ' + geometryCaught + '/9')
   }

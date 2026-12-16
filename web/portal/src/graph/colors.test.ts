@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mixHex, parseHex } from "./colors";
+import { mixHex, parseHex, relationshipStroke } from "./colors";
 
 describe("parseHex", () => {
   it("reads #rrggbb and #rgb", () => {
@@ -22,4 +22,23 @@ describe("mixHex", () => {
   it("keeps the first colour when one cannot be read", () => {
     expect(mixHex("#ff0000", "nonsense", 0.5)).toBe("#ff0000");
   });
+});
+
+it("keeps possible strokes heavy and at 3:1 contrast even when dimmed in either theme", () => {
+  function light(hex: string) {
+    return parseHex(hex)!.reduce((sum, n, i) => {
+      const v = n / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  }
+  for (const [canvas, text] of [["#eceef2", "#4d5666"], ["#0d1118", "#9aa4b5"]]) {
+    for (const pattern of ["solid", "dashed", "dotted"] as const) {
+      const stroke = relationshipStroke(pattern, { color: canvas, size: 1 }, text);
+      expect(stroke.pattern).toBe(pattern);
+      if (pattern !== "dotted") continue;
+      expect(stroke.width).toBeGreaterThanOrEqual(2.4);
+      const values = [light(canvas), light(stroke.color)].sort((a, b) => a - b);
+      expect((values[1] + 0.05) / (values[0] + 0.05)).toBeGreaterThanOrEqual(3);
+    }
+  }
 });

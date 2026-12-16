@@ -1,15 +1,15 @@
 import type { GraphDoc } from "../api";
 import type { GraphProjection } from "../graphApi";
 import { presentAssertion } from "./assertionPresentation";
-import type { P } from "./camera";
-import { crossesBox } from "./gutter";
+import type { P, Size } from "./camera";
+import { crossesBox, routeRelationship, type Pair } from "./gutter";
 import { placeLabelsAt, type LabelBox } from "./labels";
-import type { GraphModel } from "./model";
+import { activityColumn, type GraphModel } from "./model";
 import { placeStableNodes, type SlotMap } from "./stableLayout";
 
 export function adaptProjection(graph: GraphProjection): GraphDoc {
   return {
-    version: Number(graph.revision), truncated: false, dropped_nodes: 0, endpoints_outside: 0,
+    version: graph.revision, truncated: false, dropped_nodes: 0, endpoints_outside: 0,
     nodes: [...graph.nodes],
     edges: graph.edges.map(e => ({
       id: e.id, source: e.sourceId, target: e.targetId, kind: e.predicate, certainty: e.certainty,
@@ -59,7 +59,11 @@ export function viewSlots(model: GraphModel, prior: SlotMap) {
     lanes.set(col, (lanes.get(col) ?? 0) + 1);
     return { id: n.id, column: col };
   });
-  return placeStableNodes(nodes, model.edges.map(e => ({ sourceId: e.source, targetId: e.target })), prior);
+  // Files sit between processes and addresses. Leave the process row
+  // clear for the direct connection when both kinds of target exist.
+  const stagger = model.view === "activity" && model.edges.some(e => e.kind === "connected_to");
+  return placeStableNodes(nodes, model.edges.map(e => ({ sourceId: e.source, targetId: e.target })), prior,
+    stagger ? activityColumn("file") : undefined);
 }
 
 interface Candidate { x: number; y: number; label: string; w: number; priority: number; height?: number; path?: P[] }
@@ -72,6 +76,28 @@ export function admitPairs(candidates: Candidate[], size: { w: number; h: number
     const point = candidates[index];
     if (pairs.some(p => crossesBox(point.path ?? [], p.box) || crossesBox(candidates[p.index].path ?? [], box))) continue;
     pairs.push({ index, box, caption: on ? point.label : null });
+  }
+  return pairs;
+}
+
+interface Branch { id: string; source: LabelBox; target: LabelBox; w: number; priority: number; label: string }
+
+/** Only admitted captions consume lanes. Resolve ties by stable assertion
+ * ID, reserving straight paths before branches that can move their ports. */
+export function routePairs(edges: Branch[], size: Size, occupied: LabelBox[], on: boolean) {
+  const points = edges.flatMap(e => {
+    if (!e.label.trim()) return [];
+    const route = routeRelationship(e.source, e.target, occupied, e.w, size);
+    return route ? [{ ...e, ...route }] : [];
+  }).sort((a, b) => a.id.length - b.id.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const placed = admitPairs(points, size, occupied, on);
+  placed.sort((a, b) => points[a.index].path.length - points[b.index].path.length);
+  const pairs: Pair[] = [];
+  for (const { index, box, caption } of placed) {
+    const { source, target, id, w } = points[index];
+    if (pairs.some(p => crossesBox(p.path, box))) continue;
+    const route = routeRelationship(source, target, occupied, w, size, pairs);
+    if (route) pairs.push({ id, box, path: route.path, caption });
   }
   return pairs;
 }

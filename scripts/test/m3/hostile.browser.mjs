@@ -176,6 +176,103 @@ async function shot(page, theme, name) {
   report.shots.push(file)
 }
 
+// Playwright's route.fulfill closes a response. Keep the fixture stream open
+// so the portal's real fetch reader, SSE parser and live-only views run.
+function liveFixture(path) {
+  const fetch = window.fetch.bind(window)
+  window.fetch = (input, options) => {
+    const url = new URL(input.url ?? input, location.href)
+    if (url.origin !== location.origin || url.pathname !== path || options?.headers?.Accept !== 'text/event-stream') return fetch(input, options)
+    const body = new ReadableStream({ start(controller) {
+      window.__m3hSend = frame => controller.enqueue(new TextEncoder().encode(frame))
+      window.__m3hEnd = () => controller.close()
+      window.__m3hResume = options.headers['Last-Event-ID']
+      options.signal.addEventListener('abort', () => controller.close(), { once: true })
+    } })
+    return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }))
+  }
+}
+
+function extendedSteps(fx) {
+  const root = `#/cases/${CASE_ID}`
+  const evidence = root + '/evidence'
+  const go = (page, hash) => page.evaluate(h => { location.hash = h }, hash)
+  const inspect = async (page, check, name, path, selector, tag, extra = []) => {
+    const item = page.locator(selector).filter({ hasText: 'FXH' + tag }).first()
+    await item.waitFor()
+    await item.scrollIntoViewIfNeeded()
+    // Inspect the target after mutation, scoped to visible text in this view.
+    await check(name, [], path, true, extra, false, async () => {
+      const text = await item.innerText()
+      const marker = name === 'palette' ? '[U+202E]' : 'U+202E'
+      if (!text.includes('FXH' + tag + marker + '<img id=m3h-' + tag)) return [{ cls: 'literal', detail: name + ' missing visible inert text or bidi token' }]
+      if (name !== 'palette' && !await item.locator('.esc').filter({ hasText: 'U+202E' }).first().isVisible())
+        return [{ cls: 'invisible', detail: name + ' hidden bidi token' }]
+      return []
+    })
+  }
+  return [
+    { name: 'liveUpdate', run: async ({ page, mark, net }, check) => {
+      fx.extended = true
+      await page.addInitScript(liveFixture, '/api/v1/cases/' + CASE_ID + '/events')
+      await page.goto('about:blank')
+      await page.goto(origin + '/' + evidence)
+      mark.navs = net.navs
+      await page.locator('.ws-section').getByText('FXHevname').first().waitFor()
+      await page.waitForFunction(() => !!window.__m3hSend)
+      fx.refreshed = true
+      await page.evaluate(frame => window.__m3hSend(frame), fx.frame)
+      // Frames are invalidation notices. Only the refreshed read may be shown.
+      await page.locator('.ws-section').getByText('FXHfresh').first().waitFor()
+      // Prove the parser consumed this particular frame. A concurrent initial
+      // list refresh alone could also have displayed the updated evidence.
+      await page.evaluate(() => window.__m3hEnd())
+      await page.waitForFunction(() => window.__m3hResume === '501')
+      const leaked = await page.locator('body').evaluate(e => e.textContent.includes('FXHframe'))
+      await inspect(page, check, 'liveUpdate', evidence, '.ws-section tbody bdi', 'fresh',
+        leaked ? [{ cls: 'literal', detail: 'raw SSE data displayed' }] : [])
+    } },
+    { name: 'palette', run: async ({ page }, check) => {
+      await page.keyboard.press('Control+k')
+      await page.getByRole('combobox', { name: 'Search or run a command' }).fill('FXHfresh')
+      await inspect(page, check, 'palette', evidence, '#palette-list .palette-title', 'fresh')
+      await page.keyboard.press('Escape')
+    } },
+    { name: 'reach', run: async ({ page }, check) => {
+      await page.locator('#case-guided-collection .guided-pending').click()
+      const dialog = page.locator('#guided-collection-panel')
+      await dialog.getByRole('button', { name: 'Approve', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Yes, approve' }).waitFor()
+      await inspect(page, check, 'reach', evidence, '#guided-collection-panel bdi', 'request')
+      await dialog.getByRole('button', { name: 'Close (Esc)' }).click()
+    } },
+    { name: 'upload', run: async ({ page }, check) => {
+      await page.locator('input[type=file]').setInputFiles({ name: fx.uploadName, mimeType: 'text/plain', buffer: Buffer.from('fixture') })
+      await page.locator('.upload-tray [role=alert]').waitFor()
+      await inspect(page, check, 'upload', evidence, '.upload-name', 'file')
+      await page.locator('.upload-tray button[aria-label^=Dismiss]').click()
+    } },
+    { name: 'notes', run: async ({ page }, check) => {
+      const hash = root + '/findings'
+      await go(page, hash)
+      const row = page.locator('.ws-section tbody tr').filter({ hasText: 'FXHftitle0' }).first()
+      await row.click(); await row.press('Enter')
+      await inspect(page, check, 'notes', hash, '.ws-insp .note-text', 'note')
+    } },
+    { name: 'briefs', run: async ({ page }, check) => {
+      for (const [view, tag] of Object.entries({ claims: 'claim', reports: 'report', previews: 'recipient', deadlines: 'deadline', history: 'recipient' })) {
+        const hash = root + '/briefs/' + view
+        await go(page, hash)
+        await inspect(page, check, 'brief-' + view, hash, '.brief-inspector bdi', tag)
+        if (view === 'claims') {
+          await page.locator('.brief-inspector .linkish').first().click()
+          await inspect(page, check, 'brief-support', hash, '.brief-citation bdi', 'support')
+        }
+      }
+    } },
+  ]
+}
+
 // Each step opens views and calls check(name, keys, url) for every one it wants judged.
 // keys name the fixture fields that must be on screen, so that a view that fails to load cannot pass.
 function steps(fx) {
@@ -306,18 +403,19 @@ async function exercise(theme, mutation, only) {
   const fx = makeFixture()
   const session = await newSession(theme, mutation, fx)
   const rows = []
-  const list = steps(fx)
+  const list = mutation ? (mutation.extended ? extendedSteps(fx) : steps(fx)) : [...steps(fx), ...extendedSteps(fx)]
   const last = only ? Math.max(...only.map(n => list.findIndex(s => s.name === n))) : list.length - 1
   try {
     for (const step of list.slice(0, last + 1)) {
       if (mutation && step.name === 'csv') continue
       const judged = !only || only.includes(step.name)
-      const check = async (name, keys, url, withShot = true, extra = [], needCanvas = false) => {
+      const check = async (name, keys, url, withShot = true, extra = [], needCanvas = false, scoped) => {
         if (!judged) return
         const row = { name: `${name} ${theme}${mutation ? ' [' + mutation.name + ']' : ''}`, failures: [...extra] }
         // A mutation acts only once the view under test is reached, so that it cannot break the navigation itself.
         if (mutation) { await session.page.evaluate(() => { window.__m3hArm = 1; window.__m3hRun?.() }); await session.page.waitForTimeout(400) }
         const { bad, facts } = await judge(session, name, keys, url)
+        if (scoped) row.failures.push(...await scoped())
         row.failures.push(...bad)
         if (needCanvas) { row.canvasStrings = facts.canvas.count; row.canvasHostile = facts.canvas.tagged; row.canvasSample = facts.canvas.sample; if (facts.canvas.tagged === 0) row.failures.push({ cls: 'canvas', detail: 'no hostile canvas text was drawn, so labels are not verified' }) }
         if (mutation) await session.page.evaluate(() => { window.__m3hArm = 0 })
@@ -360,12 +458,12 @@ async function main() {
   }
   if (mode === 'mutations' || mode === 'all') {
     for (const mutation of MUTATIONS) {
-      const rows = await Promise.race([exercise('light', mutation, mutation.steps), new Promise(r => setTimeout(() => r([{ name: 'timeout', failures: [{ cls: 'harness', detail: 'mutation run exceeded 150 s' }] }]), 150000))])
+      const rows = await Promise.race([exercise('light', mutation, mutation.steps), new Promise(r => setTimeout(() => r([{ name: 'timeout', failures: [{ cls: 'harness', detail: 'mutation run exceeded 150 s' }] }]), 150000).unref())])
       console.error('mutation done', mutation.name)
       const seen = new Set(rows.flatMap(r => r.failures.map(f => f.cls)))
       const missed = mutation.expect.filter(cls => !seen.has(cls))
       report.mutations.total++
-      if (missed.length === 0) report.mutations.caught++
+      if (missed.length === 0 && !seen.has('harness')) report.mutations.caught++
       report.mutations.rows.push({ name: mutation.name, expect: mutation.expect, seen: [...seen], missed, harness: rows.flatMap(r => r.failures.filter(f => f.cls === 'harness').map(f => f.detail)).slice(0, 1) })
     }
   }
@@ -380,8 +478,9 @@ try {
   await browser?.close()
   report.ran = report.checks.length
   report.failed = report.checks.filter(c => c.result === 'fail').length
-  report.status = report.failed === 0 && report.ran > 0 && report.offOriginRequests === 0 && report.scriptsExecuted === 0 &&
-    (mode === 'mutations' || (report.themes.length === 2)) && (mode === 'real' || report.mutations.caught === report.mutations.total) ? 'pass' : 'fail'
+  report.status = report.failed === 0 && report.offOriginRequests === 0 && report.scriptsExecuted === 0 &&
+    (mode === 'mutations' || (report.ran > 0 && report.themes.length === 2)) &&
+    (mode === 'real' || (report.mutations.total > 0 && report.mutations.caught === report.mutations.total)) ? 'pass' : 'fail'
   if (report.status !== 'pass') process.exitCode = 1
   writeFileSync('/results/focus-1.json', JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify({ ...report, checks: report.checks.map(c => ({ name: c.name, result: c.result, failures: c.failures })) }))

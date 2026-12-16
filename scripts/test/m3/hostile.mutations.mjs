@@ -11,7 +11,19 @@ const observe = body => `
 })();`
 
 export const MUTATIONS = [
-  { name: 'html-injection', expect: ['script', 'markup'], steps: ['events', 'eventDetail'], script: observe(`
+  ...Object.entries({ liveUpdate: '.ws-section tbody bdi', palette: '#palette-list .palette-title',
+    reach: '#guided-collection-panel bdi', upload: '.upload-name', notes: '.note-text bdi', briefs: '.brief-inspector bdi' })
+    .map(([name, selector]) => ({
+      name: 'missing-marker-' + name, extended: true, expect: ['literal'], steps: [name],
+      script: observe(`
+        for (const el of document.querySelectorAll('${selector}')) {
+          if (el.textContent.includes('FXH') && el.textContent.includes('U+202E'))
+            el.textContent = el.textContent.replaceAll('U+202E', '');
+        }`),
+    })),
+  // The events table already carries the full corpus. Injected overlays
+  // deliberately obstruct clicks, so end this control at the table scan.
+  { name: 'html-injection', expect: ['script', 'markup'], steps: ['events'], script: observe(`
     for (const e of document.querySelectorAll('bdi')) if (e.textContent.includes('FXH') && e.textContent.includes('<') && !e.dataset.m3hDone) { e.dataset.m3hDone = '1'; e.innerHTML = e.textContent; }`) },
   { name: 'active-links', expect: ['navigation'], steps: ['events'], script: observe(`
     for (const e of document.querySelectorAll('bdi')) if (e.textContent.includes('https://attacker.invalid') && !e.querySelector('a')) { const a = document.createElement('a'); a.href = 'https://attacker.invalid/x'; a.textContent = 'link'; e.append(a); }`) },

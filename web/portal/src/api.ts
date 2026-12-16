@@ -212,7 +212,8 @@ export interface GraphDoc {
   case_id?: string;
   /** The collection service, so that no second request is needed. */
   collector?: CollectorState | null;
-  version: number;
+  /** Legacy documents have numeric versions. Live projections use exact decimal revisions. */
+  version: number | string;
   truncated: boolean;
   dropped_nodes: number;
   endpoints_outside: number;

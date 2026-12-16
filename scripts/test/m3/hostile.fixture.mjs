@@ -57,6 +57,43 @@ export function display(s, truncated = false) {
 const T = '2026-12-10T10:00:00Z'
 const EVENT_KINDS = ['html', 'handler', 'bidi', 'term', 'ui', 'md', 'url', 'css']
 
+// Short enough to survive the upload tray and palette limits. No path
+// separators in the filename. Each view gets a distinct, scoped witness.
+const probe = key => `FXH${key}${cp(0x202e)}<img id=m3h-${key} onerror=window.__m3h=1>`
+function extended(finding, evidence) {
+  const expires_at = '2099-01-01T00:00:00Z'
+  const note = { id: uuid(501), run_id: uuid(502), case_id: CASE_ID, seq: 1, created_at: T,
+    certainty: 'possible', model_family: null, model_id: null, text: probe('note') + PAYLOADS.md,
+    citations: [{ kind: 'finding', id: finding.id, label: raw('cite', 'bidi'), href: 'https://attacker.invalid/m3h-cite' }] }
+  const reach = { id: uuid(503), revision: 1, case_id: CASE_ID, requester_id: uuid(504), at: T,
+    state: 'pending', can_approve: true, can_deny: true, can_revoke: false, reason: probe('request'),
+    source_owner: raw('owner', 'md'), impact: raw('impact', 'ui'), stop_behavior: raw('stop', 'url'),
+    scope: { target_id: uuid(505), profile_id: 'fixture', target_revision: 1, profile_revision: 1, policy_revision: 1,
+      purpose: raw('purpose', 'handler'), source: 'FXHscope', boundary: raw('boundary', 'bidi'), operation: 'fixture',
+      window_start: T, window_end: '2026-12-10T10:01:00Z', expires_at,
+      limits: { requests: 1, pages: 1, objects: 1, bytes: 100, deadline_ns: 1000000000, concurrent: 1 } },
+    evidence: [], job_status: null, outcome: null, coverage: null, run_id: null, collection_id: null }
+  const record = { case_id: CASE_ID, revision: '1', digest: hex64('record') }
+  const claim = { id: uuid(510), revision: '1', state: 'accepted', text: probe('claim'), qualifiers: [raw('qualifier', 'md')],
+    certainty: 'observed', allowed_actions: [], contrary: [],
+    support: [{ kind: 'evidence', id: evidence.id, revision: '1', digest: evidence.sha256, locator: '' }] }
+  const view = { record, kind: 'executive_briefing', cutoff: T, digest: hex64('report'), template_revision: '1',
+    draft_mode: 'plain', sections: [{ code: 'summary', claims: [{ ...claim, text: probe('report') }] }] }
+  const audience = { id: uuid(511), revision: '1', handling: 'internal', channel: 'portal',
+    recipients: [{ id: uuid(512), display: probe('recipient') }] }
+  const product = { view, version: '1', binding_digest: hex64('binding'), audience, artifacts: [] }
+  const briefs = { work_revision: '1', record, claims: [claim], products: [view], audiences: [audience], schedules: [],
+    previews: [{ ...product, id: uuid(513), expires_at, can_approve: false }],
+    releases: [{ ...product, id: uuid(514), issued_at: T, approver_id: uuid(515), released_by: uuid(516),
+      decision_id: uuid(517), delivery: [] }],
+    deadlines: [{ id: uuid(518), decision_id: uuid(519), state: 'pending', rule: { id: 'fixture', revision: '1' },
+      reason_code: 'pending', calendar_revision: '1', tz_revision: '1',
+      due: { earliest: null, latest: null, zone: probe('deadline'), original_offset: '', precision: 'unknown' } }] }
+  return { note, reach, briefs, citation: { text: probe('support') },
+    uploadName: probe('file'), updatedEvidence: { ...evidence, original_name: probe('fresh') },
+    frame: 'id: 501\nevent: evidence.added\ndata: ' + JSON.stringify({ name: probe('frame') + PAYLOADS.html }) + '\n\n' }
+}
+
 export function makeFixture() {
   expected.clear()
   const ev = [uuid(11), uuid(12)]
@@ -235,7 +272,7 @@ export function makeFixture() {
   const operator = { id: uuid(1), name: field('shell', 'operator', 'bidi'), investigator: true }
   const kase = { id: CASE_ID, ref: 'C-0001', title: field('cases', 'ctitle', 'html'), status: 'open', created_by: uuid(1), created_by_name: field('cases', 'cby', 'md'), created_at: T, updated_at: T }
   const profiles = [{ id: 'triage', title: field('pickerProfile', 'ptitle', 'handler'), description: field('pickerProfile', 'pdesc', 'ui') }]
-  return { ids: { ev, sha, findings: findings.map(f => f.id), entity: uuid(61), events: events.map(e => e.id) },
+  return { ...extended(findings[0], evidence[0]), ids: { ev, sha, findings: findings.map(f => f.id), entity: uuid(61), events: events.map(e => e.id) },
     operator, kase, events, page, progress, findings, findingDetail, timeline, evidence, collections, endpoints, graph, graphBig, entity, custody, detection, profiles }
 }
 
@@ -257,11 +294,12 @@ export function answer(fx, method, pathname, search) {
   let m = /^cases\/([^/]+)(?:\/(.*))?$/.exec(p)
   if (m && m[1] === CASE_ID) {
     const sub = m[2] ?? ''
+    if (method === 'POST' && sub === 'evidence' && fx.extended) return json({ error: 'fixture' }, 400)
     if (method !== 'GET') return undefined
     const empty = { items: [], next_cursor: null }
     switch (sub) {
       case '': return json(fx.kase)
-      case 'evidence': return json({ items: fx.evidence })
+      case 'evidence': return json({ items: fx.refreshed ? [fx.updatedEvidence, fx.evidence[1]] : fx.evidence })
       case 'collections': return json({ items: fx.collections })
       case 'findings': return json({ items: fx.findings, next_cursor: null, search_capped: false })
       case 'timeline': return json({ items: fx.timeline, next_cursor: null })
@@ -275,7 +313,11 @@ export function answer(fx, method, pathname, search) {
         caseStatus: 'open', upsertNodes: [], upsertEdges: [], removeNodeIds: [], removeEdgeIds: [] })
       case 'graph': return json(fx.useBig ? fx.graphBig : fx.graph, 200, { etag: fx.useBig ? '"g2"' : '"g1"' })
       case 'detection': return json(fx.detection)
-      case 'investigations': case 'notes': case 'collection-targets': case 'reach-requests': return json(empty)
+      case 'investigations': case 'collection-targets': return json(empty)
+      case 'notes': return json({ ...empty, items: [fx.note] })
+      case 'reach-requests': return json(fx.extended ? { items: [fx.reach] } : empty)
+      case 'briefs': return json(fx.briefs)
+      case 'briefs/citations/evidence/' + fx.ids.ev[0]: return json(fx.citation)
       case 'analysis-progress': return json(fx.progress)
       case 'event-records': return json(fx.page)
       case 'event-records.csv': return { status: 200, body: 'Text: x\n', headers: { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="events.csv"', 'x-fartex-coverage': 'partial', 'x-fartex-coverage-unknown': 'true' } }
