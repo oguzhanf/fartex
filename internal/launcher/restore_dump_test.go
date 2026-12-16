@@ -18,6 +18,9 @@ func TestM2BackupDumpObjects(t *testing.T) {
 		"FUNCTION public brief_ref(uuid, jsonb, timestamp with time zone) fartex",
 		"FUNCTION public brief_claim(uuid, jsonb, timestamp with time zone) fartex",
 		"FUNCTION public reach_immutable() fartex",
+		"FUNCTION public cancel_restored_approvals() fartex",
+		"FUNCTION public reach_request_current(uuid) fartex",
+		"TABLE public reach_restore_cancellations fartex",
 		"FUNCTION public agent_fixture_epoch(uuid, uuid, uuid, uuid, uuid) fartex",
 		"FUNCTION public agent_fixture_spawn(uuid, bigint, uuid, text) fartex",
 		"FUNCTION public agent_utc(timestamp with time zone) fartex",
@@ -170,6 +173,8 @@ func TestM2BackupDumpObjects(t *testing.T) {
 
 	for _, object := range []string{
 		"FUNCTION public reach_unknown() fartex",
+		"FUNCTION public cancel_restored_approvals(uuid) fartex",
+		"FUNCTION public reach_request_current(text) fartex",
 		"FUNCTION public agent_fixture_epoch(uuid, uuid, uuid, uuid) fartex",
 		"FUNCTION public agent_fixture_spawn(uuid, integer, uuid, text) fartex",
 		"FUNCTION public agent_utc(timestamp without time zone) fartex",

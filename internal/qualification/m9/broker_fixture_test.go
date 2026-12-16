@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -94,22 +95,40 @@ func TestM9BrokerFixture(t *testing.T) {
 		check(err == nil && revision > 0, "store replacement")
 		return revision
 	}
-	a := claim()
 	switch phase {
 	case "restore":
 		old := os.Getenv("M9_PREVIOUS_INCARNATION")
 		check(old != "" && inc != old, "fresh incarnation required")
-		_, _, err := l.ForBrokerIncarnation(old).VerifyBrokerOpen(ctx, a.Execution)
-		check(errors.Is(err, reach.ErrDenied), "old authority accepted")
-		deny(a)
-		check(replace() != a.Scope.Target.CredentialRevision, "binding revision reused after restore")
-		deny(a)
-		check(dials == 0, "restored approval reached transport")
+		caseID := os.Getenv("M9_RESTORED_CASE")
+		e := reach.Execution{CollectionID: os.Getenv("M9_RESTORED_COLLECTION"), JobID: os.Getenv("M9_RESTORED_JOB"),
+			Worker: "m9-fixture", LeaseGeneration: 1}
+		check(ledger.ValidID(caseID) && ledger.ValidID(e.CollectionID) && ledger.ValidID(e.JobID), "restored queue identity")
+		previous, err := strconv.ParseInt(os.Getenv("M9_PREVIOUS_REVISION"), 10, 64)
+		check(err == nil && previous > 0, "previous fixture revision")
+		refuse := func() {
+			a, err := l.ClaimBrokered(ctx, e.Worker)
+			check(err == nil && a == nil, "restored job claim")
+			err = l.BeginBrokeredSession(ctx, caseID, e, time.Now().Add(time.Minute))
+			check(errors.Is(err, reach.ErrDenied), "restored dispatch intent")
+			for _, id := range []string{old, inc} {
+				_, _, err := l.ForBrokerIncarnation(id).VerifyBrokerOpen(ctx, e)
+				check(errors.Is(err, reach.ErrDenied), "restored authority accepted")
+			}
+			c, err := b.Open(ctx, e)
+			check(c == nil && errors.Is(err, reach.ErrNoSession) && errors.Is(err, reach.ErrDenied) && dials == 0,
+				"restored approval reached transport")
+		}
+		refuse()
+		revision := replace()
+		check(revision != previous, "binding revision reused after restore")
+		refuse()
+		t.Logf("fixture revision %d", revision)
 		return
 	case "expire", "fresh":
 	default:
 		t.Fatal("unknown phase")
 	}
+	a := claim()
 	conn, err := b.Open(ctx, a.Execution)
 	check(err == nil && conn != nil && dials == 1, "scoped read open")
 	r := conn.(*fixtureRead)

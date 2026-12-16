@@ -93,6 +93,8 @@ type reachRequestView struct {
 	Outcome      *string                       `json:"outcome"`
 	Coverage     *ledger.ReachCoverageView     `json:"coverage"`
 	Evidence     []ledger.ReachEvidenceReceipt `json:"evidence"`
+
+	CancellationReason string `json:"cancellation_reason,omitempty"`
 }
 
 func showReachRequest(row ledger.ReachRequestView, viewer string) reachRequestView {
@@ -101,7 +103,7 @@ func showReachRequest(row ledger.ReachRequestView, viewer string) reachRequestVi
 	if evidence == nil {
 		evidence = []ledger.ReachEvidenceReceipt{}
 	}
-	return reachRequestView{
+	view := reachRequestView{
 		ID: row.ID, Revision: row.Revision, CaseID: row.Scope.CaseID, RequesterID: row.Requester.ID,
 		RunID: reachString(row.Requester.RunID), CollectionID: reachString(row.CollectionID), State: row.State, At: row.At.UTC(),
 		Scope: showReachTarget(row.Scope), SourceOwner: showText(row.SourceOwner), Reason: showText(row.Reason),
@@ -111,6 +113,10 @@ func showReachRequest(row ledger.ReachRequestView, viewer string) reachRequestVi
 		StopBehavior: "Stopping blocks further reads. An admitted read can still have effects. Preserved evidence remains.",
 		JobStatus:    reachString(row.JobStatus), Outcome: reachString(row.OutcomeStatus), Coverage: row.Coverage, Evidence: evidence,
 	}
+	if row.State == "cancelled" {
+		view.CancellationReason = "Cancelled after restore — request again"
+	}
+	return view
 }
 
 func reachString(value string) *string {

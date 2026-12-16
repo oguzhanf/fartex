@@ -94,6 +94,7 @@ func (db *DB) ClaimJob(ctx context.Context, kinds []string, worker string) (*Job
 		eligible = `status = 'queued' AND run_after <= now() AND attempts = 0
 			AND EXISTS (SELECT 1 FROM reach_decisions d JOIN reach_requests r ON r.id=d.request_id
 				WHERE d.job_id=jobs.id AND d.kind='approved' AND r.expires_at > clock_timestamp()
+				AND reach_request_current(r.id)
 				AND NOT EXISTS (SELECT 1 FROM reach_decisions stop WHERE stop.request_id=r.id AND stop.kind='revoked'))`
 	} else if err := db.failExhaustedJobs(ctx, kinds, visibility); err != nil {
 		return nil, err

@@ -7,7 +7,7 @@ import { collectionColumns, evidenceColumns } from "./tables";
 import { SseParser } from "../events";
 import { guidedRows, reachAccessDenied, reachNotice, withoutRevokedReach } from "./reachAccess";
 import { createReachApi } from "./reachApi";
-import { ReachDecisionActions, ReachRequestDetails } from "./ReachApproval";
+import { ReachApproval, ReachDecisionActions, ReachRequestDetails } from "./ReachApproval";
 import { coverageSummary, gapWords, previewIsCurrent, reachState, reachStateWords } from "./reachPresentation";
 import { ALL_REFRESH, planFor } from "./refreshPlan";
 
@@ -119,6 +119,19 @@ function actionButtons(tree: ReactNode): ButtonProps[] {
 }
 
 describe("collection approval", () => {
+  it("shows restored requests as cancelled even after expiry, without offering a decision", () => {
+    const request: ReachRequest = { ...pending, state: "cancelled", can_approve: false, can_deny: false };
+    const label = "Cancelled after restore — request again";
+    expect(reachStateWords(reachState(request, new Date(expires_at)))).toBe(label);
+    const html = renderToStaticMarkup(
+      <ReachApproval caseId={caseId} caseOpen operatorId={request.requester_id} request={request} stale={false}
+        accessEpoch={1} previewGuard={() => ({ epoch: 1, blocked: false })}
+        onRefresh={vi.fn()} onChange={vi.fn()} onEvidence={vi.fn()} />,
+    );
+    expect(html).toContain(label);
+    expect(html).toContain('data-tone="neutral"');
+    expect(html).not.toMatch(/Approve|Deny|Revoke|Review decision|role="alert"|failed/i);
+  });
   it("M2 stale preview requires a new decision", async () => {
     let preview = { id: pending.id, revision: pending.revision, epoch: 1 };
     let current = pending;

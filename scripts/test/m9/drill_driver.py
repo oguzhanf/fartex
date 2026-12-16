@@ -107,8 +107,10 @@ def database_loss(owner, evidence, backup):
     reviewer = login("operator", "add", "--approver", "reviewer")
     revision = put_binding(time.time() + 600)
     run("docker", "stop", service_id("connectors"))
-    approve(*pending_request(owner, reviewer, revision))
-    pending_request(owner, reviewer, revision)
+    reviewer_id = request("/api/v1/session", cookie=reviewer)["operator"]["id"]
+    _, approved_path = pending_request(owner, reviewer, revision)
+    approve(reviewer, approved_path)
+    _, pending_path = pending_request(owner, reviewer, revision)
     # Defer the synthetic queue until the instrumented worker takes over.
     # Only scheduling changes. The approval and job payload stay untouched.
     audit_sql("UPDATE jobs SET run_after=now()+interval '5 minutes' WHERE kind='reach.collect'")
@@ -116,11 +118,14 @@ def database_loss(owner, evidence, backup):
                  ON d.request_id=q.id WHERE d.id IS NULL"""
     outstanding = audit_sql(pending)
     require(outstanding and b"\n" not in outstanding)
-    grants = """SELECT j.id,d.id FROM jobs j JOIN reach_decisions d ON d.job_id=j.id
+    grants = """SELECT j.id,d.id,j.case_id,d.collection_id,d.request_id FROM jobs j JOIN reach_decisions d ON d.job_id=j.id
                 WHERE j.kind='reach.collect' AND j.status='queued' AND d.kind='approved'"""
     approved = audit_sql(grants)
     require(approved and b"\n" not in approved)
-    note("baseline", "queued-job-and-pending-approval")
+    job, _, case, collection, approved_id = approved.decode().split("|")
+    require(approved_path.endswith("/" + approved_id) and pending_path.endswith("/" + outstanding.decode()))
+    note("baseline", "queued-job")
+    note("baseline", "pending-approval")
     # Seed a manual finding with a reproducible rule, not a detector result.
     require(ORIGINAL.strip() == b"synthetic M2 offline custody sample")
     audit_sql("""WITH seed AS (
@@ -150,20 +155,54 @@ def database_loss(owner, evidence, backup):
     fresh = audit_sql(incarnation)
     require(fresh and fresh != old and audit_sql("SELECT count(*) FROM evidence") == b"1")
     note("recovered", "fresh-incarnation")
-    after = checkpoint(login("login-link"), evidence)
+    owner = login("login-link")
+    after = checkpoint(owner, evidence)
     require(after == before)
     note("recovered", "graph-continuity", nodes=len(after[0]), custody=len(after[2]), objects=1)
     require(run(sys.executable, "-IB", Path(__file__).with_name("replay_finding.py"),
                 cwd="/", env={"PATH": os.environ["PATH"], "HOME": "/root"}, timeout=45).strip()
             == b"linked-finding-reproduced")
     note("recovered", "clean-verifier-linked-finding", manual_findings=1)
-    require(audit_sql(grants) == approved and audit_sql(pending) == outstanding)
+    reviewer = login("operator", "link", reviewer_id)
     run("docker", "pause", service_id("connectors"))
+    failed = grants.replace("j.status='queued'", "j.status='failed' AND j.attempts=0 AND j.locked_by IS NULL")
+    require(audit_sql(failed) == approved and audit_sql(pending) == outstanding)
+    require(audit_sql("""SELECT count(*) FROM reach_restore_cancellations c
+        JOIN audit_log a ON a.object_id=c.request_id::text AND a.action='reach.cancelled_after_restore'
+        JOIN case_events e ON e.payload->>'request_id'=c.request_id::text AND e.type='reach.cancelled_after_restore'
+        GROUP BY c.request_id ORDER BY c.request_id""") == b"1\n1")
+
+    def deny_restored():
+        for path in (approved_path, pending_path):
+            base, identity = path.rsplit("/", 1)
+            row, = request(base, cookie=reviewer)["items"]
+            require(row["id"] == identity and row["state"] == "cancelled"
+                    and row["cancellation_reason"] == "Cancelled after restore — request again"
+                    and not any(row[k] for k in ("can_approve", "can_deny", "can_revoke")))
+            require(request(path + "/approve", 409, {"revision": 1}, reviewer)["error"] == "stale_preview")
+
+    deny_restored()
+    # Make the old job due without changing its cancellation or lease.
     audit_sql("UPDATE jobs SET run_after=now() WHERE kind='reach.collect'")
-    fixture(sidecar("connectors", "TestM9BrokerFixture", "M9_BROKER_PHASE=restore",
-                    "M9_PREVIOUS_INCARNATION=" + old.decode()))
-    note("recovered", "restored-job-and-approval-denied-at-broker", fake_dials=0,
+    result = fixture(sidecar("connectors", "TestM9BrokerFixture", "M9_BROKER_PHASE=restore",
+                             "M9_PREVIOUS_INCARNATION=" + old.decode(), "M9_PREVIOUS_REVISION=" + str(revision),
+                             "M9_RESTORED_CASE=" + case, "M9_RESTORED_JOB=" + job,
+                             "M9_RESTORED_COLLECTION=" + collection))
+    deny_restored()
+    require(audit_sql(failed) == approved and audit_sql(pending) == outstanding)
+    require(audit_sql("SELECT count(*) FROM brokered_sessions") == b"0")
+    note("recovered", "stale-job-denied", fake_dials=0, claim_denied=True,
          old_incarnation_denied=True, before_and_after_rebinding=True)
+    rebound = int(re.search(rb"fixture revision (\d+)", result)[1])
+    require(rebound > 0 and rebound != revision)
+    _, fresh_path = pending_request(owner, reviewer, rebound)
+    require(fresh_path not in (approved_path, pending_path) and not audit_sql(grants))
+    approve(reviewer, fresh_path)
+    require(audit_sql(grants).decode().split("|")[-1] == fresh_path.rsplit("/", 1)[1])
+    fixture(sidecar("connectors", "TestM9BrokerFixture", "M9_BROKER_PHASE=fresh"))
+    require(audit_sql(failed) == approved and audit_sql("SELECT count(*) FROM brokered_sessions") == b"1")
+    note("recovered", "stale-approval-denied", cancelled_requests=2,
+         fresh_preview=True, fresh_approval=True, fake_read_opens=1)
 
 
 def restart_daemon():

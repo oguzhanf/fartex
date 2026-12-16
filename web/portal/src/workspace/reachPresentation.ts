@@ -64,7 +64,7 @@ export function validateReachProposal(
   };
 }
 
-export type ReachDisplayState = "pending" | "approved" | "running" | "done" | "stopped" | "denied" | "revoked" | "expired" | "failed" | "unknown";
+export type ReachDisplayState = "pending" | "approved" | "running" | "done" | "stopped" | "denied" | "revoked" | "cancelled" | "expired" | "failed" | "unknown";
 
 const STATE: Record<ReachDisplayState, ToneInfo> = {
   pending: { tone: "wait", label: "Pending decision" },
@@ -74,13 +74,14 @@ const STATE: Record<ReachDisplayState, ToneInfo> = {
   stopped: { tone: "wait", label: "Stopped" },
   denied: { tone: "bad", label: "Denied" },
   revoked: { tone: "bad", label: "Revoked" },
+  cancelled: { tone: "neutral", label: "Cancelled after restore — request again" },
   expired: { tone: "bad", label: "Expired" },
   failed: { tone: "bad", label: "Failed" },
   unknown: { tone: "neutral", label: "State unavailable" },
 };
 
 export function reachState(request: ReachRequest, now: Date): ReachDisplayState {
-  if (request.state === "denied" || request.state === "revoked") return request.state;
+  if (request.state === "denied" || request.state === "revoked" || request.state === "cancelled") return request.state;
   if (request.outcome === "stopped") return "stopped";
   if (request.outcome === "failed" || request.job_status === "failed") return "failed";
   if (request.outcome || request.job_status === "done") return "done";

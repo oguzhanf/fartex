@@ -123,12 +123,27 @@ func TestRestoreRoundTripIntoTheSameVersion(t *testing.T) {
 	}
 	f.engine.db = "cases=99-corrupt"
 	f.engine.evidence = map[string]string{"x": "other"}
+	before := len(f.engine.calls)
 	f.out.Reset()
 	if code := f.run("restore", out, "--yes"); code != 0 {
 		t.Fatalf("restore returned %d:\n%s", code, f.out)
 	}
 	if f.engine.db != "cases=3" || f.engine.evidence["a.bin"] != "evidence one" {
 		t.Fatalf("the data was not restored: db=%q evidence=%v", f.engine.db, f.engine.evidence)
+	}
+	restored, initialized, started := -1, -1, -1
+	for i, call := range f.engine.calls[before:] {
+		switch {
+		case hasSeq(call, []string{"pg_restore", "-U"}):
+			restored = i
+		case hasSeq(call, []string{"run", "--rm", "--no-deps", "ledger-init"}):
+			initialized = i
+		case strings.Join(composeTail(call), " ") == "up -d":
+			started = i
+		}
+	}
+	if restored < 0 || initialized <= restored || started <= initialized {
+		t.Fatalf("expected restore, approval cancellation, then startup, got %d, %d, %d", restored, initialized, started)
 	}
 	entries, _ := os.ReadDir(filepath.Join(f.home, "backups"))
 	found := false
@@ -175,6 +190,29 @@ func TestRestoreRefusesAnotherVersion(t *testing.T) {
 	f.out.Reset()
 	if code := f.run("restore", out, "--yes"); code != 1 || !strings.Contains(f.out.String(), "same version") {
 		t.Fatalf("returned %d:\n%s", code, f.out)
+	}
+}
+
+func TestRestoreStopsWhenApprovalCancellationFails(t *testing.T) {
+	f := dataFixture(t)
+	out := filepath.Join(t.TempDir(), "b.fxbak")
+	if f.run("backup", "--out", out) != 0 {
+		t.Fatal(f.out)
+	}
+	f.engine.hook = func(args []string) (string, string, int, bool) {
+		if hasSeq(args, []string{"run", "--rm", "--no-deps", "ledger-init"}) {
+			return "", "fixture initialization failed", 1, true
+		}
+		return "", "", 0, false
+	}
+	before := len(f.engine.calls)
+	if f.run("restore", out, "--yes") != 1 || !strings.Contains(f.out.String(), "fixture initialization failed") {
+		t.Fatal(f.out)
+	}
+	for _, call := range f.engine.calls[before:] {
+		if strings.Join(composeTail(call), " ") == "up -d" {
+			t.Fatal("services started despite failed approval cancellation")
+		}
 	}
 }
 

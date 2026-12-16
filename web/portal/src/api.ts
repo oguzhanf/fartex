@@ -417,7 +417,8 @@ export interface ReachRequest {
   requester_id: string;
   run_id: string | null;
   collection_id: string | null;
-  state: "pending" | "approved" | "denied" | "revoked";
+  state: "pending" | "approved" | "denied" | "revoked" | "cancelled";
+  cancellation_reason?: string;
   at: string;
   scope: ReachScope;
   source_owner: string;

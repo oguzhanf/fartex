@@ -60,6 +60,12 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, maxVersion int) (applied i
 				return err
 			}
 			if recorded {
+				// Logical restores retain the migration history. Reconcile even
+				// when there is no schema change, under the same owner lock.
+				if migration.version == 41 {
+					_, err := tx.Exec(ctx, "SELECT cancel_restored_approvals()")
+					return err
+				}
 				return nil
 			}
 			sql, err := migrationFiles.ReadFile(migration.path)

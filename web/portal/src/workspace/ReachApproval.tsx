@@ -190,6 +190,7 @@ export function ReachApproval({ caseId, caseOpen, operatorId, request, stale, ac
   const decisionHead = useRef<HTMLDivElement>(null);
   const confirmId = useId();
   const state = reachState(request, now);
+  const tone = reachTone(state);
   const pending = request.state === "pending";
   const self = request.requester_id === operatorId;
   const actions: ReachDecision[] = pending ? ["approve", "deny"] : request.state === "approved" ? ["revoke"] : [];
@@ -297,7 +298,8 @@ export function ReachApproval({ caseId, caseOpen, operatorId, request, stale, ac
       }
     }}>
       <div className="run-state" ref={decisionHead} tabIndex={-1} aria-label="Collection decision">
-        <StatusPill info={reachTone(state)} />
+        <StatusPill info={state === "cancelled" && request.cancellation_reason
+          ? { ...tone, label: showText(request.cancellation_reason) } : tone} />
         {actions.length > 0 && !current && (
           <button type="button" className="btn small" ref={reviewButton} disabled={stale || guard.blocked || busy} onClick={review}>
             {preview ? "Review current preview" : "Review decision"}

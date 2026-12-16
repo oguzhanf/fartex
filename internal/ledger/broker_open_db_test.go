@@ -108,8 +108,8 @@ func TestM2BrokerLedgerOpenAuthority(t *testing.T) {
 			t.Fatalf("identify recreated ledger: %v", err)
 		}
 		assertDenied(t, authority, attempt.Execution)
-		if _, _, err := f.executor.ForBrokerIncarnation(current).VerifyBrokerOpen(ctx, attempt.Execution); err != nil {
-			t.Fatalf("verify current incarnation independently of the restored credential binding: %v", err)
-		}
+		// Even a newly started broker cannot reuse this live session before
+		// the restore sweep records the cancellation.
+		assertDenied(t, f.executor.ForBrokerIncarnation(current), attempt.Execution)
 	})
 }

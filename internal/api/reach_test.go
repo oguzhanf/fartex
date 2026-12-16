@@ -18,6 +18,20 @@ import (
 	"github.com/oguzhanf/fartex/internal/reach"
 )
 
+func TestReachRestoreCancellation(t *testing.T) {
+	row := ledger.ReachRequestView{State: "cancelled", CanApprove: true, CanRequest: true}
+	row.Reason = "Fixture request"
+	view := showReachRequest(row, "operator")
+	if view.State != "cancelled" || view.CancellationReason != "Cancelled after restore — request again" ||
+		view.Reason != row.Reason || view.CanApprove || view.CanDeny || view.CanRevoke {
+		t.Fatalf("unexpected restored request: %+v", view)
+	}
+	row.State = "pending"
+	if showReachRequest(row, "operator").CancellationReason != "" {
+		t.Fatal("pending request carries a cancellation reason")
+	}
+}
+
 func TestM2ReachAPIEnforcesAuthority(t *testing.T) {
 	fastStream(t)
 	t.Setenv("FARTEX_REACH_APPROVAL_KEY_FILE", "")
@@ -154,6 +168,14 @@ func TestM2ReachAPIEnforcesAuthority(t *testing.T) {
 	t.Run("self_approval", func(t *testing.T) {
 		execReachFixture(t, f, `UPDATE reach_memberships SET can_approve=true WHERE case_id=$1 AND actor_id=$2`, caseA, requester)
 		assertError(t, post(decision+"/approve", `{"revision":1}`, f.cookie), 403, "reach_denied")
+	})
+	t.Run("stream_restore_cancellation", func(t *testing.T) {
+		event := ledger.CaseEvent{CaseID: caseA, Type: "reach.cancelled_after_restore",
+			Payload: json.RawMessage(fmt.Sprintf(`{"request_id":%q}`, requestID))}
+		kind, payload, err := f.server.visibleCaseEvent(t.Context(), event, requester, true)
+		if err != nil || kind != "reach.updated" || !strings.Contains(string(payload), `"state":"cancelled"`) {
+			t.Fatalf("cancellation event = %q %s, %v", kind, payload, err)
+		}
 	})
 	t.Run("stream_revocation_and_old_cursor", func(t *testing.T) {
 		stream := f.openStream(caseA, "0")

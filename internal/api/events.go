@@ -316,12 +316,15 @@ func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, a
 	var state string
 	var err error
 	switch event.Type {
-	case "reach.pending", "reach.approved", "reach.denied", "reach.revoked":
+	case "reach.pending", "reach.approved", "reach.denied", "reach.revoked", "reach.cancelled_after_restore":
 		if !ledger.ValidID(receipt.RequestID) {
 			return "", nil, nil
 		}
 		row, err = s.backend.Ledger.ReachRequest(ctx, event.CaseID, receipt.RequestID, actor)
 		state = strings.TrimPrefix(event.Type, "reach.")
+		if event.Type == "reach.cancelled_after_restore" {
+			state = "cancelled"
+		}
 	case "reach.finished":
 		if !ledger.ValidID(receipt.CollectionID) {
 			return "", nil, nil

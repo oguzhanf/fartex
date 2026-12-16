@@ -128,7 +128,7 @@ func (r *ReachLedger) VerifyReach(ctx context.Context, caseID string, e reach.Ex
 			SELECT req.id::text, req.revision, d.actor_id::text, d.approver_revision, d.binding, j.locked_at
 			FROM reach_decisions d JOIN reach_requests req ON req.id=d.request_id
 			JOIN jobs j ON j.id=d.job_id AND j.case_id=req.case_id
-			WHERE req.case_id=$1 AND d.kind='approved' AND d.collection_id=$2 AND d.job_id=$3
+			WHERE req.case_id=$1 AND reach_request_current(req.id) AND d.kind='approved' AND d.collection_id=$2 AND d.job_id=$3
 				AND j.kind='reach.collect' AND j.payload=jsonb_build_object('collection_id', d.collection_id)
 				AND j.status='running' AND j.locked_by=$4 AND j.attempts=$5 AND j.locked_at IS NOT NULL
 				AND NOT EXISTS (SELECT 1 FROM reach_decisions stop WHERE stop.request_id=req.id AND stop.kind='revoked')

@@ -252,7 +252,7 @@ See [Task 1 shared verification](#shared-verification-for-tasks-1-and-2) for the
 
 **Reproduction.** The [staged procedure](../qualification/m9/failure-drills.md#repeating-the-probes) mounts the helper read-only. The [packaged operator](../../build/qualification.Dockerfile#L48) now copies the binary but was not tested.
 
-**Restore boundary.** The driver deferred the approved job for the instrumented worker. The pending request remained unchanged. The [broker probe](../../internal/qualification/m9/broker_fixture_test.go#L99) rejected the old incarnation. The restored approved job [remained claimable](../../internal/ledger/brokered.go#L67) and the [ledger check](../../internal/ledger/broker_open.go#L33) accepted it under the new incarnation. The broker refused the open both before and after credential rebinding with zero fake dials. This leaves queue and decision fencing unresolved.
+**Historical restore boundary.** The driver deferred the approved job for the instrumented worker. The pending request remained unchanged. The broker probe rejected the old incarnation. The restored approved job remained claimable and the ledger check accepted it under the new incarnation. The broker refused the open both before and after credential rebinding with zero fake dials. That run left queue and decision fencing unresolved.
 
 **Restart boundary.** Volume matching covered names, creation times, drivers and mountpoints. The [fake sink](../../internal/qualification/m9/response_fixture_test.go#L142) shares the queue database and uses a unique marker key. The helper supplies admission and reconciliation around generic leases. Automatic startup recovery, all volume contents, [M6 dispatch](../../docs/plans/M6-containment.md#L168) and visible disputed outcomes remain unverified.
 
@@ -284,6 +284,16 @@ The only additional skips were `TestM9BrokerFixture`, `TestModelFixture` and `Te
 **Historical verification.** On Linux with Go 1.26.12 and `-p 1 -count=1`, the final default suite recorded 2,918 passed, 0 failed and 27 skipped. The `fartex_fake` suite recorded 2,933 passed, 0 failed and 27 skipped. Skips remain unverified. Two preliminary default runs stopped after three failures from a missing fixture URL password and two failures from loopback trust, respectively. The final runs used a fresh named PostgreSQL volume with explicit SCRAM authentication. The `gofmt`, Linux `go vet` and ShellCheck checks passed.
 
 The controller built offline in a private Docker engine with matching local base layers. Its `/tests/failure-drills.sh` synthetic checks passed. The operator ran staged scripts through M1e `lane-entry.sh`. The packaged `private-lane` stage remains unverified. Cleanup left no `fxm9` objects and all seven development containers were healthy.
+
+#### Task 3 as built · restore cancellation, 2026-12-16
+
+**Provisional, awaiting owner.** **owner decision 2026-12-16: cancel approvals after restore**
+
+The revised [database-loss driver](../../scripts/test/m9/drill_driver.py) checks cancellation receipts for pending and approved requests, denial of old work and a fresh approval followed by one fake read. It has not run. Recovery through the real Kit launcher remains unverified. The historical drill remains blocked.
+
+[M2 migration 0041](../../internal/ledger/migrations/0041_restore_approvals.sql) covers logical restores that change the ledger incarnation. The first upgrade also cancels pending and approved requests lacking provenance. Physical snapshots may retain the same incarnation. Open sessions still require reconciliation of uncertain external effects.
+
+**Focused verification.** The [M2 checks](M2-collection-and-credentials.md#as-built--restore-cancellation-2026-12-16) passed with PostgreSQL 17.12 logical restore, a fake read and simulated launcher ordering and failure. They caught 8/8 mutations.
 
 ### Task 4. Score three live defender exercises
 

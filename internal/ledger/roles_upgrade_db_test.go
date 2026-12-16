@@ -458,6 +458,18 @@ func checkKitRegistryPrivileges(t *testing.T, db *ledger.DB) {
 func checkBrokeredPrivileges(t *testing.T, db *ledger.DB) {
 	t.Helper()
 	ctx := t.Context()
+	if count(t, db, `SELECT count(*) FROM pg_proc p
+		WHERE p.oid IN (to_regprocedure('cancel_restored_approvals()'),to_regprocedure('reach_request_current(uuid)'))
+		AND p.pronamespace=current_schema()::regnamespace
+		AND p.proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())]
+		AND NOT EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner)))
+			WHERE grantee<>p.proowner AND privilege_type='EXECUTE')
+		AND NOT EXISTS (SELECT FROM pg_roles r WHERE r.rolname LIKE 'fartex\_%' AND r.oid<>p.proowner AND (
+			has_function_privilege(r.oid,p.oid,'EXECUTE')
+			OR has_any_column_privilege(r.oid,'reach_restore_cancellations','SELECT,INSERT,UPDATE,REFERENCES')
+			OR has_table_privilege(r.oid,'reach_restore_cancellations','DELETE,TRUNCATE,TRIGGER,MAINTAIN')))`) != 2 {
+		t.Error("restore sweep must have a pinned search path and owner-only access")
+	}
 	type executors struct{ connector, custody, api bool }
 	functions := map[string]executors{
 		"brokered_live":           {connector: true, custody: true},

@@ -347,6 +347,11 @@ func (l *Launcher) restoreData(ctx context.Context, home string, inst installati
 		}
 		user = "fartex"
 	}
+	// Run migrations and cancel approvals from the previous ledger incarnation
+	// before any worker starts, including on a database-only rollback.
+	if err := run("run", "--rm", "--no-deps", "ledger-init"); err != nil {
+		return fmt.Errorf("restored ledger initialization failed: %w", err)
+	}
 	if !dbOnly {
 		ev, err := os.Open(filepath.Join(parts, partEvidence))
 		if err != nil {
@@ -650,7 +655,8 @@ func allowedDumpObject(object string) bool {
 			"fartex_collector_job_deletes()", "fartex_agents_job_updates()", "fartex_agent_runs_guard()", "fartex_agent_notes_citations()",
 			"fartex_agent_notes_model()", "fartex_service_health_writes()":
 			return true
-		case "reach_immutable()", "reach_bind_run_requester()", "reach_current(jsonb, uuid, uuid, uuid, text, integer)",
+		case "cancel_restored_approvals()", "reach_request_current(uuid)",
+			"reach_immutable()", "reach_bind_run_requester()", "reach_current(jsonb, uuid, uuid, uuid, text, integer)",
 			"reach_require_scope(jsonb, jsonb)", "reach_propose(uuid, jsonb, uuid, uuid, text, integer, text)",
 			"reach_record_decision(uuid, uuid, bigint, uuid, text, uuid, uuid, bytea)",
 			"reach_protect_job()", "reach_protect_receipt()", "reach_legacy_fence()":
