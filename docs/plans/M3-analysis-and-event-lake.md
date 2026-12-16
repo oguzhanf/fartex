@@ -1,6 +1,6 @@
 # M3 Analysis and the Event Lake Implementation Plan
 
-**Owner record, 2026-12-16.** The owner permits a Claude agent to run the M3 rendering-safety browser test. Gate B still needs evidence. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+**Owner record, 2026-12-16.** The owner permits a Claude agent to run the M3 rendering-safety browser test. Gate B still needs evidence. Until the owner says otherwise, no lab isolation work, lab network changes or live ARTEX runs. All lab-dependent work, including live exit tests, is blocked.
 
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and the passing result. Give each task a fresh review. A skipped required test leaves its check open.
 

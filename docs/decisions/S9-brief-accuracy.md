@@ -1,6 +1,6 @@
 # S9 Brief accuracy
 
-**Status** Proposed, owner decides
+**Status** The owner adopted the [M7 threshold rows](thresholds-proposal.md) as starting values on 2026-12-16. Those values govern where they overlap with recommendations below. Other method choices remain proposed.
 
 Evaluate whether each brief says what its audience needs, whether its evidence supports what it says, and whether the three outbrief depths communicate the same facts wherever they overlap. Evaluate candidate drafts, reviewed projections and released artifacts at separate checkpoints. This record proposes a method and contains no scores. The [M7 plan](../plans/M7-communication.md) owns the implementation and the distinct live M6-run exit.
 

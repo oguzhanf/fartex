@@ -1,6 +1,6 @@
 # M2 Collection and Credentials Implementation Plan
 
-**Owner record, 2026-12-16.** After a database restore, cancel every restored pending or approved request. The analyst must submit a new request and obtain fresh approval against a new preview. Existing separation of duties still applies. Implementation and verification are separate work. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+**Owner record, 2026-12-16.** The owner selected [Option A](../decisions/custody-service-split-proposal.md) for custody signing in a separate container with its own login and key over a local socket. A newer release must restore and upgrade an older backup in one step. This is not yet implemented. After a database restore, cancel every restored pending or approved request. The analyst must submit a new request and obtain fresh approval against a new preview. Existing separation of duties still applies. Implementation and verification are separate work. Until the owner says otherwise, no lab isolation work, lab network changes or live ARTEX runs. All lab-dependent work, including live exit tests, is blocked.
 
 > **For implementation:** Use superpowers:subagent-driven-development after owner review. Write the listed tests first. Run each task's container command before and after the change. A missing fixture or skipped required test leaves that check unverified.
 

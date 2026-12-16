@@ -1,6 +1,6 @@
 # Separating custody from remote collection
 
-**Status — provisional, awaiting owner** · Applies to the entire document. No implementation or deployment is authorized.
+**Decided 2026-12-16: Option A** · Separate custody-signer container with its own login and key over a local socket. No implementation or deployment is authorized here.
 
 ## Current layout
 
@@ -26,10 +26,8 @@ Keep one connector container and all existing secret files and mounts. Add a tru
 
 **Tests.** Check valid and altered records, unknown keys, replay across attempts, key rotation and restoration on a clean kit.
 
-## Recommendation and owner questions
+## Open owner questions
 
-Choose A to keep signing authority out of the remote parser. Consider B later as a second check. Neither option isolates the broker key or removes the shared approval key from connectors.
-
-- Is one more container acceptable, and what memory and throughput limits must it meet?
+- What memory and throughput limits must the new container meet?
 - Should broker and approval key isolation be part of the same release?
 - Should the upgrade retain the signing key or rotate it and preserve the previous public key for verification?

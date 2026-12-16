@@ -10,9 +10,9 @@
 
 Release 1.0 requires **Linux amd64**, **Linux arm64**, **Windows 11 with Docker Desktop** and **macOS with Docker Desktop**. Each needs its own installation and exit evidence.
 
-The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
+Use minisign only for release signatures. A later code task must move `internal/release/trust.go` to minisign. The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
 
-After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
+A newer release must restore and upgrade an older backup in one step. This is not yet implemented. After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
 
 **Spec:** `docs/owner-requirements.md` (27, 17), `docs/design-goals.md` (DG-1, DG-2, DG-3, DG-20), `docs/decisions/M1-decisions.md` (4).
 
@@ -490,4 +490,4 @@ With a configured release key and no minisign, both installers now exit 4 even w
 
 Both focused harness cases first reproduced exit 0 with automatic consent. They then passed under Git sh and PowerShell 7, with the PowerShell case also passing under Windows PowerShell 5.1. These isolated runs used stub downloads and temporary fixture names, with Linux platform selection simulated under Git sh. The tests caught eight of eight mutations across both scripts covering automatic consent, missing warnings, strict mode and rejected signatures. The full platform matrix and real signing were not exercised.
 
-The placeholder keys and signature format are unchanged. The single key agreement test in `internal/release/release_test.go` is skipped pending the signature format decision. The eight unsigned bootstrap findings remain open. Signature format is provisional, awaiting owner.
+The placeholder keys and signature format are unchanged. The single key agreement test in `internal/release/release_test.go` was skipped while the format was undecided. The eight unsigned bootstrap findings remain open. The owner chose minisign on 2026-12-16. Go verifier work remains open.

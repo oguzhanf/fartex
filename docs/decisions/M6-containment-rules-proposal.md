@@ -1,14 +1,14 @@
 # M6 containment rules
 
-**PROPOSED — awaiting owner sign-off**
+**Adopted by the owner 2026-12-16 · B1–B5, D1–D6 and V1–V4**
 
-Requested 2026-12-16. No proposed rule is approved. This document authorizes no M6 build, live exercise or target change. The owner has separately decided how to handle requests after backup restore. Implementation of that decision is separate.
+The M6 build may start. A1–A4 may enter qualification. All start disabled. A3 remains fixture-only until Entra is qualified. The [lab hold](2026-12-16-owner-decisions.md) blocks live trials. Each trial still needs separate owner approval.
 
-Sources are [owner requirements](../owner-requirements.md) (R), [design goals](../design-goals.md) (DG) and the [M6 plan](../plans/M6-containment.md) (M6). Task numbers refer to M6. The detailed limits below are recommendations from the plan. R6 establishes the need for containment without prescribing those limits.
+Sources are [owner requirements](../owner-requirements.md) (R), [design goals](../design-goals.md) (DG) and the [M6 plan](../plans/M6-containment.md) (M6). Task numbers refer to M6. The adopted limits below come from the plan. R6 establishes the need for containment without prescribing those limits.
 
 ## What can run
 
-| Rule | Proposed boundary | Source |
+| Rule | Boundary | Source |
 |---|---|---|
 | B1 · Never offer | Exclude offensive capabilities, hack-back and any operation outside explicitly authorized defensive scope. No approval can override this boundary. | R1–3, R6, M6 Global Constraints |
 | B2 · Read only | Within existing read authority, allow observation, analysis and proposals without a new containment approval. A model may propose only. Evidence cannot issue instructions. Collection access never authorizes a change. | R3–4, R8–9, M6 Baseline and authority, Tasks 3 and 12 |
@@ -29,7 +29,7 @@ All rows start disabled. Each direction requires B3 independently. An owner-appr
 
 ## Decision and execution
 
-| Rule | Proposed requirement | Source |
+| Rule | Requirement | Source |
 |---|---|---|
 | D1 · Two people | A named requester submits or adopts the proposal. A different named approver reviews it. Require current case membership, explicit action and target-class delegation, and recent reauthentication. Reject shared or service identities, self-approval and self-assigned complementary rights. | R6, DG-12, M6 Tasks 2–3 |
 | D2 · One preview | In one case panel show exact target identity, action, before and after, affected scope, dependencies, disruption, surviving paths, evidence, recovery limits and absolute UTC deadline. One deliberate approval signs only this revision and its exact contents. Preview is read-only. | R11, R21, DG-5, DG-9, DG-12, DG-18, M6 Tasks 1, 3 and 11 |
@@ -40,7 +40,7 @@ All rows start disabled. Each direction requires B3 independently. An owner-appr
 
 ## Proof and recovery
 
-| Rule | Proposed requirement | Source |
+| Rule | Requirement | Source |
 |---|---|---|
 | V1 · Evidence | Show **Contained** only for a named harmful path with fresh independent post-action evidence of effect, residual access checks and surviving management control. A receipt, model claim or unreachable target is insufficient. Show partial, unknown or contradictory results with evidence links. Preserve an append-only record of decisions, refusals, actions, observations and recovery. | R6, R11, DG-9–10, M6 Tasks 6 and 10–11 |
 | V2 · Uncertainty | Require proof that retries cannot add another effect. After lost replies or crashes, reconcile independently. Block repeats and conflicting changes while the outcome remains unknown. Keep variants without a proven single effect disabled pending an explicit owner decision. | R6, DG-10, M6 Shared execution rules, Task 5 |
@@ -48,15 +48,21 @@ All rows start disabled. Each direction requires B3 independently. An owner-appr
 
 ## Backup restore
 
-**Owner decision of 2026-12-16, separate from proposal sign-off.** Cancel every restored pending or approved request, including recovery requests. An analyst must request the action again and obtain approval again against a fresh preview. No restored approval is reusable. The proposed two-person rule D1 would apply to the new request. Implementation is separate.
+**Separate owner decision of 2026-12-16.** Cancel every restored pending or approved request, including recovery requests. An analyst must request the action again and obtain approval again against a fresh preview. No restored approval is reusable. D1 applies to the new request. Implementation is separate.
 
-**Proposed supporting rule V4.** Start stopped. Preserve historical evidence, invalidate old execution authority and queued work, and reconcile possible effects independently before rearming. Cancellation does not undo an external change. **Sources** R6, DG-10, DG-12, M6 Tasks 4, 5 and 12.
+**V4.** Start stopped. Preserve historical evidence, invalidate old execution authority and queued work, and reconcile possible effects independently before rearming. Cancellation does not undo an external change. **Sources** R6, DG-10, DG-12, M6 Tasks 4, 5 and 12.
 
-## Questions only the owner can settle
+## Owner questions and answers
 
 1. Which candidate rows may enter qualification, and in what order? Should Windows isolation be the only initial candidate?
+   **Selected.** All four may enter qualification. No order was specified.
 2. For A3 and A4, is verified fresh authentication or clean restart acceptable, or must every action be literally reversible?
+   **Answered.** Selection accepts the irreversible effects and verified recovery by fresh authentication for A3 and clean restart for A4.
 3. Which roles may request, approve, clear recovery, stop and rearm? What reauthentication interval should apply?
+   **Open.** D1, D6 and V3 set separation, delegation and clearance requirements. The specific role assignments and reauthentication interval remain open. D3 limits preview lifetime.
 4. Are the protected classes, five-minute maximum and rate limits acceptable? Which additional classes need protection?
+   **Answered.** B5, D3 and D5 accepted as written. No additional classes specified.
 5. Must each profile prove exactly one effect, or may a named variant allow a single dispatch with an unresolved outcome and blocked retries?
+   **Settled by V2.** Each profile must prove retries cannot add a second effect. Unproven variants stay disabled pending an explicit owner decision. No exception was granted.
 6. Does the owner accept the proposed rules and the M6 plan's versioned Go policy evaluator for review before implementation? Live qualification and approval of each exercise remain separate decisions.
+   **Answered.** Yes. The M6 build may start with the versioned Go policy evaluator. Live trials remain blocked.

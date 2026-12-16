@@ -71,11 +71,11 @@ Read the [owner requirements](../owner-requirements.md), [design goals](../desig
 
 Release 1.0 requires **Linux amd64**, **Linux arm64**, **Windows 11 with Docker Desktop** and **macOS with Docker Desktop**. Each needs its own installation and exit evidence.
 
-The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
+Use minisign only for release signatures. A later code task must move `internal/release/trust.go` to minisign. The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
 
-After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
+A newer release must restore and upgrade an older backup in one step. This is not yet implemented. After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
 
-The owner requested an isolation checklist. Isolation is incomplete and the first run has no approval. These decisions authorize no exercise or publication.
+Until the owner says otherwise, no lab isolation work, lab network changes or live ARTEX runs. All lab-dependent work, including live exit tests, is blocked. These decisions authorize no exercise or publication.
 
 ### Remaining recommendations
 
@@ -143,7 +143,7 @@ The owner requested an isolation checklist. Isolation is incomplete and the firs
 - [ ] Replace placeholder keys with the owner-provisioned public root by a reviewed change. Remove release checksum-only fallbacks and verify file identity through the execution handoff. The `signed: false` field is historical candidate metadata. The producer should remove it or replace it with an immutable signing-policy field before hashing. Leave all hashed bytes unchanged after signing. Keep distinct synthetic roots strictly in the test build.
 - [ ] Have an independent reviewer verify the owner signature and manifest/artifact bytes using separately obtained public trust material, then record a sanitized receipt. A signature file being present, `--yes`, a pinned hash without authenticated origin or a build-only SBOM never closes a release gate.
 
-**Owner-only offline signing.** The owner authenticates the immutable candidate and signs the exact `SHA256SUMS` bytes offline. Only public verification material and the detached signature may reach reviewers. Agree on the signature encoding before integration and check it against the verifier. Existing minisign hooks and raw Ed25519 fixtures do not establish compatibility. The independent reviewer checks the public-key fingerprint against the independently authenticated value, verifies the detached signature, then checks every artifact hash on protected immutable staging. Evidence export and deployment credentials use separate roots. The candidate stays unpublished through this verification and qualification. Owner approval explicitly gates any later public visibility.
+**Owner-only offline signing.** The owner authenticates the immutable candidate and signs the exact `SHA256SUMS` bytes offline. Only public verification material and the detached signature may reach reviewers. Verify the minisign signature against the updated Go verifier before integration. Existing minisign hooks and raw Ed25519 fixtures do not establish compatibility. The independent reviewer checks the public-key fingerprint against the independently authenticated value, verifies the detached signature, then checks every artifact hash on protected immutable staging. Evidence export and deployment credentials use separate roots. The candidate stays unpublished through this verification and qualification. Owner approval explicitly gates any later public visibility.
 
 **Container commands.** `docker run --rm --network none fxm8-db:dev go test ./internal/release ./internal/launcher -count=1 -run '^TestM8Trust'`. In Task 9's isolated controller, run `/tests/bootstrap-trust.sh fixture` and `/tests/bootstrap-trust.sh candidate` against separately staged inputs. Only the public root and detached signature enter the latter.
 
@@ -354,7 +354,9 @@ Separately resolve the five M1e not-run categories with receipts for macOS with 
 
 ### As built 2026-12-16 — database restore
 
-The launcher uses the same row loader for authenticated restores, the typed `--allow-unauthenticated` override and database rollback during an update. The backup format stays unchanged. Before replacing the database, the launcher checks the archive against the release table list and requires the complete migration history through 0045. It refuses extra tables and older, newer or unknown histories. Restore already requires the same Fartex release. An older schema can have different columns and data transformations, so recover it on the matching release and then update.
+The launcher uses the same row loader for authenticated restores, the typed `--allow-unauthenticated` override and database rollback during an update. The backup format stays unchanged. Before replacing the database, the launcher checks the archive against the release table list and requires the complete migration history through 0045. It refuses extra tables and older, newer or unknown histories. The current launcher requires the same Fartex release. Recovery on the matching release followed by an update is the current workaround.
+
+**Owner decision, 2026-12-16 · Migrate on restore.** A newer release must restore and upgrade an older backup in one step. This is not yet implemented. This replaces refusal solely because the backup is older.
 
 The launcher creates a fresh database and runs the release's `ledger-init`. It uses `pg_restore` as an offline reader. The archive contributes no executable SQL or migration records. The launcher supplies the load statements, derives sequence positions from restored rows and runs the shipped approval cancellation before services restart. The database tests do not establish recovery of a running Kit.
 

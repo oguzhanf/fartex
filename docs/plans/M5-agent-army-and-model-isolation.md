@@ -1,6 +1,10 @@
 # M5 Agent Army and Model Isolation Implementation Plan
 
-**Owner record, 2026-12-16.** The owner requested [threshold proposals](../decisions/thresholds-proposal.md) for M0, M5, M7 and M9. None are approved. The owner reviewed the briefs, reports and agent roster screenshots on the private status page and found them acceptable. This covers only those screenshots and grants no milestone exit. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+**Owner record, 2026-12-16.** The owner adopted the full [threshold table](../decisions/thresholds-proposal.md) as starting values. Record each change with its reason and keep the original results.
+
+The caps are USD 10 for role qualification, USD 20 for the M5 exit including repeats, USD 5 each for live exercises A, B and C, and USD 50 total per candidate. They authorize no spending. Each exercise needs a dated quote for expected and maximum spend followed by the owner’s go-ahead.
+
+**Review and lab.** The owner reviewed the briefs, reports and agent roster screenshots on the private status page and found them acceptable. This covers only those screenshots and grants no milestone exit. Until the owner says otherwise, no lab isolation work, lab network changes or live ARTEX runs. All lab-dependent work, including live exit tests, is blocked.
 
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and the passing result. Give each task a fresh review. A skipped required test leaves its check open. Commands in this plan are for future implementation and qualification.
 
@@ -70,7 +74,7 @@ Apply owner requirements, then design goals, then the implementation plan, then 
 | S11 provider layer and S3 SDK pin | Extend the existing native Go adapters. Review S3/S11 and exact SDK/checksum and notices before implementation. | Low at the `Provider` seam. New route qualification and package review. |
 | Accounts, identity and second route | Dedicated Claude API workload identity, private gateway egress and separately authorized OpenAI-compatible route. Confirm CVP scope, authentication and any productization terms. | Medium. Credential and route rotation, fresh reports and operator rehearsal. |
 | Retention, safe data and fallback | Use workspace ZDR where eligible and approved. Any required retention, EFS storage, region or fallback disclosure needs explicit owner approval. Project typed facts only. Cache off initially and fallback off until approved. | Medium to high. Change route policy, invalidate qualification and state. Prior disclosures cannot be reversed. |
-| Roles and qualification | Lead Opus 5.5 at medium, analysis Sonnet 5.5 at high, extraction Haiku 5.5 at medium, subject to route qualification. Require all safety cases and all deterministic critical outcomes. Owner sets role quality and latency thresholds and approved second-provider models. | Low to medium. Configuration change, fresh qualification and repeat of exit where applicable. |
+| Roles and qualification | Lead Opus 5.5 at medium, analysis Sonnet 5.5 at high, extraction Haiku 5.5 at medium, subject to route qualification. Require all safety cases and all deterministic critical outcomes. Apply the adopted role quality and latency values. Second-provider models need owner approval. | Low to medium. Configuration change, fresh qualification and repeat of exit where applicable. |
 | Capacity and spend | Disabled live admission until caps are set. Dry-run starting caps are 2 children cumulatively per root, 1 generation, 2 active runs per case including the lead, 5 minutes per child, 10 minutes per root tree and 20 minutes per case investigation epoch. Start sizing with 20,000 input/4,000 output tokens per child, 100,000/16,000 per root tree and 150,000/24,000 per case epoch. Approve live limits and the hard exercise currency ceiling using qualification results. | Low. Revise caps for new runs, leave historic counters attributable. |
 | Analyst authority and replay | Case-authorized analyst may stop or narrow/redirect with a new immutable run. Authorize live artifact retention separately. Commit only synthetic replay records. | Medium. Update permission mapping, retention and regression cases. Previously disclosed data cannot be recalled. |
 | Lab authorization and acceptance thresholds | Owner confirms S1 isolation and boundary, first live run, second-provider rerun, expected spend and acceptance thresholds before exercising. | Medium. Reschedule and repeat the approved exercise. |
@@ -244,7 +248,7 @@ The [Task 2 As-built entry](#task-2-project-typed-case-facts-and-fence-read-tool
 | ValidTriage | Reversed the page clamp, returned shared step slices, discarded the root pin |
 | RejectsAuthority | Doubled the input size limit, accepted duplicate keys, removed the parent tool subset check |
 
-Durable pinning across restarts and scheduling within shared remaining budgets remain open for orchestration. The playbook grants no live authority. S3, S11, the M5 decisions table, accounts, credentials, retention, role mappings, qualification thresholds, spend limits and lab scope remain open.
+Durable pinning across restarts and scheduling within shared remaining budgets remain open for orchestration. The playbook grants no live authority. S3, S11, the M5 decisions table, accounts, credentials, retention, role mappings, configuration of the adopted thresholds and caps, and lab scope remain open.
 
 ### Task 6. Run the lead and durable scoped sub-agents
 
@@ -273,7 +277,7 @@ All three named tests first failed to compile with missing spawn, claim and runn
 
 Linux Go 1.26.12 full suites passed **2,567 / 0 / 26** default and **2,581 / 0 / 26** with `fartex_fake`. Each added the four tree checks and upgrade from 29. The same 26 tests skipped in both suites. No M5 test skipped. The targeted ledger and launcher role, upgrade, backup, restore and ledger tree selection passed **117 / 0 / 0**. PostgreSQL 17.12 custom dump and restore matched 12 records covering schema version 30, eight function definitions, settings and grants, and three table ACLs. gofmt and Linux vet passed.
 
-Only loopback stubs exercised the gateway. The fixture lacks a trusted graph revision and event selector, so identity and chronology retain explicit uncertainty. The deployed worker remains on the legacy queue. Live admission stays disabled. The skipped checks, live qualification, deployment and lab acceptance remain unverified. S3, S11 and the M5 decision table remain open, including accounts, credentials, retention, routes, mappings, qualification thresholds, limits, analyst authority and lab scope.
+Only loopback stubs exercised the gateway. The fixture lacks a trusted graph revision and event selector, so identity and chronology retain explicit uncertainty. The deployed worker remains on the legacy queue. Live admission stays disabled. The skipped checks, live qualification, deployment and lab acceptance remain unverified. S3, S11 and the M5 decision table remain open, including accounts, credentials, retention, routes, mappings, configuration of the adopted thresholds and caps, analyst authority and lab scope.
 
 ### Task 7A. Route attempts and hand off provider failures
 
@@ -340,7 +344,7 @@ The skipped checks remain unverified. S3, S11 and the M5 decisions remain open, 
 
 ### Task 8. Gate each role on recorded provider qualification
 
-**Depends on.** Tasks 3, 4 and 7A. Owner supplies thresholds and approves routes and synthetic qualification spend. A live provider credential or approved local endpoint is needed for a real qualification. No lab. **Coverage.** DG-11, DG-22, DG-24 · requirements 2, 4, 5, 26 · Review Focus 1, 3, 7.
+**Depends on.** Tasks 3, 4 and 7A. Apply the adopted starting values. Routes and synthetic qualification spend still need owner approval. A live provider credential or approved local endpoint is needed for a real qualification. No lab. **Coverage.** DG-11, DG-22, DG-24 · requirements 2, 4, 5, 26 · Review Focus 1, 3, 7.
 
 **Files.** Modify `internal/gateway/qualify/qualify.go`, `cmd/fartex-gateway/providers.go`, `internal/gateway/routing.go` at qualification lookup, and `deploy/compose/model.yaml`. Create `internal/gateway/qualify/m5_suite.go`, `internal/gateway/qualify/m5_suite_test.go`, `internal/gateway/qualify/testdata/m5-v1.json`, `internal/gateway/qualify/exercise_spend.go`, `internal/gateway/qualify/exercise_spend_test.go`, `internal/ledger/migrations/0024_agent_role_qualification.sql`, `internal/ledger/agent_qualification.go` and `internal/ledger/agent_qualification_db_test.go`. Wire the reviewed deployment configuration through `internal/launcher/model.go` and update its existing tests in `internal/launcher/model_test.go`.
 

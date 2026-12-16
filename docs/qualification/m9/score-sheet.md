@@ -1,7 +1,7 @@
 # M9 fixture score sheet
 
-**provisional, awaiting owner**. The [proposal values](../../plans/M9-qualification-and-release.md#score-sheet-and-proposed-thresholds)
-remain unapproved. There is no production verification key or approved decision
+The owner adopted the [starting values](../../decisions/thresholds-proposal.md) on 2026-12-16.
+The lab hold blocks live exercises. There is no production verification key or signed decision
 here. Calling `Score` returns `blocked: thresholds unset` and no rows, including
 when given a test signature. Only the unit test supplies an ephemeral Ed25519
 key to the internal fixture evaluator. No run here qualifies a live exercise.

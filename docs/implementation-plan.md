@@ -6,7 +6,7 @@
 
 **Architecture:** A small launcher starts a set of containers: a project-owned portal and API over a PostgreSQL case ledger, an evidence store, headless open-source DFIR engines behind private adapters, and an agent runtime that reaches its AI model provider only through a model gateway. Any provider can be plugged in; Claude is the owner's default. Agents read evidence and propose actions; a separate policy service and executor, which alone hold credentials, decide what runs. The same images run on one machine with Compose or on Kubernetes with Helm.
 
-**Tech Stack (proposed; confirmed by M0 decision records):** Go for the launcher, API, gateway, broker, executor and agent runtime. TypeScript and React for the portal, Sigma.js with Graphology for the graph. PostgreSQL for the ledger and graph. Parquet with DuckDB for events, OpenSearch and ClickHouse as scale profiles. Velociraptor for collection. OPA for policy, OpenBao for secrets. A provider-neutral model layer with a self-hosted tool loop: Claude through the Messages API as the reference provider, plus adapters for other providers. Python only inside tool-worker images.
+**Tech Stack (proposed; confirmed by M0 decision records):** Go for the launcher, API, gateway, broker, executor and agent runtime. TypeScript and React for the portal, Sigma.js with Graphology for the graph. PostgreSQL for the ledger and graph. Parquet with DuckDB for events, OpenSearch and ClickHouse as scale profiles. Velociraptor for collection. Versioned Go policy evaluator for M6, OpenBao for secrets. A provider-neutral model layer with a self-hosted tool loop: Claude through the Messages API as the reference provider, plus adapters for other providers. Python only inside tool-worker images.
 
 **Spec:** `docs/owner-requirements.md` (authoritative), `docs/design-goals.md`, and the project's private research notes.
 
@@ -57,7 +57,7 @@ The requirements cover several independent subsystems, so this plan is a sequenc
 | Collection | Velociraptor run headless, one-shot collectors, cloud and SaaS log export | Behind adapters; its console is never shown to the analyst. |
 | Agent runtime | Lead investigator and defender sub-agents | Self-hosted, provider-neutral tool loop; durable tasks in the ledger. |
 | Model gateway | The only route to any model provider | One adapter per provider, a role-to-model mapping, model allowlist, data minimization, budgets, refusal handling, fallback between providers, audit. |
-| Policy and executor | Decide and carry out changes | OPA evaluates; the executor alone holds action credentials. |
+| Policy and executor | Decide and carry out changes | For M6 the versioned Go policy evaluator decides; the executor alone holds action credentials. |
 | Credential broker | Stores and issues credentials as opaque references | OpenBao, with short-lived and scoped credentials where the platform allows. |
 | Briefs | Drafts, review, release, export | Deterministic templates plus model drafting; Pandoc and Typst for files. |
 | Site | Public documentation on GitHub Pages | Built in a container, published from a branch, no Actions. |
@@ -142,9 +142,11 @@ Default model roles for the Claude provider, to be confirmed in S3 and measured 
 - **Tests.** Tests are written first and run in containers, by an agent, on this machine.
 - **Commits.** One body of work per commit, pushed once per milestone.
 - **Site.** Documentation for a milestone ships with the milestone. The site always describes what actually works.
-- **Cost.** Before each lab exercise the orchestrator states the expected model spend.
+- **Cost.** The caps are USD 10 for role qualification, USD 20 for the M5 exit including repeats, USD 5 each for live exercises A, B and C, and USD 50 total per candidate. They authorize no spending. Each exercise needs a dated quote for expected and maximum spend followed by the owner’s go-ahead.
 
 ## Lab testing rules
+
+**Owner hold, 2026-12-16.** Until the owner says otherwise, no lab isolation work, lab network changes or live ARTEX runs. All lab-dependent work, including live exit tests, is blocked. This includes M6 live trials and M9 live exercises. The rules below apply after the hold is lifted.
 
 - ARTEX targets the test lab only, following the private lab runbook.
 - No run starts until the S1 isolation design is in place and the owner has approved it.
@@ -166,16 +168,17 @@ Default model roles for the Claude provider, to be confirmed in S3 and measured 
 | Site hosting | GitHub Pages from the public repository |
 | The project's own licence | Apache-2.0 |
 | First evidence sources | What the lab offers: Windows and Active Directory first; Linux, Kubernetes, cloud and SaaS in M2 |
-| Lab isolation | 2026-12-16 · Checklist requested for review. Isolation is incomplete and the first live run is unapproved. |
+| Lab isolation | 2026-12-16 · Blocked under the [owner hold](#lab-testing-rules). |
 | macOS testing | There is no Mac here. macOS collectors are built but marked untested until the owner provides one |
 | Providers in release 1.0 | Claude, plus one OpenAI-compatible adapter that covers many hosted and self-hosted models. Others are added on demand |
-| Qualification thresholds | 2026-12-16 · [M0, M5, M7 and M9 proposals](decisions/thresholds-proposal.md) requested. None approved. |
+| Qualification thresholds | 2026-12-16 · Adopted the whole [M0, M5, M7 and M9 table](decisions/thresholds-proposal.md) as starting values. Record reasons for changes and retain original results. |
 | Graph renderer | 2026-12-16 · Owner chose [Cytoscape with fartex’s own label layer](decisions/S6-graph-renderer.md). Allow a separate lazy graph chunk (increase over Sigma 3 of about 349 KB raw / 114 KB gzip). Keep the 190,000-byte entry limit. Other 25 M4 Task 0 choices open. |
 | Release 1.0 platforms | 2026-12-16 · Owner chose Linux amd64, Linux arm64, Windows 11 with Docker Desktop and macOS with Docker Desktop. Separate install and exit evidence for each. |
-| Release signing | 2026-12-16 · Owner generates and holds the offline Ed25519 pair and supplies only the public key. Private key never enters the repo, logs, model context or any agent. Public key outstanding, trust roots unset, eight M1e installer findings open. |
-| Database restore | 2026-12-16 · Owner requires cancellation of every restored pending or approved request. Analyst must request and approve again with a fresh preview. Implementation separate. |
+| Release signing | 2026-12-16 · Use minisign only for release signatures. A later code task must move `internal/release/trust.go` to minisign. Owner generates and holds the offline Ed25519 pair and supplies only the public key. Private key never enters the repo, logs, model context or any agent. Public key outstanding, trust roots unset, eight M1e installer findings open. |
+| Database restore | 2026-12-16 · A newer release must restore and upgrade an older backup in one step. This is not yet implemented. Owner requires cancellation of every restored pending or approved request. Analyst must request and approve again with a fresh preview. Implementation separate. |
 | Agent exception | 2026-12-16 · Owner permits Claude agents only for independent security review and the M3 rendering-safety browser test. All other work stays on Codex. |
-| Containment | 2026-12-16 · [M6 rules](decisions/M6-containment-rules-proposal.md) requested for sign-off. None approved. Build does not start. |
+| Containment | 2026-12-16 · [M6 rules](decisions/M6-containment-rules-proposal.md) B1–B5, D1–D6 and V1–V4 adopted. Build may start. A1–A4 may enter qualification, initially disabled. A3 stays fixture-only until Entra is qualified. Each live trial needs separate owner approval. |
+| Custody keys | 2026-12-16 · [Option A](decisions/custody-service-split-proposal.md), separate custody-signer container with its own login and key over a local socket. |
 | UI review | 2026-12-16 · Owner found the private status page screenshots of briefs, reports and agent roster fine. Screenshot review only. No milestone exit. |
 | Licence register | 2026-12-16 · Owner accepted the seven pending [S4 entries](decisions/S4-licence-register.md). |
 | Scratch cleanup | 2026-12-16 · Owner authorized only the specified eight scratch folders and two private temporary copies. |

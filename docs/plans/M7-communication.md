@@ -1,6 +1,6 @@
 # M7 Communication Implementation Plan
 
-**Owner record, 2026-12-16.** The owner requested [threshold proposals](../decisions/thresholds-proposal.md) for M0, M5, M7 and M9. None are approved. The owner reviewed the briefs, reports and agent roster screenshots on the private status page and found them acceptable. This covers only those screenshots and grants no milestone exit. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+**Owner record, 2026-12-16.** The owner adopted the full [threshold table](../decisions/thresholds-proposal.md) as starting values. Record each change with its reason and keep the original results. The owner reviewed the briefs, reports and agent roster screenshots on the private status page and found them acceptable. This covers only those screenshots and grants no milestone exit. Until the owner says otherwise, no lab isolation work, lab network changes or live ARTEX runs. All lab-dependent work, including live exit tests, is blocked.
 
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and passing result. Give each task a fresh review. A skipped required test leaves its check open. The commands and file changes below are for future implementation and qualification.
 
@@ -73,7 +73,7 @@ The entries are recommendations. Confirm them before enabling the corresponding 
 | Notification profiles | Ship the configurable starter data below, disabled pending case-specific applicability and policy review. Legal and disclosure owners control which profiles apply, source updates, exceptions, calendars and formal submission. The tracker is a tracking aid and not legal advice. | Low for versioned prospective additions. Recompute open clocks with a visible correction and preserve prior values and receipts. Requalify each new rule branch. |
 | Export formats | Accessible portal view, UTF-8 TXT and PDF from Typst. Make DOCX via Pandoc an opt-in only after qualification. Plain text must be available when the renderer is offline. | Low to hide an unneeded format prospectively. Medium to add one, due to renderer, document safety and licence checks. Retain historical version and digest. |
 | Cadence and audience | Configure one named stream per authorized audience. Propose first assessed critical update within 15 minutes of declaration and every 30 minutes during active disruption. Use the follow-up report's 60-minute first and two-hour recurring high-severity defaults only if accepted. Review cadence at handoff, stabilization or material change. No active schedule until its recipients and cadence are recorded. | Low for future slots. Existing issued history and correction obligations remain auditable. |
-| S9 qualification and model routes | Apply the required released-claim and agreement invariants. Owner sets other S9 thresholds and reviewer agreement minima. Default to deterministic drafting until exact provider route, retention, region, costs and draft quality are approved. | Low to return to deterministic drafting. Route or threshold changes require a new qualification record using frozen fixtures. |
+| S9 qualification and model routes | Apply the required released-claim and agreement invariants. Apply the adopted M7 starting values, including reviewer agreement. Default to deterministic drafting until exact provider route, retention, region, costs and draft quality are approved. | Low to return to deterministic drafting. Route or threshold changes require a new qualification record using frozen fixtures. |
 
 ### Configurable starter notification profiles
 
@@ -699,7 +699,7 @@ Reviewers can promote reviewed work and stage TXT. Reports show citations for al
 
 **Go checks.** The two time provenance fixtures now use `Pacific/Auckland`. All 32 M7 tests and subtests passed in both full Go suites against PostgreSQL 17.12. The default suite recorded 2,939 passes, 1 failure and 29 skips. The `fartex_fake` suite recorded 2,858 passes, 1 failure and 29 skips, plus two package build failures. Both runs failed `TestRunnableScriptsHaveExecutableIndexMode` because eight existing scripts had Git mode `100644`. Concurrently added M5 tests in `internal/agents/m5exit` and `internal/gateway/qualify` referenced undefined exercise types during the tagged run. Both skip lists contained the prior 26 skips and three private M9 fixtures.
 
-**Open work.** The API is unchanged. It exposes projected claims and artifact digests but omits original TXT bytes from previews. The default kit lacks brief service provisioning. Live qualification, thresholds, live profiles and PDF/DOCX dependencies remain open.
+**Open work.** The API is unchanged. It exposes projected claims and artifact digests but omits original TXT bytes from previews. The default kit lacks brief service provisioning. Live qualification, the signed threshold record, live profiles and PDF/DOCX dependencies remain open.
 
 ### Task 10. Score S9 replay and qualify the M7 exit
 
