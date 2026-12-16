@@ -348,7 +348,19 @@ The last review reproduced double counting of one original source, HTTP resume w
 | `fartex_fake` | 2,527 | 0 | 27 |
 | API with race detector | 206 | 0 | 0 |
 
-**Open work.** The requested portal scope was limited to [TypeScript declarations](../../web/portal/src/graphApi.ts), including the receipt fields. Runtime fetch functions, event integration, reconnect handling and the portal test remain open.
+**Original portal scope.** The backend pass included only the TypeScript declarations and receipt fields.
+
+#### As built. Task 3 fixture client and stream recovery
+
+The [graph client](../../web/portal/src/graphApi.ts) reads projections, scoped changes and assertion details. It assembles pages at one revision before publishing, deduplicates repeated endpoints and requires a nonblank label on every relationship. A delta replaces coverage and case status. When the revision advances, `recordedAt` becomes empty because changes omit the new revision's timestamp.
+
+`createGraphClient(...).select(caseId)` returns callbacks for the existing case stream. A live connection resumes from the graph revision and receipt independently of the SSE replay ID. Bursts queue one follow-up read. A mismatched base, backwards revision, missing receipt on a delta, dangling endpoint or reset discards the view and starts a full read. Forward jumps are valid. An access change clears the view before reloading. Session end or access denial stops the binding. Switching cases aborts pending reads and ignores late replies.
+
+The [portal fixtures](../../web/portal/src/graphApi.test.ts) drive the stream adapter with simulated fetch responses. The [API fixtures](../../internal/api/graph_resume_db_test.go) exercise oversized changes, pagination across a write, receipt chaining, alias captions, SSE replay and withdrawal during an open stream. Tests caught 12/12 portal and 6/6 server mutations. All 1,070 portal tests, typecheck and production build passed. Initial JavaScript stayed at 189,824 of 190,000 bytes.
+
+With Go 1.26.12 and disposable PostgreSQL 17, all 20 focused graph checks passed including subtests. The default suite passed 3,402 and `fartex_fake` passed 3,417. Each had zero failures and 30 skips, none in M4.
+
+The client stays outside the entry bundle. The workspace does not mount it yet. Browser rendering, visible labels, end-to-end browser reconnect and live lab behavior remain unverified. S6 is provisional, awaiting owner.
 
 ### Task 4. Render an anchored, labelled live graph
 
