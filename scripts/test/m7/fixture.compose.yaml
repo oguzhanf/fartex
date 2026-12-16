@@ -1,0 +1,16 @@
+name: fxm7-t10
+services:
+  fixture:
+    image: fxm7-browser:dev
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777
+      - /results:uid=65532,gid=65532,mode=0700
+    cpus: 2
+    mem_limit: 2g
+    command: [fixture]

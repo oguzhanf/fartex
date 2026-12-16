@@ -713,6 +713,12 @@ export function verifyRelease(release: ReleaseView, files: readonly FileReceipt[
 
 **Container commands.** `docker run --rm --network none fxm7-db:dev go test ./internal/briefs/eval -count=1 -run '^TestM7Eval'`. Build the browser image with `docker build -f scripts/test/m7/Dockerfile -t fxm7-browser:dev .`. Use `docker run --rm --network "$FXM7_NET" -e FXM7_PORTAL_URL fxm7-browser:dev node /tests/exit.browser.mjs` for the authorized fixture or live-case lane configured by the controller below.
 
+**As-built (provisional, awaiting owner).** Qualification is **blocked: thresholds unset** pending an owner-signed record. Automatic release stays off. The Go scorer uses frozen synthetic annotations for support, omission, pair disagreement, timing, deadline and reviewer agreement measures. Recorded replay uses a fake gateway and deterministic fallback with pinned TXT artifacts. Draft observations stay separate from reviewed and released results.
+
+The offline browser controller checks five synthetic releases, all three depth pairs and scoped TXT receipts against a separate fixture oracle. Chromium uses a synthetic document with intercepted retrievals. The Node-only lane skips Chromium. Neither lane exercises the deployed portal, approval service or live M6 case. Independent reviewer calibration and adjudication, PDF/DOCX dependencies and qualification, live M6 evidence and manual file review remain open.
+
+For the offline lane, preload the reviewed final image from `build/browser.Dockerfile` as `fxm7-browser-base:dev`, then build with `docker build --pull=false --network none -f scripts/test/m7/Dockerfile -t fxm7-browser:dev .` and run `docker compose -f scripts/test/m7/fixture.compose.yaml run --rm fixture`. The controller emits JSON on stdout and refuses live inputs. The planned networked commands above and M6 outline below remain unavailable.
+
 ## What can be verified without the lab or a live model
 
 - Run the fixture container lanes to verify records and citation guards, all five deterministic templates and outbrief comparisons, draft-only gateway payload, recorded model output and fallback.

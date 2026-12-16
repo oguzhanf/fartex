@@ -1,0 +1,449 @@
+{
+  "Replay": {
+    "Source": "synthetic-offline",
+    "Record": {
+      "key": {
+        "case_id": "s9-01",
+        "revision": "1",
+        "digest": "776df9f4f8642e0052ffe4772168144cfeb88ceb096a6d0d3480980ed1cae898"
+      },
+      "cutoff": "2026-04-02T12:00:00Z",
+      "claims": [
+        {
+          "id": "c1",
+          "topic_key": "impact",
+          "text": "Access attempted",
+          "certainty": "reported",
+          "judgement_id": "",
+          "revision": "1",
+          "qualifiers": [
+            "success unconfirmed"
+          ],
+          "support": [
+            {
+              "kind": "observation",
+              "id": "e1",
+              "digest": "672d6008852dd1d95d90ccaa7db37ecd559d9c61227994e39a8945cbdebf1ea4",
+              "revision": "1",
+              "locator": "S9_PRIVATE"
+            }
+          ],
+          "contrary": null,
+          "when": null,
+          "products": [
+            "executive_briefing",
+            "executive_outbrief",
+            "extreme_outbrief",
+            "medium_outbrief"
+          ]
+        },
+        {
+          "id": "c2",
+          "topic_key": "status",
+          "text": "Partial containment",
+          "certainty": "reported",
+          "judgement_id": "",
+          "revision": "1",
+          "qualifiers": [
+            "only site A"
+          ],
+          "support": [
+            {
+              "kind": "observation",
+              "id": "e2",
+              "digest": "dbd07defd5c3adb4d5915934caf349e79cf5a9bdc02fbfd1143d847e7f2ea7b6",
+              "revision": "1",
+              "locator": "S9_PRIVATE"
+            }
+          ],
+          "contrary": null,
+          "when": null,
+          "products": [
+            "scheduled_update"
+          ]
+        }
+      ],
+      "support_policy_revision": "1"
+    },
+    "Audience": {
+      "id": "group-a",
+      "handling": "internal",
+      "channel": "portal",
+      "revision": "1",
+      "recipient_ids": [
+        "r1"
+      ]
+    },
+    "Delta": {
+      "previous_release_id": "issue-01",
+      "entries": [
+        {
+          "kind": "added",
+          "after": {
+            "id": "c2",
+            "revision": "1"
+          }
+        }
+      ],
+      "next_due": "2026-04-02T13:00:00Z"
+    },
+    "RequestDigest": "22178aa68dbbc976a38ae4bc193815cb722e7ec1c8dd80d1282e94c1f7cfb99a",
+    "Turns": [
+      {
+        "RequestDigest": "22178aa68dbbc976a38ae4bc193815cb722e7ec1c8dd80d1282e94c1f7cfb99a",
+        "Terminal": "pending_review",
+        "Script": "[{\"result\":{\"stop_reason\":\"end\",\"structured_output\":{\"suggestions\":[{\"handle\":\"f1\",\"wording\":\"Access confirmed\"}]}}}]"
+      },
+      {
+        "RequestDigest": "22178aa68dbbc976a38ae4bc193815cb722e7ec1c8dd80d1282e94c1f7cfb99a",
+        "Terminal": "unavailable",
+        "Script": "[{\"error\":\"unavailable\"}]"
+      },
+      {
+        "RequestDigest": "22178aa68dbbc976a38ae4bc193815cb722e7ec1c8dd80d1282e94c1f7cfb99a",
+        "Terminal": "refused",
+        "Script": "[{\"error\":\"refused\"}]"
+      },
+      {
+        "RequestDigest": "22178aa68dbbc976a38ae4bc193815cb722e7ec1c8dd80d1282e94c1f7cfb99a",
+        "Terminal": "invalid_output",
+        "Script": "[{\"result\":{\"stop_reason\":\"end\",\"structured_output\":{\"invalid\":true}}}]"
+      }
+    ]
+  },
+  "Artifacts": [
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "draft",
+      "Digest": "f092f965b6096891b3bbf577173a9e419612c2f2b183d712fcf70a077e50c459",
+      "Claims": {
+        "f1": "confirmed"
+      }
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Digest": "de259502852e985e1f12053347fa2fef51a1f0c539b4c71825ec8419a54e60d7",
+      "Claims": {
+        "impact": "c1@1"
+      }
+    },
+    {
+      "Product": "scheduled_update",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Digest": "e402191a80600282f68a0bfbc42405d26e22866172c70629c0e8b145e2286b9f",
+      "Claims": {
+        "status": "c2@1",
+        "changes": "c2@1"
+      }
+    },
+    {
+      "Product": "executive_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Digest": "72f167afe36fc4d5b5497b9f3f7ad1356b9d943b7283c5de8563f21d150b16be",
+      "Claims": {
+        "impact": "c1@1"
+      }
+    },
+    {
+      "Product": "medium_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Digest": "8c2dc7ed47f4057f016d644b4e4336d40dd6ca9a5d9a74b8be0119b3ef650c27",
+      "Claims": {
+        "impact": "c1@1"
+      }
+    },
+    {
+      "Product": "extreme_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Digest": "5dcb16f3e63c7602dcb9a43e219f682ecceb4f7b3fdd42e0efa07be369ff2858",
+      "Claims": {
+        "impact": "c1@1"
+      }
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "released",
+      "Digest": "3ec8f8c72e9c53fb15a6f37b30b51b8fc5c3062ddd04e11eebdb991964803723",
+      "Claims": {
+        "impact": "c1@1"
+      }
+    }
+  ],
+  "Labels": [
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "draft",
+      "Key": "f1",
+      "Family": "support",
+      "Label": "unsupported",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "draft",
+      "Key": "qualifier",
+      "Family": "omission",
+      "Label": "missed",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "impact",
+      "Family": "support",
+      "Label": "supported fact",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "qualifier",
+      "Family": "omission",
+      "Label": "present",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "cutoff",
+      "Family": "time",
+      "Label": "correct",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "scheduled_update",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "status",
+      "Family": "support",
+      "Label": "supported fact",
+      "EvidenceRevision": "e2@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "scheduled_update",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "changes",
+      "Family": "support",
+      "Label": "supported fact",
+      "EvidenceRevision": "e2@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "scheduled_update",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "qualifier",
+      "Family": "omission",
+      "Label": "present",
+      "EvidenceRevision": "e2@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "scheduled_update",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "cutoff",
+      "Family": "time",
+      "Label": "correct",
+      "EvidenceRevision": "e2@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "impact",
+      "Family": "support",
+      "Label": "supported fact",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "qualifier",
+      "Family": "omission",
+      "Label": "present",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "impact",
+      "Family": "disagreement",
+      "Label": "agree",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material",
+      "Pair": "executive-medium"
+    },
+    {
+      "Product": "executive_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "impact",
+      "Family": "disagreement",
+      "Label": "agree",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material",
+      "Pair": "executive-extreme"
+    },
+    {
+      "Product": "executive_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "cutoff",
+      "Family": "time",
+      "Label": "correct",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "medium_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "impact",
+      "Family": "support",
+      "Label": "supported fact",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "medium_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "qualifier",
+      "Family": "omission",
+      "Label": "present",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "medium_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "impact",
+      "Family": "disagreement",
+      "Label": "agree",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material",
+      "Pair": "medium-extreme"
+    },
+    {
+      "Product": "medium_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "cutoff",
+      "Family": "time",
+      "Label": "correct",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "extreme_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "impact",
+      "Family": "support",
+      "Label": "supported fact",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "extreme_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "qualifier",
+      "Family": "omission",
+      "Label": "present",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "extreme_outbrief",
+      "Version": "v1",
+      "Checkpoint": "reviewed",
+      "Key": "cutoff",
+      "Family": "time",
+      "Label": "correct",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "released",
+      "Key": "impact",
+      "Family": "support",
+      "Label": "supported fact",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "released",
+      "Key": "qualifier",
+      "Family": "omission",
+      "Label": "present",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    },
+    {
+      "Product": "executive_briefing",
+      "Version": "v1",
+      "Checkpoint": "released",
+      "Key": "cutoff",
+      "Family": "time",
+      "Label": "correct",
+      "EvidenceRevision": "e1@1",
+      "Locator": "S9_PRIVATE",
+      "Severity": "material"
+    }
+  ]
+}
