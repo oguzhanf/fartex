@@ -1,5 +1,7 @@
 # M6 Containment Implementation Plan
 
+**Owner record, 2026-12-16.** The owner requested [containment rules](../decisions/M6-containment-rules-proposal.md). None are approved. Do not start the M6 build. After a database restore, cancel every restored pending or approved request. The analyst must submit a new request and obtain fresh approval against a new preview. Existing separation of duties still applies. Implementation and verification are separate work. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and passing result. Give each task a fresh review. A skipped required test leaves its check open. The commands and file changes below are for future implementation and qualification.
 
 **Goal.** A named responder can approve an exact, bounded action on an enrolled target from the case portal, see independent evidence of its effect and authorize recovery.
@@ -23,7 +25,7 @@
 - Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
 - Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
 - Other workloads on the build machine are never touched.
-- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- Fable delegates coding to Codex. Claude agents may perform only independent security review and the M3 rendering-safety browser test. Agent names start with model and effort.
 - All builds and tests run in containers. GitHub Actions is not used as a test runner.
 - Each design goal a milestone touches is checked by a test or a measured lab step.
 

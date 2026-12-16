@@ -6,7 +6,7 @@
 
 **Architecture.** The release candidate is fixed by source revision, configuration and artifact digests. Disposable fixture lanes and separately witnessed live lab lanes write versioned qualification records. A release gate checks those records, independent review closures and the signed artifact inventory. The Pages candidate is built separately and tested against the same release candidate.
 
-**Tech stack.** Existing Go and PostgreSQL test stages, the portal's browser test setup, isolated engine fixtures, the existing release scripts and minisign, and the pinned Astro Starlight image. Reuse M8's accepted artifact and provenance formats. [Licence register](../decisions/S4-licence-register.md)
+**Tech stack.** Existing Go and PostgreSQL test stages, the portal's browser test setup, isolated engine fixtures, the existing release scripts and offline Ed25519 verification, and the pinned Astro Starlight image. Reuse M8's accepted artifact and provenance formats. [Licence register](../decisions/S4-licence-register.md)
 
 **Spec.** [Owner requirements](../owner-requirements.md) 19 and 22, with 1–18, 20–21 and 23–27 checked wherever applicable, [design goals](../design-goals.md) DG-1–DG-24, and the [master plan](../implementation-plan.md) M9, Review Focus, exit tests and lab rules. The two private research reports are cited by section in the scoring contract. The private S1 lab decision (`.private/docs-decisions/S1-lab-runbook.md`) and an authorized lab operator are prerequisites for live qualification.
 
@@ -29,7 +29,7 @@ The shell runners require named passes in each selected package. The `go-boundar
 - Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
 - Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
 - Other workloads on the build machine are never touched.
-- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- Fable never writes code. The 2026-12-16 owner exception allows Claude agents only for independent security review and the M3 rendering-safety browser test. All other agent work stays on Codex. Agent names start with model and effort.
 - All builds and tests run in containers. GitHub Actions is not used as a test runner.
 - Each design goal a milestone touches is checked by a test or a measured lab step.
 
@@ -67,12 +67,26 @@ Use [owner requirements](../owner-requirements.md), [design goals](../design-goa
 
 ## Owner decisions
 
+### 2026-12-16
+
+Release 1.0 requires **Linux amd64**, **Linux arm64**, **Windows 11 with Docker Desktop** and **macOS with Docker Desktop**. Each needs its own installation and exit evidence.
+
+The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
+
+After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
+
+The owner requested an isolation checklist. Isolation is incomplete and the first run has no approval. These decisions authorize no exercise or publication.
+
+The owner requested a [thresholds proposal](../decisions/thresholds-proposal.md). No thresholds are approved. Scoring remains blocked. The recorded `platforms unset` and `signing key unset` results below describe the gate implementation at the time of the check. The platform and custody decisions supply neither configured inputs nor qualification evidence.
+
+### Remaining recommendations
+
 | Decision | Recommended default | Reversal cost |
 |---|---|---|
 | M0 score contract | Use the proposal ranges and invariants below as input for one owner-signed decision, including per-exercise denominators, rubric, tail treatment and retest policy. Lock it before observing any scored result. | A revised decision needs a versioned rationale and a fresh comparable cohort. Preserve earlier scores. |
 | Coverage and adjudication | Select authorized asset classes and sensor capabilities, the lab operator, an independent truth custodian, primary and secondary reviewers, and a newcomer for the site and handoff tests. Select the exact approved response variants and provider routes. | Changes to scope, instrumentation or provider require the affected lane to be qualified again. |
 | Cost and recovery limits | Select maximum spend and data routes for each exercise, plus per-profile recovery-point, recovery-time, evidence-retention and interruption limits. Record the expected spend before each run, even if it is zero. | Changed routes, funding or recovery criteria require the affected checks to be planned again. |
-| Distribution and trust | Confirm the channel, offline release trust anchor, key custody and supported artifacts. Default to branch-based Pages publication after the signed release is independently verified. Owner authorizes repository visibility and site publication separately. | Visibility may expose history and publication may be cached. Key changes require updated trust instructions and re-verification. |
+| Distribution and trust | Confirm the channel, independently authenticate the owner’s public key and enumerate artifacts for each required platform. Default to branch-based Pages publication after the signed release is independently verified. Owner authorizes repository visibility and site publication separately. | Visibility may expose history and publication may be cached. Key changes require updated trust instructions and re-verification. |
 
 ## Shared execution rules
 
@@ -208,7 +222,7 @@ See [Task 1 shared verification](#shared-verification-for-tasks-1-and-2) for the
 
 | Drill | Required recovery observations |
 |---|---|
-| Database loss and restore | Lose the disposable ledger; prove authenticated restore against matching evidence manifests and object hashes, graph/findings/custody continuity, last committed recovery point and fresh incarnation. Verify replicas where advertised. Stale jobs and approvals cannot dispatch. An independent clean verifier reproduces an evidence-linked finding. |
+| Database loss and restore | Lose the disposable ledger; prove authenticated restore against matching evidence manifests and object hashes, graph/findings/custody continuity, last committed recovery point and fresh incarnation. Verify replicas where advertised. Prove every restored pending or approved request is cancelled and its old jobs cannot be claimed or dispatched. Require a new request, fresh preview and new approval before work resumes. An independent clean verifier reproduces an evidence-linked finding. |
 | Full disk | Bound failure to a dedicated fixture volume. Exercise intake, query and backup under pressure. Require visible lag or refusal, no silent acknowledgement of lost input, bounded backlog handling, accounted draining after capacity returns and readable existing evidence. |
 | Model outage | Interrupt the fixture model route. Keep collection, search, graph and human-directed response usable. Expose paused or degraded agent work, keep policy active, account for bounded retries, and confirm recovery avoids duplicate agent decisions. |
 | Engine restart | Interrupt the disposable engine during ingest and an admitted fixture response. Verify startup reconciliation, volumes, stable case references, lease fencing, one durable effect at most and honest state when effect is disputed. |
@@ -308,7 +322,7 @@ The controller built offline in a private Docker engine with matching local base
 
 **Files and interfaces.** Create `internal/qualification/m9/{release_gate,release_gate_test}.go`, `scripts/test/m9/release-gate.sh`, `docs/qualification/m9/exit-matrix.json` and `docs/qualification/m9/release-1.0-report.md`. Reuse `scripts/release/{build,sign,packages}.sh`, `internal/release/` and the accepted M8 inventory, signature and provenance contracts. `EvaluateRelease(candidate Candidate, receipts []Receipt) (ReleaseVerdict, error)` associates mandatory gates with exact candidate and receipt digests. It emits an ordered blocker list and an immutable verification summary. The gate has no publishing credentials.
 
-- [ ] Write `TestM9ReleaseGateRequiresEveryExitAndArtifact` first. Assert that any missing milestone exit, failed safety gate, unclosed review finding, artifact/signature mismatch, excluded SBOM unit, unsupported platform claim or absent provenance blocks release. Assert the tag must resolve to the verified source and a site-only authorization cannot change repository visibility.
+- [ ] Write `TestM9ReleaseGateRequiresEveryExitAndArtifact` first. Assert that any missing milestone exit, failed safety gate, unclosed review finding, artifact/signature mismatch, excluded SBOM unit, missing installation or exit evidence for any of the four release targets, unsupported platform claim or absent provenance blocks release. Assert the tag must resolve to the verified source and a site-only authorization cannot change repository visibility.
 - [ ] Compare two independently prepared clean builds using pinned inputs, declared toolchain, normalized metadata and timestamps. Compare deterministic unsigned payloads and inventories byte for byte. Verify authenticated signatures and provenance separately and bind them to the identical payloads. Verify installer, update, bundle and supported package channels with the independent trust anchor, including rejection of missing or wrong trust material. Review the exact publicity surface, then stage only the signed artifacts and the reviewed site output when authorized.
 
 **Container command.** `docker run --rm --network none fxm9-controller:dev /tests/release-gate.sh` with the reviewed candidate and receipts mounted read-only by the test controller.

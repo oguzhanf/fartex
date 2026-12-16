@@ -1,5 +1,7 @@
 # M7 Communication Implementation Plan
 
+**Owner record, 2026-12-16.** The owner requested [threshold proposals](../decisions/thresholds-proposal.md) for M0, M5, M7 and M9. None are approved. The owner reviewed the briefs, reports and agent roster screenshots on the private status page and found them acceptable. This covers only those screenshots and grants no milestone exit. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and passing result. Give each task a fresh review. A skipped required test leaves its check open. The commands and file changes below are for future implementation and qualification.
 
 **Goal.** Produce an executive briefing, scheduled update briefs and three consistent outbriefs from one reviewed case record, with claim-level review, controlled release, safe exports and an evidence-linked deadline tracker.
@@ -23,7 +25,7 @@
 - Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
 - Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
 - Other workloads on the build machine are never touched.
-- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- Fable delegates coding to Codex. Claude agents may perform only independent security review and the M3 rendering-safety browser test. Agent names start with model and effort.
 - All builds and tests run in containers. GitHub Actions is not used as a test runner.
 - Each design goal a milestone touches is checked by a test or a measured lab step.
 
@@ -680,7 +682,7 @@ Reviewers can promote reviewed work and stage TXT. Reports show citations for al
 
 **Portal checks.** Two suites failed before the changes. All 1,048 portal tests across 81 files now pass. TypeScript (`tsc`) and the production build passed with an initial entry of 189,824 bytes against the 190,000-byte limit. The earlier implementation caught all 18 isolated mutations, which were restored. That mutation run predates these changes.
 
-**Browser checks.** In a sealed Chromium kit, `scripts/test/m7/briefs.browser.mjs` passed 31/31 checks across light and dark themes with zero off-origin requests. The harness used synthetic case-scoped brief responses. All 18 masked 1440×900 screenshots at `.private/status-page/shots/m7-<view>-<theme>.png` were inspected. Owner screenshot review remains open.
+**Browser checks.** In a sealed Chromium kit, `scripts/test/m7/briefs.browser.mjs` passed 31/31 checks across light and dark themes with zero off-origin requests. The harness used synthetic case-scoped brief responses. All 18 masked 1440×900 screenshots at `.private/status-page/shots/m7-<view>-<theme>.png` were inspected. Owner review was pending at capture. On 2026-12-16 the owner found the briefs and reports screenshots shown on the private status page acceptable. This visual review leaves qualification open.
 
 **Go checks.** The two time provenance fixtures now use `Pacific/Auckland`. All 32 M7 tests and subtests passed in both full Go suites against PostgreSQL 17.12. The default suite recorded 2,939 passes, 1 failure and 29 skips. The `fartex_fake` suite recorded 2,858 passes, 1 failure and 29 skips, plus two package build failures. Both runs failed `TestRunnableScriptsHaveExecutableIndexMode` because eight existing scripts had Git mode `100644`. Concurrently added M5 tests in `internal/agents/m5exit` and `internal/gateway/qualify` referenced undefined exercise types during the tagged run. Both skip lists contained the prior 26 skips and three private M9 fixtures.
 

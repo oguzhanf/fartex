@@ -1,12 +1,14 @@
 # M4 Graph and Portal Depth Implementation Plan
 
+**Owner record, 2026-12-16.** The owner selected Cytoscape.js with fartex's own label layer. The other 25 Task 0 choices remain undecided. Renderer qualification and implementation remain open. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and passing result. Give each task a fresh review. A skipped required test leaves its check open.
 
 **Goal.** An analyst follows a growing, evidence-linked incident graph and can take over an unfamiliar case and find the next decision in one portal.
 
 **Architecture.** PostgreSQL retains assertions, identity claims and committed case revisions. The API projects authorized graph data at a known revision and uses existing case SSE to signal changes. An original case workspace uses that projection for the graph, table and outline alongside replay, handoff and the decision queue.
 
-**Tech stack.** Go, PostgreSQL 17, TypeScript, React and the existing case SSE, session boundary, installer and CSS tokens. The shipped Sigma.js 3.0.3 and Graphology 0.26.0 with project-owned Canvas, SVG and HTML layers are the S6 baseline. The final renderer follows S6 and owner review.
+**Tech stack.** Go, PostgreSQL 17, TypeScript, React and the existing case SSE, session boundary, installer and CSS tokens. The shipped Sigma.js 3.0.3 and Graphology 0.26.0 with project-owned Canvas, SVG and HTML layers are the S6 baseline. Implement Cytoscape.js with fartex's own label layer after the remaining gates.
 
 **Spec.** Apply [owner requirements](../owner-requirements.md) 11 and 12, then [design goals](../design-goals.md) DG-6 to DG-8, DG-15, DG-17, DG-19 and DG-23, then the [implementation plan](../implementation-plan.md) M4 row, exit test, Components, Review Focus and S6. Preserve existing DG-9, DG-10 and DG-13 checks where related surfaces change. Apply the standing owner rules for labels and screenshots and the [portal workspace spec](../design/portal-workspace.md). The private reports *Defensive DFIR agent research* and *DFIR agent portal graph and briefings* supply context below those authorities. Follow the [M3 plan](M3-analysis-and-event-lake.md) format and named dependency contracts.
 
@@ -23,7 +25,7 @@
 - Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
 - Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
 - Other workloads on the build machine are never touched.
-- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- Fable delegates coding to Codex. Claude agents may perform only independent security review and the M3 rendering-safety browser test. Agent names start with model and effort.
 - All builds and tests run in containers. GitHub Actions is not used as a test runner.
 - Each design goal a milestone touches is checked by a test or a measured lab step.
 
@@ -49,17 +51,17 @@
 | Governing conflict or scope difference | Resolution |
 |---|---|
 | Workspace section 4 labels edges on hover or selection and the current renderer culls labels. | The standing owner rule governs. Every connection has a nonempty plain-language label. With labels on, every drawn line has a visible label, including during movement. The explicit off state hides visual labels while keeping inspector and equivalent text. |
-| Master and workspace name Sigma.js with Graphology. The follow-up considers alternatives. | S6 compares shipped Sigma.js, a separately pinned Sigma.js candidate and Cytoscape.js. Owner selects from measured candidates under the source gates. |
+| Master and workspace name Sigma.js with Graphology. The follow-up considers alternatives. | S6 compares shipped Sigma.js, a separately pinned Sigma.js candidate and Cytoscape.js. The owner selected Cytoscape.js with fartex's own label layer on 2026-12-16. |
 | Follow-up proposes a starting density for story nodes. | The master and DG-17 govern active-path default and one-key whole-case access. The suggested density is a research hypothesis. DG-23 adds the full table and outline equivalent beyond the workspace's node table. |
 | First report prefers replay instead of a live exercise and proposes external case-management tooling. | Owner 11, 12 and 19 and the master govern. Use native case data, one portal, a live lab exit and separate repeatable replay. |
 | First report makes Claude access conditional on a grant. | Owner 5, 17 and 26 govern provider and software boundaries. M4 consumes existing run and approval state. Agent changes, new response actions and briefing release belong to their own milestones. |
-| Workspace section 8 allows 200 kB initial JavaScript. The executable gate reserves headroom. | Preserve 190,000 entry bytes and the 260,000-byte graph chunk. Measure production bundles with the [size checker](../../web/portal/scripts/check-size.mjs#L1). |
+| Workspace section 8 allows 200 kB initial JavaScript. The executable gate reserves headroom. | Keep the 190,000-byte limit for the entry and static imports. Update the size gate to allow a separate lazy graph chunk for Cytoscape.js and the fartex label layer. S6 measured an increase over Sigma 3 of about 349 KB raw / 114 KB gzip. The full lazy GraphView chunk measured 573,230 raw bytes, above the old 260,000-byte graph limit. No new numeric ceiling was set. Measure production bundles with the [size checker](../../web/portal/scripts/check-size.mjs#L1). |
 
 ## Owner decisions
 
 | Decision | Recommended default | Reversal cost / gate |
 |---|---|---|
-| Renderer and workload | Keep the shipped stack if [S6](../decisions/S6-graph-renderer.md) qualifies it and no qualified alternative justifies switching. Approve exact candidate and runner pins via [S4](../decisions/S4-licence-register.md). Approve the benchmark environment and decide whether numeric frame-time, memory or label-cost limits are needed. The sources set no numeric limits for those measures. | Swap adapter without data migration, then repeat S6, label and keyboard checks, bundle budgets and screenshot review. |
+| Renderer and workload | Qualify Cytoscape.js with fartex's own label layer under [S6](../decisions/S6-graph-renderer.md). Approve exact candidate and runner pins via [S4](../decisions/S4-licence-register.md). Approve the benchmark environment and decide whether numeric frame-time, memory or label-cost limits are needed. The sources set no numeric limits for those measures. | Swap adapter without data migration, then repeat S6, label and keyboard checks, bundle budgets and screenshot review. |
 | Dense graphs | Start labels on. Show the active path, then fold or suppress a line/label pair together where space is limited. Offer one-key whole case, expansion and table/outline traversal. Use solid Observed, dashed Inferred and dotted Possible. | Changing density or view policy affects display only and requires renewed motion, trace and accessibility checks. |
 | Identity and review authority | Auto-resolve same stable ID within the registered authority where validity and provenance agree. Require scoped reviewer confirmation for merges from weaker claims and require reasons and evidence. | Approve supported identifier authorities and reviewer role before writes. Undo a merge with a revision. A different auto-resolution policy also needs reprojection. |
 | Replay and handoff | Offer explicit incident-time and committed-revision modes and an explicit durable personal last-look marker. Inherit existing case/evidence retention. Where no replay window/page limit is specified, choose it during qualification. | Change limits and checkpoints without changing assertions. History already removed under retention cannot be recovered by a presentation change. |
@@ -164,7 +166,7 @@ Use `appendGraphRevision` for standalone `RecordAssertions` writes and for exist
 
 #### As built. Task 1
 
-The backend work is independent of the renderer choice. The owner has not approved the change in sequence. The renderer decision, S6 and browser qualification remain open. M3 fleet occupied 0024, so [migration 0025](../../internal/ledger/migrations/0025_m4_assertions.sql) adds the graph ledger. Identity uses 0026 and handoff reserves 0027.
+The backend work is independent of the renderer choice. The owner has not approved the change in sequence. At this stage the renderer decision, S6 and browser qualification were open. The owner later selected the renderer only. M3 fleet occupied 0024, so [migration 0025](../../internal/ledger/migrations/0025_m4_assertions.sql) adds the graph ledger. Identity uses 0026 and handoff reserves 0027.
 
 **Storage and access.** `graph_revisions` holds case checkpoints and deltas. `graph_assertions` holds immutable versions and their citations. `graph_current` holds the latest durable projection used to compute changes. All three tables have row security enabled and no direct runtime grants. The migration pins function search paths and revokes public execution. The restore allowlist and privilege tests cover all three tables and the following functions.
 
@@ -360,13 +362,13 @@ The [portal fixtures](../../web/portal/src/graphApi.test.ts) drive the stream ad
 
 With Go 1.26.12 and disposable PostgreSQL 17, all 20 focused graph checks passed including subtests. The default suite passed 3,402 and `fartex_fake` passed 3,417. Each had zero failures and 30 skips, none in M4.
 
-The client stays outside the entry bundle. The workspace does not mount it yet. Browser rendering, visible labels, end-to-end browser reconnect and live lab behavior remain unverified. S6 is provisional, awaiting owner.
+The client stays outside the entry bundle. The workspace does not mount it yet. Browser rendering, visible labels, end-to-end browser reconnect and live lab behavior remain unverified. S6 qualification remains open after the renderer choice.
 
 ### Task 4. Render an anchored, labelled live graph
 
 **Serves** DG-17, DG-19 and DG-23. Owner 11, 12. **After 0 and 3 for integration. Needs browser and owner screenshot review.** M3 Task 7 for text projection, no live lab.
 
-**Files and interfaces.** Create `web/portal/src/graph/{stableLayout.ts,stableLayout.test.ts,assertionPresentation.ts,assertionPresentation.test.ts}` and `scripts/test/m4/graph.browser.mjs`. Update `web/portal/src/graph/{GraphView.tsx,model.ts,activityModel.ts,activityLayout.ts,layout.ts,relationshipLayout.ts,RelationshipTools.tsx,HostsMap.tsx,hosts.ts,Legend.tsx,Cards.tsx,geometry.ts}`, `web/portal/src/workspace/{CaseWorkspace.tsx,useCaseData.ts,refreshPlan.ts}` and `web/portal/src/styles/app.css`. If S6 selects a different package, also update `web/portal/{package.json,package-lock.json}` and already-reviewed `docs/decisions/S4-licence-register.md` during implementation. Consume Task 3 projection/changes, `useRelationshipLabels(): Pick<RelationshipControls, "labelsOn" | "toggleLabels">` and existing `Slot`/`GraphDocNode` contracts. No Go changes.
+**Files and interfaces.** Create `web/portal/src/graph/{stableLayout.ts,stableLayout.test.ts,assertionPresentation.ts,assertionPresentation.test.ts}` and `scripts/test/m4/graph.browser.mjs`. Update `web/portal/src/graph/{GraphView.tsx,model.ts,activityModel.ts,activityLayout.ts,layout.ts,relationshipLayout.ts,RelationshipTools.tsx,HostsMap.tsx,hosts.ts,Legend.tsx,Cards.tsx,geometry.ts}`, `web/portal/src/workspace/{CaseWorkspace.tsx,useCaseData.ts,refreshPlan.ts}` and `web/portal/src/styles/app.css`. For the selected Cytoscape.js adapter, also update `web/portal/scripts/check-size.mjs`, `web/portal/{package.json,package-lock.json}` and already-reviewed `docs/decisions/S4-licence-register.md` during implementation. Consume Task 3 projection/changes, `useRelationshipLabels(): Pick<RelationshipControls, "labelsOn" | "toggleLabels">` and existing `Slot`/`GraphDocNode` contracts. No Go changes.
 
 ~~~ts
 export type SlotMap = ReadonlyMap<string, Slot>;
@@ -618,7 +620,7 @@ Import `Certainty` and `Revision` from the Task 3 graph API declaration for this
 | Inputs | Checks and remaining dependency |
 |---|---|
 | Deterministic generated cases and a disposable PostgreSQL/portal instance | Verify additive migration and upgrades, assertion lineage and three certainty states, domain collision repair and merge reversal, authorization and evidence access, revision replay and late or unknown event time, reconnect, queue ordering and notification suppression, durable handoff, keyboard actions, and graph/table/outline equivalence. |
-| S6 synthetic 5,000-node data and a pinned browser | Compare the renderer candidates and both label states, verify no unlabelled drawn lines, zero displacement for existing nodes on add-only updates, input timing, bundle bytes, dark and light contrast, keyboard and screen-reader operation. Record S6 results in its decision and show screenshots to the owner for the UI gate. |
+| S6 synthetic 5,000-node data and a pinned browser | Verify the chosen Cytoscape.js adapter with the fartex label layer in both label states, verify no unlabelled drawn lines, zero displacement for existing nodes on add-only updates, input timing, bundle bytes, dark and light contrast, keyboard and screen-reader operation. Record S6 results in its decision and show screenshots to the owner for the UI gate. |
 | Authorized recorded defender-side data with fixed checksums | Rehearse path and status scoring, evidence pivots, preservation of claimed times and collection gaps, replay at a historical revision and restart-safe handoff. Record fixture coverage and distinguish every result from the live acceptance run. |
 | Owner-approved live lab run | Still required for the M4 exit. Independent ground truth must establish what occurred and what the portal case can justify. An analyst who did not watch the run must trace the live case path and state its status from the graph in the timed check. |
 

@@ -4,7 +4,15 @@
 
 **Architecture:** Three layers. (1) Published artefacts: launcher binaries and container images, built reproducibly, with checksums and signatures, plus an offline bundle. (2) A small bootstrap per platform (`install.ps1`, `install.sh`) that only downloads, verifies and starts the launcher. (3) The launcher itself, which does all real work: `fartex install` (guided), `doctor`, `update`, `backup`, `restore`, `uninstall`. Logic lives in the launcher (Go, tested), not in shell scripts.
 
-**Tech stack:** Go launcher (stdlib), PowerShell 5.1+ and POSIX `sh` bootstraps, GitHub Releases and GitHub Container Registry for distribution, `cosign` or `minisign` for signatures (decision below).
+**Tech stack:** Go launcher (stdlib), PowerShell 5.1+ and POSIX `sh` bootstraps, GitHub Releases and GitHub Container Registry for distribution, offline Ed25519 release signatures.
+
+## Owner decisions, 2026-12-16
+
+Release 1.0 requires **Linux amd64**, **Linux arm64**, **Windows 11 with Docker Desktop** and **macOS with Docker Desktop**. Each needs its own installation and exit evidence.
+
+The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
+
+After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
 
 **Spec:** `docs/owner-requirements.md` (27, 17), `docs/design-goals.md` (DG-1, DG-2, DG-3, DG-20), `docs/decisions/M1-decisions.md` (4).
 
@@ -50,7 +58,7 @@ Docker Desktop is never installed by fartex (its licence is paid for larger orga
 - `build/release.Dockerfile` and `scripts/release/` build, from a clean checkout of a tag: five launcher binaries with the image digests compiled in; all service images, multi-arch (amd64, arm64); `SHA256SUMS`; an SBOM per image; the offline bundle per architecture; third-party licence bundle and source offers.
 - Images go to `ghcr.io/oguzhanf/fartex-<service>` and are referenced only by digest.
 - Builds run locally in containers, not in GitHub Actions. Publishing is a separate, explicit command.
-- Signing: see Open decisions.
+- Use the owner’s offline Ed25519 release signature. Verify with the independently authenticated public key.
 - Test: a release built twice from the same tag gives the same launcher checksums (or the differences are listed and justified).
 
 ## Task 2: bootstraps (DG-1, DG-2)
@@ -81,14 +89,14 @@ Docker Desktop is never installed by fartex (its licence is paid for larger orga
 
 - Convenience packages built from the same artefacts: a `winget` manifest, a Homebrew formula, `.deb` and `.rpm` (each only installs the launcher). An MSI is built only if code signing is decided (Open decisions).
 - The site's Quick start becomes: one step per platform, what the installer will do, how to verify the download by hand, the offline and remote paths, how to update, back up and remove. Until a release exists, this text stays in `docs/drafts/quick-start.md` and is not part of the site build; the site shows only that fartex is being built.
-- **Exit test:** on a clean VM or container of each platform family (Windows 11, Ubuntu, Fedora, macOS if a machine is available): the one-step install reaches the sign-in page; every Review Focus case behaves as specified; interrupted installs resume or roll back; update from the previous release keeps data; uninstall leaves nothing but the data folder; offline bundle installs with the network unplugged.
+- **Exit test** — On each of the four release targets above, record a clean one-step install reaching sign-in, each Review Focus case, interruption and resume or rollback, update preserving data, uninstall retaining only the data folder and a disconnected offline install. Keep the distribution and engine regression results separate.
 
 ## Open decisions (owner)
 
 | Decision | Default taken until told otherwise |
 |---|---|
 | Publishing release binaries and images publicly on GitHub (Releases and the container registry) under a pre-release version | Build everything locally; publish nothing until the owner says yes. |
-| Signature scheme | `minisign` with a project key kept offline by the owner (simple, no service). `cosign` keyless needs a CI identity, which conflicts with the no-Actions rule. |
+| Release trust provisioning | The owner supplies the public key for independent authentication. The signing scheme and custody are settled. No production root is configured. |
 | Windows code signing (removes the SmartScreen warning; a certificate costs money each year) | Not bought. The site explains the warning and how to verify the checksum. |
 | macOS notarisation (needs a paid Apple developer account) | Not bought. Same explanation. |
 

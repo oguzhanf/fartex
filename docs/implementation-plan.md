@@ -23,7 +23,7 @@
 - Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
 - Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
 - Other workloads on the build machine are never touched.
-- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- Fable never writes code. Coding follows the dated delegation rule below. Agent names start with model and effort.
 - All builds and tests run in containers. GitHub Actions is not used as a test runner.
 - Each design goal a milestone touches is checked by a test or a measured lab step.
 
@@ -136,7 +136,7 @@ Default model roles for the Claude provider, to be confirmed in S3 and measured 
 ## How the work is done
 
 - **Planning.** At the start of a milestone the orchestrator writes `docs/plans/M<n>-<name>.md`: files, interfaces, tests and steps, with each task tied to its design goals.
-- **Coding.** Each task goes to `codex-delegate` first. If Codex fails or cannot do it, the task goes to a Claude `worker`. The orchestrator says so once per cause.
+- **Coding.** Use `codex-delegate`. The owner’s 2026-12-16 exception permits Claude agents only for the independent security review and the M3 rendering-safety browser test.
 - **Known blocker.** As of 2026-12-13, Codex CLI 0.177.3 reads and edits files and runs commands in this repo. Its workspace-write sandbox cannot reach Docker on Windows. By owner decision, Docker tasks run with the sandbox off for that run.
 - **Review.** A fresh agent reviews each task against the plan. The gateway, broker, executor and policy code get an independent security review.
 - **Tests.** Tests are written first and run in containers, by an agent, on this machine.
@@ -156,7 +156,9 @@ Default model roles for the Claude provider, to be confirmed in S3 and measured 
 
 ## Open decisions and the defaults used
 
-| Decision | Default used until the owner says otherwise |
+[Owner record, 2026-12-16](decisions/2026-12-16-owner-decisions.md). All other choices remain provisional, awaiting owner.
+
+| Decision | Status or provisional default |
 |---|---|
 | How much of the graph shows at first | The live graph follows the active attack path; one key shows the whole case graph |
 | Servers on Windows and macOS | Containers in the platform's Linux VM; collectors are native |
@@ -164,10 +166,19 @@ Default model roles for the Claude provider, to be confirmed in S3 and measured 
 | Site hosting | GitHub Pages from the public repository |
 | The project's own licence | Apache-2.0 |
 | First evidence sources | What the lab offers: Windows and Active Directory first; Linux, Kubernetes, cloud and SaaS in M2 |
-| Lab isolation | No live run until S1's design is approved and in place |
+| Lab isolation | 2026-12-16 · Checklist requested for review. Isolation is incomplete and the first live run is unapproved. |
 | macOS testing | There is no Mac here. macOS collectors are built but marked untested until the owner provides one |
 | Providers in release 1.0 | Claude, plus one OpenAI-compatible adapter that covers many hosted and self-hosted models. Others are added on demand |
-| Qualification thresholds | To be set by the owner in M0 from the measures in the two reports |
+| Qualification thresholds | 2026-12-16 · [M0, M5, M7 and M9 proposals](decisions/thresholds-proposal.md) requested. None approved. |
+| Graph renderer | 2026-12-16 · Owner chose [Cytoscape with fartex’s own label layer](decisions/S6-graph-renderer.md). Allow a separate lazy graph chunk (increase over Sigma 3 of about 349 KB raw / 114 KB gzip). Keep the 190,000-byte entry limit. Other 25 M4 Task 0 choices open. |
+| Release 1.0 platforms | 2026-12-16 · Owner chose Linux amd64, Linux arm64, Windows 11 with Docker Desktop and macOS with Docker Desktop. Separate install and exit evidence for each. |
+| Release signing | 2026-12-16 · Owner generates and holds the offline Ed25519 pair and supplies only the public key. Private key never enters the repo, logs, model context or any agent. Public key outstanding, trust roots unset, eight M1e installer findings open. |
+| Database restore | 2026-12-16 · Owner requires cancellation of every restored pending or approved request. Analyst must request and approve again with a fresh preview. Implementation separate. |
+| Agent exception | 2026-12-16 · Owner permits Claude agents only for independent security review and the M3 rendering-safety browser test. All other work stays on Codex. |
+| Containment | 2026-12-16 · [M6 rules](decisions/M6-containment-rules-proposal.md) requested for sign-off. None approved. Build does not start. |
+| UI review | 2026-12-16 · Owner found the private status page screenshots of briefs, reports and agent roster fine. Screenshot review only. No milestone exit. |
+| Licence register | 2026-12-16 · Owner accepted the seven pending [S4 entries](decisions/S4-licence-register.md). |
+| Scratch cleanup | 2026-12-16 · Owner authorized only the specified eight scratch folders and two private temporary copies. |
 
 ## Requirement coverage
 

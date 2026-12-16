@@ -1,5 +1,7 @@
 # M0 Foundations Implementation Plan
 
+**Owner record, 2026-12-16.** The owner requested [threshold proposals](../decisions/thresholds-proposal.md) for M0, M5, M7 and M9. None are approved. The owner accepted the seven pending [S4 entries](../decisions/S4-licence-register.md) and requested an isolation checklist. Isolation is incomplete and the first live run is unapproved. All agent work stays on Codex except for two tasks. Claude agents may perform only independent security review and the M3 rendering-safety browser test.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** One command, `fartex up`, checks the machine, starts the stack and opens an empty portal, inside the DG-1 time limits.

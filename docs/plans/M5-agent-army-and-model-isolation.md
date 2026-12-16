@@ -1,5 +1,7 @@
 # M5 Agent Army and Model Isolation Implementation Plan
 
+**Owner record, 2026-12-16.** The owner requested [threshold proposals](../decisions/thresholds-proposal.md) for M0, M5, M7 and M9. None are approved. The owner reviewed the briefs, reports and agent roster screenshots on the private status page and found them acceptable. This covers only those screenshots and grants no milestone exit. The owner requested a lab isolation checklist. Isolation is incomplete and the first live run is unapproved.
+
 > **For implementation.** Use superpowers:subagent-driven-development after owner review. Write the named tests first and run each task's container command before and after implementation. Record the failing assertion and the passing result. Give each task a fresh review. A skipped required test leaves its check open. Commands in this plan are for future implementation and qualification.
 
 **Goal.** A lead investigator and its defender sub-agents reconstruct an incident from authorized evidence, show the analyst their conclusions and blockers, and run the same investigation through a second qualified provider by changing configuration alone.
@@ -23,7 +25,7 @@
 - Every change to a monitored system goes through policy, the approval tier for that action, and the executor.
 - Acceptance tests use the owner's live ARTEX deployment against the owner's isolated test lab. ARTEX never targets anything else.
 - Other workloads on the build machine are never touched.
-- Fable never writes code. Coding goes to Codex first and to Claude agents second. Agent names start with model and effort.
+- Fable delegates coding to Codex. Claude agents may perform only independent security review and the M3 rendering-safety browser test. Agent names start with model and effort.
 - All builds and tests run in containers. GitHub Actions is not used as a test runner.
 - Each design goal a milestone touches is checked by a test or a measured lab step.
 
