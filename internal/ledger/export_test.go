@@ -9,5 +9,7 @@ var BuildTimelineSQL = buildTimelineSQL
 // the pinned policy and guarded transactions, use the real implementation.
 var FixturePrepare = (*DB).prepareContainment
 var FixtureDecide = (*DB).decideContainment
+var FixtureAdmit = (*DB).admitContainment
+var FixtureRedeem = (*DB).redeemContainment
 var FixtureFacts = reach.ValidateContainmentFacts
 var FixtureDeadline = containmentDeadline

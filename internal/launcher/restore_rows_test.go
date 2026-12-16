@@ -28,8 +28,13 @@ func fakeDumpRows(value string) string {
 }
 
 func TestRestoreRequiresContainmentTables(t *testing.T) {
+	if restoreSchemaVersion < 48 {
+		t.Error("restore schema predates containment admission")
+	}
 	dump := fakeDumpRows("value")
 	for _, name := range strings.Fields(`
+		containment_admission_profiles containment_admissions containment_rearms containment_reviews
+		containment_stop_events containment_stop_operators containment_stop_state
 		containment_clearances containment_control containment_decisions containment_delegations
 		containment_grants containment_inventory containment_jobs containment_members containment_parents
 		containment_requests containment_targets`) {

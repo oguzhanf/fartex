@@ -63,7 +63,20 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, maxVersion int) (applied i
 				// Logical restores retain the migration history. Reconcile even
 				// when there is no schema change, under the same owner lock.
 				if migration.version == 41 {
-					_, err := tx.Exec(ctx, "SELECT cancel_restored_approvals()")
+					// From 0048 the launcher invokes an unconditional containment
+					// reset. Only use that path on startup if the switch is missing
+					// or belongs to a different physical database.
+					var admission bool
+					if err := tx.QueryRow(ctx, recordedQuery, 48).Scan(&admission); err != nil {
+						return err
+					}
+					sweep := "SELECT cancel_restored_approvals()"
+					if admission {
+						sweep = `SELECT CASE WHEN EXISTS (
+							SELECT FROM containment_stop_state WHERE incarnation=credential_broker_incarnation()
+						) THEN cancel_restored_decisions() ELSE cancel_restored_approvals() END`
+					}
+					_, err := tx.Exec(ctx, sweep)
 					return err
 				}
 				return nil

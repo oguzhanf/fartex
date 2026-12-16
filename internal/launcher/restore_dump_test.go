@@ -6,6 +6,16 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	// Definition tags from pg_restore --list name input types, without the SQL
 	// parameter names. The types include PostgreSQL's expanded spellings.
 	for _, object := range []string{
+		"FUNCTION public containment_claim(text) fartex",
+		"FUNCTION public containment_facts(jsonb) fartex",
+		"FUNCTION public containment_admit(jsonb, jsonb, jsonb, jsonb, jsonb) fartex",
+		"FUNCTION public containment_deny(jsonb, boolean) fartex",
+		"FUNCTION public containment_stop(uuid, bytea, timestamp with time zone, bigint, text, text) fartex",
+		"FUNCTION public containment_stop_audit() fartex",
+		"FUNCTION public containment_admission_fence() fartex",
+		"FUNCTION public containment_participant(uuid, text) fartex",
+		"FUNCTION public containment_precondition(jsonb) fartex",
+		"FUNCTION public cancel_restored_decisions() fartex",
 		"FUNCTION public containment_guard(uuid, uuid, bytea, text, text, jsonb) fartex",
 		"FUNCTION public containment_propose(uuid, uuid, uuid, text, integer, jsonb) fartex",
 		"FUNCTION public containment_disable() fartex",
@@ -192,6 +202,16 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	}
 
 	for _, object := range []string{
+		"FUNCTION public containment_claim(uuid) fartex",
+		"FUNCTION public containment_facts(jsonb) fartex_executor",
+		"FUNCTION public containment_admit(jsonb, jsonb, jsonb, bytea, bytea) fartex",
+		"FUNCTION public containment_deny(jsonb) fartex",
+		"FUNCTION public containment_stop(uuid, text, timestamp with time zone, bigint, text, text) fartex",
+		"FUNCTION public containment_stop_audit(uuid) fartex",
+		"FUNCTION public containment_admission_fence(uuid) fartex",
+		"FUNCTION public containment_participant(uuid, uuid) fartex",
+		"FUNCTION public containment_precondition(json) fartex",
+		"FUNCTION public cancel_restored_decisions(text) fartex",
 		"FUNCTION public containment_guard(uuid, uuid, text, text, text, jsonb) fartex",
 		"FUNCTION public containment_propose(uuid, uuid, uuid, text, bigint, jsonb) fartex",
 		"FUNCTION public containment_disable(uuid) fartex",

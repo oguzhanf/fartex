@@ -104,9 +104,23 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 	var refused bool
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
 		x := &containmentTx{Tx: tx, ctx: ctx, caseID: caseID, request: request, actor: actor}
+		var lockedTenant string
 		if request != "" {
 			if err := tx.QueryRow(ctx, "SELECT proposal FROM containment_requests WHERE case_id=$1 AND id=$2", caseID, request).Scan(&proposal); err != nil {
 				return err
+			}
+			// Never hold the global switch while waiting on an executor's
+			// tenant, operator or case. Fence the decision after those locks.
+			if capability != "cancel" {
+				if err := tx.QueryRow(ctx, `SELECT incarnation FROM containment_stop_state
+					WHERE NOT active AND incarnation=credential_broker_incarnation()`).Scan(&x.incarnation); err != nil {
+					return err
+				}
+				if err := tx.QueryRow(ctx, `SELECT k.tenant_id FROM containment_control k
+					JOIN reach_cases rc ON rc.tenant_id=k.tenant_id WHERE rc.case_id=$1
+					AND k.armed AND k.incarnation=$2 FOR SHARE OF k`, caseID, x.incarnation).Scan(&lockedTenant); err != nil {
+					return err
+				}
 			}
 		}
 		args := struct {
@@ -119,6 +133,9 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 			caseID, actor.OperatorID, token, capability, proposal.Target.ID, args).Scan(&x.session, &x.tenant, &at, &x.until)
 		if err != nil {
 			return err
+		}
+		if lockedTenant != "" && x.tenant != lockedTenant {
+			return reach.ErrContainmentDenied
 		}
 		x.actor.ReauthenticatedAt = at.UTC()
 		x.until = x.until.UTC()
@@ -167,6 +184,10 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 				id = caseID
 			}
 			return x.log("drift", id)
+		}
+		if err == nil && lockedTenant != "" {
+			err = tx.QueryRow(ctx, `SELECT incarnation FROM containment_stop_state
+				WHERE NOT active AND incarnation=$1 FOR SHARE NOWAIT`, x.incarnation).Scan(&x.incarnation)
 		}
 		return err
 	})
@@ -616,8 +637,20 @@ func (db *DB) decideContainment(ctx context.Context, caseID string, actor c.Acto
 				return err
 			}
 		}
-		if _, err = x.Exec(ctx, `INSERT INTO containment_decisions(request_id,kind,actor_id,at,revision,digest) VALUES($1,$2,$3,$4,$5,$6)`,
-			in.RequestID, string(in.Kind), actor.OperatorID, i.Now, in.Revision, in.Digest[:]); err != nil {
+		// Record the actual approval session and the locked registry, including
+		// the key used at issuance. A new observation may advance independently.
+		targetDigest, effectDigest := containmentIntentDigests(grant.Preview, i.ExpectedDigest)
+		if _, err = x.Exec(ctx, `INSERT INTO containment_decisions(request_id,kind,actor_id,at,revision,digest,session_id,authority)
+			VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $2='approve' THEN (
+				SELECT jsonb_build_object('Key',encode(k.verification_key,'hex'),'Target',to_jsonb(t),'Inventory',to_jsonb(i)-'observed',
+					'GrantDigest',encode(sha256(convert_to(($8::jsonb)::text,'UTF8')),'hex'),
+					'TargetDigest',$9::jsonb,'EffectDigest',$10::jsonb)
+				FROM containment_requests r JOIN containment_targets t ON t.case_id=r.case_id
+					AND t.target_id=r.proposal#>>'{target,id}' AND t.definition=r.proposal->'definition'
+				JOIN containment_inventory i ON i.id=t.receipt_id
+				JOIN containment_control k ON k.tenant_id=i.scope->>'TenantID' WHERE r.id=$1) END)`,
+			in.RequestID, string(in.Kind), actor.OperatorID, i.Now, in.Revision, in.Digest[:], x.session,
+			grant, targetDigest, effectDigest); err != nil {
 			return err
 		}
 		if in.Kind == c.Approve {
@@ -692,6 +725,12 @@ func signContainment(ctx context.Context, sign ContainmentSigner, unsigned c.Gra
 	}
 }
 
+// The canonical digest covers tenant, exact request, direction and target.
+func containmentOperationID(digest [32]byte) string {
+	op := sha256.Sum256(append([]byte("containment/operation/v1\x00"), digest[:]...))
+	return hex.EncodeToString(op[:])
+}
+
 func (x *containmentTx) issue(sign ContainmentSigner, eval containmentEvaluator, rules c.PolicyRules) (c.Grant, error) {
 	var empty c.Grant
 	if sign == nil {
@@ -704,11 +743,9 @@ func (x *containmentTx) issue(sign ContainmentSigner, eval containmentEvaluator,
 		return empty, err
 	}
 	i := &x.policy
-	// The canonical digest covers tenant, exact request, direction and target.
-	op := sha256.Sum256(append([]byte("containment/operation/v1\x00"), i.ExpectedDigest[:]...))
 	g := c.Grant{Preview: i.Preview, Approver: i.Approver.Actor, RequesterDelegationRevision: i.RequesterRevision,
 		OwnerDelegationRevision:    i.OwnerRevision,
-		ApproverDelegationRevision: i.ApproverRevision, OperationID: hex.EncodeToString(op[:]), JobID: NewID(),
+		ApproverDelegationRevision: i.ApproverRevision, OperationID: containmentOperationID(i.ExpectedDigest), JobID: NewID(),
 		Incarnation: x.incarnation, StopGeneration: i.StopGeneration, ExpiresAt: i.Preview.Input.ApprovalExpiresAt}
 	// Do not expose shared slice storage to the callback.
 	var unsigned c.Grant

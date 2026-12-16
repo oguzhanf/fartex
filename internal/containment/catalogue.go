@@ -7,7 +7,8 @@ import (
 )
 
 // Return fresh values so that no caller can change the registered catalogue.
-// The v1 source bounds are provisional ceilings for qualification only.
+// The v1 invitation and completion limits are provisional, awaiting owner.
+// The ledger derives both deadlines from these signed catalogue durations.
 func catalogue() []Definition {
 	var rows []Definition
 	pair := func(d Definition, restored, recoveryImpact, recoveryCheck string) {

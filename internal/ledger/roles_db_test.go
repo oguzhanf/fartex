@@ -203,6 +203,15 @@ var matrix = map[string]decision{
 	"containment_decisions":   {},
 	"containment_grants":      {},
 	"containment_jobs":        {},
+
+	// Migration 0048 exposes only guarded admission or stop functions.
+	"containment_admission_profiles": {},
+	"containment_admissions":         {},
+	"containment_rearms":             {},
+	"containment_reviews":            {},
+	"containment_stop_events":        {},
+	"containment_stop_operators":     {},
+	"containment_stop_state":         {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
@@ -266,16 +275,18 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		}
 	}
 	perRole := map[string]func(decision) spec{
-		ledger.RoleAPI:          func(d decision) spec { return d.api },
-		ledger.RoleCollector:    func(d decision) spec { return d.collector },
-		ledger.RoleDetect:       func(d decision) spec { return d.detect },
-		ledger.RoleAgents:       func(d decision) spec { return d.agents },
-		ledger.RoleNormalizer:   func(decision) spec { return none },
-		ledger.RoleScanner:      func(decision) spec { return none },
-		"fartex_gateway":        func(decision) spec { return none },
-		ledger.RoleScopedWorker: func(decision) spec { return none },
-		ledger.RoleBriefs:       func(decision) spec { return none },
-		"fartex_brief_worker":   func(decision) spec { return none },
+		ledger.RoleAPI:                 func(d decision) spec { return d.api },
+		ledger.RoleCollector:           func(d decision) spec { return d.collector },
+		ledger.RoleDetect:              func(d decision) spec { return d.detect },
+		ledger.RoleAgents:              func(d decision) spec { return d.agents },
+		ledger.RoleNormalizer:          func(decision) spec { return none },
+		ledger.RoleScanner:             func(decision) spec { return none },
+		ledger.RoleExecutor:            func(decision) spec { return none },
+		ledger.RoleContainmentObserver: func(decision) spec { return none },
+		"fartex_gateway":               func(decision) spec { return none },
+		ledger.RoleScopedWorker:        func(decision) spec { return none },
+		ledger.RoleBriefs:              func(decision) spec { return none },
+		"fartex_brief_worker":          func(decision) spec { return none },
 	}
 	for _, table := range tables {
 		decided, ok := matrix[table]

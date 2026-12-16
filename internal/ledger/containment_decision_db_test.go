@@ -55,6 +55,7 @@ func m6New(t *testing.T) *m6Fixture {
 	now = now.UTC()
 	until := now.Add(15 * time.Minute)
 	mustExec(t, db, `INSERT INTO reach_cases VALUES ($1,'example-tenant',1)`, x.ID)
+	mustExec(t, db, `UPDATE containment_stop_state SET active=false`)
 	mustExec(t, db, `INSERT INTO containment_control(tenant_id,armed,generation,verification_key) VALUES ('example-tenant',true,1,$1)`, []byte(f.pub))
 	person := func(name string, admin bool) m6Human {
 		id, token := ledger.NewID(), ledger.NewID()
@@ -422,7 +423,7 @@ func TestM6DecisionInvalidation(t *testing.T) {
 				pending := f.preview(t)
 				mustExec(t, f.db, `UPDATE containment_control SET incarnation='example-former'`)
 				mustExec(t, f.db, `UPDATE containment_requests SET incarnation='example-former'`)
-				if count(t, f.db, "SELECT cancel_restored_approvals()") != 2 || count(t, f.db, "SELECT cancel_restored_approvals()") != 0 {
+				if count(t, f.db, "SELECT cancel_restored_approvals()") != 2 || count(t, f.db, "SELECT cancel_restored_decisions()") != 0 {
 					t.Fatal("restore fence not idempotent")
 				}
 				if count(t, f.db, "SELECT count(*) FROM containment_requests WHERE id=$1 AND status='cancelled'", pending.RequestID) != 1 {

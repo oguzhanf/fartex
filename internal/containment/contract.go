@@ -136,6 +136,32 @@ type DecisionInput struct {
 	Digest    [32]byte
 	Kind      DecisionKind
 }
+
+type StopPhase string
+
+const (
+	Stop         StopPhase = "stop"
+	ProposeRearm StopPhase = "propose_rearm"
+	Rearm        StopPhase = "rearm"
+)
+
+// Only the second operator supplies a ProposalID. Both operators must
+// act on the same stopped generation.
+type StopDecision struct {
+	ExpectedGeneration int64
+	Phase              StopPhase
+	ProposalID         string
+}
+
+// Active means the deployment-wide stop is engaged. Phase records the
+// accepted transition. Only ProposeRearm returns a proposal to review.
+type StopState struct {
+	Active     bool
+	Generation int64
+	Phase      StopPhase
+	ProposalID string
+}
+
 type Grant struct {
 	Preview                                                 Preview
 	Approver                                                Actor

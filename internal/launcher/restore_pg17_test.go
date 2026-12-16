@@ -3,7 +3,9 @@
 package launcher
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +24,7 @@ type pg17Engine struct {
 	*fakeEngine
 	dumps, restores int
 	history         string
+	matchTarget     bool
 }
 
 func (e *pg17Engine) Run(ctx context.Context, name string, args ...string) (string, string, int, error) {
@@ -50,6 +53,21 @@ func (e *pg17Engine) RunStream(ctx context.Context, in io.Reader, out io.Writer,
 			e.dumps++
 		case "pg_restore":
 			e.restores++
+		case "psql":
+			if e.matchTarget {
+				// The destination identity is allocated after the backup. Simulate
+				// archive fields equal to it, leaving every SQL command unchanged.
+				data, err := io.ReadAll(in)
+				if err != nil {
+					return "", 1, err
+				}
+				live, _, code, err := (ExecRunner{}).Run(ctx, "psql", "-XAt", "-d", "fartex", "-c", "SELECT credential_broker_incarnation()")
+				marker := []byte("fixture-destination-incarnation")
+				if err != nil || code != 0 || strings.TrimSpace(live) == "" || bytes.Count(data, marker) != 3 {
+					return "", 1, errors.New("cannot simulate matching archive identity")
+				}
+				in = bytes.NewReader(bytes.ReplaceAll(data, marker, []byte(strings.TrimSpace(live))))
+			}
 		}
 		return (ExecRunner{}).RunStream(ctx, in, out, tail[3], tail[4:]...)
 	}
@@ -174,6 +192,10 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 		t.Fatal(err)
 	}
 	execPG17(t, db, `
+		UPDATE containment_stop_state SET active=false,generation=17;
+		INSERT INTO containment_control(tenant_id,armed,generation,verification_key)
+			VALUES ('fixture',true,9,decode(repeat('00',32),'hex'));
+		INSERT INTO containment_admission_profiles(receipt) VALUES ('{}');
 		INSERT INTO reach_cases SELECT id,'fixture',1 FROM cases;
 		INSERT INTO reach_requests(id,case_id,requester_id,requester_revision,authority_record,authority_digest,
 			source_owner,scope,expires_at,at,reason)
@@ -207,6 +229,10 @@ func TestRestorePG17(t *testing.T) {
 		t.Fatal("requires an empty disposable PostgreSQL 17 cluster")
 	}
 	for _, tc := range []struct{ name, change string }{
+		{"matching", `UPDATE containment_stop_state SET incarnation='fixture-destination-incarnation';
+			UPDATE containment_control SET incarnation='fixture-destination-incarnation';
+			UPDATE containment_admission_profiles SET incarnation='fixture-destination-incarnation'`},
+		{"missing", "DELETE FROM containment_stop_state"},
 		{"altered", `CREATE OR REPLACE FUNCTION cancel_restored_approvals() RETURNS bigint LANGUAGE sql AS $$SELECT 0::bigint$$;
 			CREATE OR REPLACE FUNCTION custody_json(v jsonb) RETURNS text LANGUAGE sql AS $$SELECT 'changed'::text$$;
 			DROP TRIGGER reach_requests_immutable ON reach_requests;
@@ -248,7 +274,7 @@ func TestRestorePG17(t *testing.T) {
 			db.Close()
 
 			f := dataFixture(t)
-			engine := &pg17Engine{fakeEngine: f.engine}
+			engine := &pg17Engine{fakeEngine: f.engine, matchTarget: tc.name == "matching"}
 			f.app.runner = engine
 			file := filepath.Join(t.TempDir(), "copy.fxbak")
 			if f.run("backup", "--out", file) != 0 || engine.dumps != 1 {
@@ -279,9 +305,10 @@ func TestRestorePG17(t *testing.T) {
 			if valuePG17(t, got, "SELECT (to_regclass('public.extra_fixture') IS NULL)::text") != "true" {
 				t.Fatal("unexpected table restored")
 			}
+			validArchive := tc.name == "altered" || tc.name == "matching" || tc.name == "missing"
 			if code != 0 {
-				if tc.name == "altered" {
-					t.Fatalf("altered archive should restore successfully (pg_restore calls=%d, migrated=%t)", engine.restores, engine.history != "")
+				if validArchive {
+					t.Fatalf("%s archive should restore successfully (pg_restore calls=%d, migrated=%t)", tc.name, engine.restores, engine.history != "")
 				}
 				if tc.name == "orphan" {
 					if !strings.Contains(f.out.String(), "ledger row load") || engine.history == "" ||
@@ -302,7 +329,7 @@ func TestRestorePG17(t *testing.T) {
 				}
 				return
 			}
-			if tc.name != "altered" {
+			if !validArchive {
 				t.Fatal("unsupported migration history, additional table or orphaned rows accepted")
 			}
 			for name, actual := range catalogPG17(t, got) {
@@ -312,6 +339,19 @@ func TestRestorePG17(t *testing.T) {
 			}
 			if valuePG17(t, got, historyPG17) != engine.history {
 				t.Error("restored migration rows differ from the fresh ledger-init history")
+			}
+			generation := "18"
+			if tc.name == "missing" {
+				generation = "1"
+			}
+			if valuePG17(t, got, `SELECT EXISTS(SELECT FROM containment_stop_state
+				WHERE active AND generation=`+generation+` AND incarnation=credential_broker_incarnation())::text`) != "true" {
+				t.Error("restore did not fence the global containment generation")
+			}
+			if valuePG17(t, got, `SELECT (EXISTS(SELECT FROM containment_control
+				WHERE NOT armed AND generation=10 AND incarnation=credential_broker_incarnation())
+				AND NOT EXISTS(SELECT FROM containment_admission_profiles WHERE incarnation=credential_broker_incarnation()))::text`) != "true" {
+				t.Error("restore retained tenant authority or qualification")
 			}
 			counts["case_events"] += 2
 			counts["audit_log"] += 2
