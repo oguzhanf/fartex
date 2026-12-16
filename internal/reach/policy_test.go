@@ -1,11 +1,48 @@
 package reach
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 )
+
+type fixtureEvaluator func() (bool, error)
+
+func (f fixtureEvaluator) Allow(context.Context, Scope, Snapshot, string, string) (bool, error) {
+	return f()
+}
+
+func TestM6EvaluateRequiresExplicitAllow(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	during, stop := context.WithCancel(t.Context())
+	defer stop()
+	unexpected := fixtureEvaluator(func() (bool, error) {
+		t.Error("called evaluator with unavailable context")
+		return true, nil
+	})
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		policy Evaluator
+	}{
+		{"nil context", nil, unexpected},
+		{"cancelled context", cancelled, unexpected},
+		{"cancelled during evaluation", during, fixtureEvaluator(func() (bool, error) { stop(); return true, nil })},
+		{"allow with error", t.Context(), fixtureEvaluator(func() (bool, error) { return true, errors.New("fixture failure") })},
+		{"denied", t.Context(), fixtureEvaluator(func() (bool, error) { return false, nil })},
+		{"typed nil pointer", t.Context(), (*GoPolicy)(nil)},
+		{"typed nil function", t.Context(), fixtureEvaluator(nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := Evaluate(tc.ctx, tc.policy, Scope{}, Snapshot{}, "example-requester", ""); !errors.Is(err, ErrDenied) {
+				t.Fatalf("expected denial, got %v", err)
+			}
+		})
+	}
+}
 
 func TestM2PolicyRejectsUnboundScope(t *testing.T) {
 	at := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)

@@ -1,0 +1,16 @@
+{
+  "schema":1,
+  "revision":1,
+  "rows":[
+    {"kind":"isolate_host","platform":"windows","direction":"apply","version":1,"class":"windows_client","scope":"endpoint","tier":1,"targets":1,"seconds":300},
+    {"kind":"isolate_host","platform":"windows","direction":"recover","version":1,"class":"windows_client","scope":"endpoint","tier":1,"targets":1,"seconds":300},
+    {"kind":"isolate_host","platform":"windows","direction":"apply","version":1,"class":"noncritical_member_server","scope":"endpoint","tier":1,"targets":1,"seconds":300},
+    {"kind":"isolate_host","platform":"windows","direction":"recover","version":1,"class":"noncritical_member_server","scope":"endpoint","tier":1,"targets":1,"seconds":300},
+    {"kind":"disable_account","platform":"ad_ds","direction":"apply","version":1,"class":"ordinary_user","scope":"directory","tier":1,"targets":1,"seconds":300},
+    {"kind":"disable_account","platform":"ad_ds","direction":"recover","version":1,"class":"ordinary_user","scope":"directory","tier":1,"targets":1,"seconds":300},
+    {"kind":"revoke_sessions","platform":"entra","direction":"apply","version":1,"class":"ordinary_user","scope":"directory","tier":1,"targets":1,"seconds":300},
+    {"kind":"revoke_sessions","platform":"entra","direction":"recover","version":1,"class":"ordinary_user","scope":"directory","tier":1,"targets":1,"seconds":300},
+    {"kind":"stop_process","platform":"windows","direction":"apply","version":1,"class":"recoverable_workload","scope":"process","tier":1,"targets":1,"seconds":300},
+    {"kind":"stop_process","platform":"windows","direction":"recover","version":1,"class":"recoverable_workload","scope":"process","tier":1,"targets":1,"seconds":300}
+  ]
+}

@@ -102,6 +102,12 @@ The adopted rules govern the defaults below. Specific role assignments and the r
 
 **Container command.** `docker run --rm --network none fxm6-db:dev go test ./deploy/containment/qualification -count=1 -run '^TestM6Matrix'`
 
+**As-built (2026-12-16).** The owner approved A1–A4 for qualification only. All ten S8 rows remain disabled, both Entra rows are fixture-only and no trusted receipt exists. The lab hold remains in force. Each live trial requires separate owner approval.
+
+The review follow-up embeds `matrix.json` and pins its exact SHA-256 before decoding and validation. The old loader accepted duplicate keys and unreviewed whitespace changes. Tests also cover fixture and blocked rows with enablement or a receipt, and qualified rows with untrusted receipts. The two macOS rows and AD DS session revocation remain `unverified` with explicit reasons and a zero-write check. The schema reserves `unsupported` for variants with an S8 reason. No shipped row uses that status.
+
+`TestM6MatrixRejectsUnprovedLiveClaim` failed on 22 invalid inputs accepted by the stub, including fixture promotion. A follow-up test exposed three missing Windows survivals. After fixes the suite passed in the offline `golang:1.26.12-bookworm` container. Tests caught 6/6 mutations on scratch copies. Installer defaults and independent review of the fixes remain open. Review of go-ldap and its linked licences is deferred to Task 8 before adoption. No dependency was added.
+
 ### Task 1. Define the typed catalogue and canonical preview
 
 **Depends on.** Task 0 and M2 Task 1 **Bind each collection to current authority** for target/revision binding. No lab. **Coverage.** DG-10, DG-12 · requirement 6. **Independent security review required.**
@@ -124,6 +130,12 @@ The adopted rules govern the defaults below. Specific role assignments and the r
 
 **Container command.** `docker run --rm --network none fxm6-db:dev go test ./internal/containment -count=1 -run '^TestM6(Catalogue|Preview)'`
 
+**As-built (2026-12-16).** The read-only v1 catalogue defines apply and recovery for Windows host isolation, AD DS account disable, Entra session revocation (fixtures only) and Windows process stop. All remain disabled. The provisional source ceilings are 10 seconds for admission and one minute for completion. The preview binds one UTC deadline bounded by D3 and up to 64 distinct refs per list for evidence, dependencies, isolation exceptions, enforcing replicas and relying services as applicable. Fresh authentication covers one principal and leaves old sessions unchanged. A clean restart covers a new instance of one registered workload. Role assignments and the reauthentication interval are provisional, awaiting owner. Current authority and freshness checks belong to Task 2. Independent review of the fixes and live qualification remain open.
+
+The review follow-up binds the target ID to the asset ID, directory object ID or digest of the process instance identity. AD DS RIDs below 1000 are refused. The preview commits the protection evaluation digest and, for recovery, the named owner's clearance, issue and expiry times, parent operation, identity and effect digest. Direct proposal decoding rejects trailing data. A golden vector pins the preview digest.
+
+Against stubs, `TestM6CatalogueRejectsUnregisteredInput` reported missing Windows isolation and accepted malformed JSON. `TestM6PreviewBindsExactEffect` reported a missing canonical preview. Follow-up tests exposed seven invalid sets of refs, shared input slices and two incorrect recovery scopes. Both tests passed after fixes in the offline `golang:1.26.12-bookworm` container. The tests caught 17/17 changes to scratch copies covering lookup, recovery, proposal decoding, target and identity checks, evidence and time limits, catalogue drift and digest coverage.
+
 ### Task 2. Evaluate rule data and refuse protected or changed targets
 
 **Depends on.** Task 1, M2 Task 1 **Bind each collection to current authority**, M4 Task 2 **Resolve identity and make merges reversible** for candidate entity lineage. Enrolment and directory authority remain independent of graph resolution. No lab. **Coverage.** DG-10, DG-12 · requirement 6. **Independent security review required.**
@@ -136,6 +148,14 @@ The adopted rules govern the defaults below. Specific role assignments and the r
 - [ ] Load a reviewed immutable policy snapshot with restrictive defaults. Hard protections and distinct-actor checks cannot be weakened by rule data. Recheck current registry and protected classifications at admission and at the enrolled source boundary. Policy decisions contain only bounded reason codes and refs. Audit policy refusals, including attempted drift.
 
 **Container command.** `docker run --rm --network none fxm6-db:dev go test ./internal/reach ./deploy/containment -count=1 -p 1`
+
+**As-built (2026-12-16).** The evaluator pins the embedded v1 rules and compares each parsed snapshot against them. Production trusts no qualification receipts. Only private synthetic tests exercise the eligible path. Role assignments and the five-minute reauthentication interval are provisional, awaiting owner. Observation and inventory freshness use a provisional five-minute ceiling. Task 3 must load locked facts, classify attempted drift and durably audit refusals. Tasks 4–5 and 7–8 must repeat checks at admission and the enrolled source boundary. Independent review of the fixes remains open.
+
+Task 3 must read fresh UTC database time for `PolicyInput.Now` at every phase and independently load the applied parent operation, current clearance and owner delegation. The evaluator checks the original effect and target, requires explicit clear results for all protection checks and binds the inventory to the tenant, case and class. Case variants cannot satisfy actor separation. Pending owner guidance, the clearance owner cannot be the requester or approver. Reauthentication is rechecked at every phase, so a late dispatch can be denied before preview expiry. The collection wrapper now denies typed-nil evaluators, which previously caused a panic.
+
+Against stubs, `TestM6PolicyDeniesByDefault` accepted malformed rules and an untrusted receipt. `TestM6PolicyProtectedAndUnknown` and `TestM6PolicyRefusesIdentityDrift` allowed unsafe tuples. Follow-up tests exposed malformed or duplicate current evidence refs and a malformed approver ID. After fixes all reach tests passed in the offline `golang:1.26.12-bookworm` container. Tests caught 15/15 mutations on scratch copies.
+
+**Security review follow-up for Tasks 0–2 (2026-12-16).** Initial tests reproduced duplicate matrix keys, a typed-nil panic, case-variant self-approval, changed class, trailing proposal data, reserved RIDs and mismatched target IDs. Clearance tests initially could not compile because the typed records were missing. After the fixes the focused offline tests passed, including the recovery digest vector. They caught 13/13 isolated mutations covering parent lineage, protection, identity and scope (three each for M1–M3), actor separation, proposal decoding, typed nil and the matrix pin (one each for L1, L4, L5 and L6). These fixture checks leave database integration and live qualification open.
 
 ### Task 3. Issue one guarded, authenticated decision and job
 

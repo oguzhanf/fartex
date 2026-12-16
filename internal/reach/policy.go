@@ -2,6 +2,7 @@ package reach
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -18,17 +19,33 @@ type Snapshot struct {
 
 // Evaluate treats unavailable policy, cancellation and evaluation failure as denial.
 func Evaluate(ctx context.Context, policy Evaluator, scope Scope, current Snapshot, requester, approver string) error {
-	if policy == nil || ctx.Err() != nil {
-		return ErrDenied
+	return explicitAllow(ctx, evaluatorAvailable(policy), ErrDenied, func() (bool, error) {
+		return policy.Allow(ctx, scope, current, requester, approver)
+	})
+}
+
+// An interface can hold a nil receiver even when the interface itself is non-nil.
+func evaluatorAvailable(policy Evaluator) bool {
+	v := reflect.ValueOf(policy)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+		return !v.IsNil()
+	default:
+		return v.IsValid()
 	}
-	allow, err := policy.Allow(ctx, scope, current, requester, approver)
-	if err != nil || !allow || ctx.Err() != nil {
-		return ErrDenied
+}
+
+func explicitAllow(ctx context.Context, available bool, denied error, evaluate func() (bool, error)) error {
+	if !available || ctx == nil || ctx.Err() != nil {
+		return denied
+	}
+	if allow, err := evaluate(); err != nil || !allow || ctx.Err() != nil {
+		return denied
 	}
 	return nil
 }
 
-// GoPolicy implements the collection-only policy at a deployed revision.
+// GoPolicy evaluates separate collection and containment domains at a deployed revision.
 type GoPolicy struct {
 	Revision int64
 }

@@ -1,0 +1,200 @@
+// Package containment defines immutable-by-value catalogue entries and read-only
+// previews. Neither lookup nor a valid preview confers execution authority.
+package containment
+
+import "time"
+
+type Kind string
+type Direction string
+type Platform string
+type TargetKind string
+type ReasonCode string
+type DecisionKind string
+
+const (
+	IsolateHost    Kind         = "isolate_host"
+	DisableAccount Kind         = "disable_account"
+	RevokeSessions Kind         = "revoke_sessions"
+	StopProcess    Kind         = "stop_process"
+	Apply          Direction    = "apply"
+	Recover        Direction    = "recover"
+	Windows        Platform     = "windows"
+	ADDS           Platform     = "ad_ds"
+	Entra          Platform     = "entra"
+	Endpoint       TargetKind   = "endpoint"
+	Directory      TargetKind   = "directory"
+	Process        TargetKind   = "process"
+	HarmfulPath    ReasonCode   = "harmful_path"
+	OwnerClearance ReasonCode   = "owner_clearance"
+	Adopt          DecisionKind = "adopt"
+	Approve        DecisionKind = "approve"
+	Refuse         DecisionKind = "refuse"
+	Cancel         DecisionKind = "cancel"
+)
+
+type DefinitionRef struct {
+	Kind      Kind      `json:"kind"`
+	Direction Direction `json:"direction"`
+	Platform  Platform  `json:"platform"`
+	Version   uint16    `json:"version"`
+}
+
+type Definition struct {
+	Ref                                                   DefinitionRef
+	TargetKind                                            TargetKind
+	AdapterID, QualificationProfile, Effect, RecoveryKind string
+	Before, After, Disruption, Dependencies, BlastRadius  string
+	RecoveryConditions                                    string
+	Survivals, Verification                               []string
+	MaxAdmission, MaxCompletion                           time.Duration
+}
+
+type TargetRef struct {
+	ID       string     `json:"id"`
+	Revision int64      `json:"revision"`
+	Kind     TargetKind `json:"kind"`
+}
+
+type EndpointIdentity struct {
+	AssetID, ClientID, OSBuild, BootID  string
+	EnrolmentGeneration, BootGeneration int64
+}
+type DirectoryIdentity struct {
+	DomainGUID, SID, IssuerID, ObjectID, ScopeID string
+}
+type ProcessIdentity struct {
+	PID                        uint32
+	StartID, RecoveryProfileID string
+	WorkloadDigest             [32]byte
+}
+
+// Process identities include their enrolled endpoint. Other variants must be zero.
+type Identity struct {
+	Kind         TargetKind
+	PeerID       string
+	ConfigDigest [32]byte
+	Endpoint     EndpointIdentity
+	Directory    DirectoryIdentity
+	Process      ProcessIdentity
+}
+
+type ObservedState struct {
+	Target           TargetRef
+	Identity         Identity
+	Control, PathID  string
+	StateDigest      [32]byte
+	ObservedAt       time.Time
+	ProtectRevision  int64
+	ProtectionDigest [32]byte
+	EvidenceIDs      []string
+	// These refs come from the registered profile and independent observation.
+	DependencyIDs, ExceptionIDs, ReplicaIDs, RelyingServiceIDs []string
+}
+
+// ProposalInput is the only client-supplied part of PreviewInput.
+type ProposalInput struct {
+	Definition        DefinitionRef `json:"definition"`
+	Target            TargetRef     `json:"target"`
+	Reason            ReasonCode    `json:"reason"`
+	EvidenceIDs       []string      `json:"evidence_ids"`
+	ParentOperationID string        `json:"parent_operation_id,omitempty"`
+}
+
+// RecoveryClearance is independent owner evidence for one applied effect.
+// An apply preview requires the zero value.
+type RecoveryClearance struct {
+	OwnerID, ParentOperationID string
+	ParentIdentity             Identity
+	ParentEffectDigest         [32]byte
+	IssuedAt, ExpiresAt        time.Time
+}
+
+type PreviewInput struct {
+	Proposal                                                                  ProposalInput
+	Clearance                                                                 RecoveryClearance
+	TenantID, CaseID, RequestID, RequesterID, ProposalID                      string
+	Revision, ProposalRevision                                                int64
+	Observed                                                                  ObservedState
+	PolicyDigest, CatalogueDigest, QualificationDigest                        [32]byte
+	AuthorityRevision, CredentialRevision                                     int64
+	CreatedAt, ApprovalExpiresAt, DispatchExpiresAt                           time.Time
+	CaseExpiresAt, AuthorityExpiresAt, IdentityExpiresAt, CredentialExpiresAt time.Time
+}
+type Preview struct {
+	Input      PreviewInput
+	Definition Definition
+}
+
+type Actor struct {
+	OperatorID, RunID, WorkerID string
+	LeaseGeneration             int
+	ReauthenticatedAt           time.Time
+}
+type DecisionInput struct {
+	RequestID string
+	Revision  int64
+	Digest    [32]byte
+	Kind      DecisionKind
+}
+type Grant struct {
+	Preview                                                 Preview
+	Approver                                                Actor
+	RequesterDelegationRevision, ApproverDelegationRevision int64
+	OperationID, JobID, Incarnation                         string
+	StopGeneration                                          int64
+	ExpiresAt                                               time.Time
+	SignedBinding                                           []byte
+}
+type Execution struct {
+	OperationID, JobID, WorkerID string
+	LeaseGeneration              int
+	Incarnation                  string
+	StopGeneration               int64
+}
+type Intent struct {
+	Execution                  Execution
+	Grant                      Grant
+	OperationID                string
+	AdmissionEpoch             int64
+	TargetDigest, EffectDigest [32]byte
+	SourceDeadline             time.Time
+}
+type ReceiptStatus string
+type DispatchReceipt struct {
+	ProviderRef, OperationID string
+	SourceTime               time.Time
+	Status                   ReceiptStatus
+	EvidenceRef              string
+}
+type CheckResult string
+type ControlCheck struct {
+	ControlID string
+	Result    CheckResult
+}
+type EffectCheck struct {
+	EffectID string
+	Result   CheckResult
+}
+type Observation struct {
+	OperationID                       string
+	Identity                          Identity
+	ObserverID                        string
+	SourceTime, ObservedAt            time.Time
+	ArtifactRevision, ProfileRevision int64
+	Controls                          []ControlCheck
+	Effects                           []EffectCheck
+	EvidenceIDs                       []string
+}
+type Verdict struct {
+	Effect, Coverage, Freshness, Provenance, ResidualAccess CheckResult
+	VerifiedRecovery                                        bool
+	EvidenceIDs                                             []string
+}
+type WorkflowState string
+type View struct {
+	Preview    Preview
+	State      WorkflowState
+	Verdict    Verdict
+	Decisions  []DecisionKind
+	CanRecover bool
+}
