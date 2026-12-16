@@ -1410,6 +1410,38 @@ table.mini td {
 .relationship-inspector-label {
   font-weight: 600;
 }
+.relationship-members {
+  display: grid;
+  gap: var(--s1);
+}
+.relationship-member {
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.relationship-fold {
+  position: absolute;
+  height: 16px;
+  padding: 0 3px;
+  border: 1px solid var(--border);
+  border-radius: 0 0 5px 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 500 11px/14px var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.relationship-fold:focus-visible {
+  outline-offset: -2px;
+}
+.relationship-member[aria-pressed="true"],
+.relationship-fold[aria-expanded="true"],
+.relationship-fold:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
 .gedge.unknown, .host-relationship[data-unknown="true"] > path:first-of-type {
   stroke: var(--tone-wait);
   stroke-dasharray: 2 3;

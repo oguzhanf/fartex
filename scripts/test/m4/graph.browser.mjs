@@ -5,6 +5,8 @@ import { chromium } from 'playwright-core'
 import { answer, CASE_ID, makeFixture } from './hostile.fixture.mjs'
 
 const origin = 'http://127.0.0.1:7791'
+// Measurement only. Keep this path usable against the pre-folding portal.
+const baseline = process.env.FXG10_BASELINE === '1'
 const off = [], errors = []
 const fx = makeFixture()
 Object.assign(fx.kase, { title: 'Endpoint activity', created_by_name: 'Operator 01' })
@@ -104,13 +106,22 @@ function install() {
       if (this.canvas.matches('.graph-labels') && !(args[0] instanceof Path2D)) {
         const [x, y, w, h] = args
         const path = paths.get(this)
-        if (name === 'beginPath') paths.set(this, { points: [] })
+        if (name === 'beginPath') paths.set(this, { points: [], parts: [] })
+        if (name === 'moveTo' && path?.points.length) {
+          path.parts.push(path.points)
+          path.points = []
+        }
         if (name === 'moveTo' || name === 'lineTo') path?.points.push({ x, y })
         if (name === 'roundRect') path.box = { left: x, top: y, right: x + w, bottom: y + h }
         if (name === 'stroke' && path?.points.length >= 2) {
-          window.frame.lines.push(path.points)
-          window.frame.dashes.push(this.getLineDash())
-          window.frame.strokes.push({ color: this.strokeStyle, alpha: this.globalAlpha, width: this.lineWidth, cap: this.lineCap })
+          // One stroke with two moveTo subpaths paints the feeder and spine.
+          // Keep both actual runs, with no phantom segment between them.
+          if (path.parts.length) window.frame.trunks.push([...path.parts, path.points])
+          else {
+            window.frame.lines.push(path.points)
+            window.frame.dashes.push(this.getLineDash())
+            window.frame.strokes.push({ color: this.strokeStyle, alpha: this.globalAlpha, width: this.lineWidth, cap: this.lineCap })
+          }
         }
         if (name === 'fill' && path?.points.length === 3) window.frame.arrows.push(path.points)
         if (name === 'fill' && path?.box) window.frame.background = path.box
@@ -121,7 +132,7 @@ function install() {
   const clear = ctx.clearRect, text = ctx.fillText
   ctx.clearRect = function (...args) {
     if (this.canvas.matches('.graph-labels')) {
-      window.frame = { lines: [], dashes: [], strokes: [], arrows: [], captions: [], boxes: [], time: document.timeline.currentTime }
+      window.frame = { lines: [], trunks: [], dashes: [], strokes: [], arrows: [], captions: [], boxes: [], time: document.timeline.currentTime }
       window.framesSeen?.push(window.frame)
     }
     return clear.apply(this, args)
@@ -220,64 +231,169 @@ function contrast(a, b) {
   return Math.max(ratio, 1 / ratio)
 }
 
-function checkLanes(lines) {
+// Count pairs of actual painted segments. A trunk painted once contributes
+// once, even when several branches meet it. Never deduplicate overpainting.
+function geometryCounts({ lines, trunks = [], captions }) {
   const segments = []
-  for (const [index, path] of lines.entries()) {
+  let crossings = 0, overlaps = 0
+  for (const [index, path] of [...lines, ...trunks.flat()].entries()) {
     for (let j = 1; j < path.length; j++) {
       const a = path[j - 1], b = path[j]
+      assert.ok(a.x === b.x || a.y === b.y, 'diagonal route')
       const axis = a.y === b.y ? 'x' : 'y'
       const lane = axis === 'x' ? a.y : a.x
       const lo = Math.min(a[axis], b[axis]), hi = Math.max(a[axis], b[axis])
+      if (lo === hi) continue
       for (const s of segments) {
-        if (s.index === index || s.axis !== axis || Math.abs(s.lane - lane) >= 1) continue
-        assert.ok(Math.max(lo, s.lo) >= Math.min(hi, s.hi), 'shared relationship segment ' + index + '/' + s.index)
+        if (s.axis === axis) {
+          if (s.lane === lane && Math.max(lo, s.lo) < Math.min(hi, s.hi)) overlaps++
+        } else if (s.index !== index && lo < s.lane && s.lane < hi && s.lo < lane && lane < s.hi) crossings++
       }
       segments.push({ index, axis, lane, lo, hi })
     }
   }
+  return { crossings, overlaps, markers: captions.filter(word => /^[1-9]\d*$/.test(word)).length }
 }
 
-function lineStatus(lines, markers) {
-  const count = lines + (lines === 1 ? ' line' : ' lines') + ' visible'
+function checkLanes(data, small = false) {
+  const counts = geometryCounts(data)
+  assert.equal(counts.overlaps, 0, 'shared relationship segment')
+  if (small) assert.ok(counts.crossings <= 2, 'too many Activity crossings: ' + counts.crossings)
+  return counts
+}
+
+function lineStatus(lines, markers, folded = 0) {
+  const count = lines + (lines === 1 ? ' line' : ' lines') + ' visible' + (folded ? ' · ' + folded + ' folded' : '')
   return markers ? count + ' · ' + markers + (markers === 1 ? ' caption' : ' captions') + ' on hover' : count
 }
 
-function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, strokes, width, height, names, markers, status }, doc, view, on) {
+const midX = c => (c.left + c.right) / 2
+const inFrame = (c, { width, height }) => midY(c) >= 34 && midY(c) <= height && midX(c) >= 0 && midX(c) <= width
+const activityColumns = ['host', 'account', 'process', 'file', 'address', 'finding']
+function column(card, doc) {
+  const node = doc.nodes.find(n => n.id === card.id)
+  const col = activityColumns.indexOf(node?.entity_kind ?? node?.kind ?? card.id.split(':')[1])
+  assert.ok(col >= 0, 'unknown Activity column for ' + card.id)
+  return col
+}
+
+// Derive the expected fold from the fixture and mounted cards, independently
+// of the renderer, the indicators and the footer's own count.
+function activityLinks(data, doc) {
+  const visible = data.cards.filter(c => inFrame(c, data))
+  // Both fixtures fit at opening scale. An uncited item may be represented
+  // by a group card. Resolve that card by kind and the full directed name.
+  const endpoint = (id, matches) => visible.find(c => c.id === id) ??
+    visible.find(c => c.id.startsWith('group:' + doc.nodes.find(n => n.id === id)?.entity_kind + ':') && matches(c))
+  const links = doc.edges.filter(e => e.predicate !== 'supports').map(e => {
+    const certainty = e.certainty[0].toUpperCase() + e.certainty.slice(1)
+    const source = endpoint(e.sourceId, c => data.names.some(n => n.startsWith(c.title + ' ' + e.label + ' ')))
+    assert.ok(source, 'missing Activity source ' + e.id)
+    const name = c => source.title + ' ' + e.label + ' ' + c.title + ' · ' + certainty
+    const target = endpoint(e.targetId, c => data.names.includes(name(c)))
+    assert.ok(target, 'missing Activity target ' + e.id)
+    return { source, target, name: name(target), word: e.label, edge: e,
+      long: Math.abs(column(source, doc) - column(target, doc)) > 1 }
+  })
+  assert.deepEqual(links.map(e => e.name).sort(), [...data.names].sort(), 'Activity fixture endpoints or names missing')
+  return links
+}
+
+function checkOutside(path, source, target, cards) {
+  const top = Math.min(...cards.map(c => c.top))
+  const left = Math.min(source.right, target.right), right = Math.max(source.left, target.left)
+  const columns = new Set(cards.filter(c => left < midX(c) && midX(c) < right).map(midX))
+  assert.ok(columns.size, 'no intervening Activity column')
+  // Only the two port stubs may run at card height. Check even short
+  // horizontal steps between columns against the top of the whole stack.
+  const runs = path.slice(1).flatMap((p, i) => {
+    const q = path[i]
+    return p.y === q.y && p.x !== q.x ? [{ left: Math.min(p.x, q.x), right: Math.max(p.x, q.x), y: p.y }] : []
+  })
+  const outside = runs.slice(1, -1)
+  const message = 'long Activity link inside rows ' + source.title + ' → ' + target.title
+  assert.ok(outside.length && outside.every(run => run.y > 34 && run.y < top), message)
+  for (const x of columns) {
+    assert.ok(outside.some(run => run.left < x && x < run.right), message)
+    assert.ok(![runs[0], runs.at(-1)].some(run => run.left < x && x < run.right), message)
+  }
+}
+
+// Match branches to the source through the actual feeder and vertical
+// spine. Reconstructing a full path per target would count the spine N times.
+function checkComb({ cards, lines, boxes }, paths, doc) {
+  const clean = doc.nodes.length === 60
+  const source = cards.find(c => clean ? c.id === nodes[6].id : c.id.startsWith('case:'))
+  assert.equal(paths.length, 2, 'expected one feeder and one shared vertical trunk')
+  const [connector, rail] = paths
+  assert.equal(rail.length, 2, 'bent comb spine')
+  if (clean) assert.equal(connector.length, 2, 'bent evidence feeder')
+  const [a, b] = rail, start = connector[0], joint = connector.at(-1)
+  const teeth = lines.filter(path => path[0].x === a.x)
+  assert.ok(near(start.x, source.right) && near(start.y, midY(source)) && start.x < joint.x &&
+    joint.x === a.x && a.x === b.x, 'trunk detached from source')
+  if (clean) assert.equal(teeth.length, doc.nodes.filter(n => n.kind === 'finding').length, 'wrong branch count')
+  assert.ok(teeth.length > 1, 'isolated trunk')
+  const ys = [joint.y]
+  for (const path of teeth) {
+    assert.ok(path.length === 2 && path[0].x === a.x && path[0].y === path[1].y &&
+      path[1].x > a.x, 'branch detached from shared trunk')
+    ys.push(path[0].y)
+  }
+  assert.equal(Math.min(a.y, b.y), Math.min(...ys), 'trunk top')
+  assert.equal(Math.max(a.y, b.y), Math.max(...ys), 'trunk bottom')
+  for (const [p, q] of paths.flatMap(path => path.slice(1).map((b, i) => [path[i], b]))) {
+    assert.ok(p.x === q.x || p.y === q.y, 'diagonal trunk')
+    const rect = { left: Math.min(p.x, q.x), right: Math.max(p.x, q.x), top: Math.min(p.y, q.y), bottom: Math.max(p.y, q.y) }
+    assert.ok(!cards.some(c => c !== source && overlaps(rect, c)), 'trunk crosses card')
+    assert.ok(!boxes.some(box => overlaps(rect, box)), 'trunk crosses caption')
+  }
+  return [a.x, source]
+}
+
+const countedSupport = 'Session-01.evtx supports (2) Session signal 10 · Possible'
+function checkCanvas(data, doc, view, on, expandedRow) {
+  const { cards, lines, arrows, captions, boxes, dashes, strokes, width, height, names, markers, status, trunks } = data
   assert.equal(lines.length, arrows.length, 'missing arrow')
   assert.equal(boxes.length, on ? lines.length : 0, 'missing caption box')
   disjoint(boxes)
-  const kinds = new Set(), reached = new Set(), details = []
+  if (view === 'trail' && doc.nodes.length === 60) {
+    assert.equal(trunks.length, 1, 'expected one shared trunk stroke')
+    checkLanes(data)
+  } else if (doc.nodes.length <= 60) assert.equal(trunks.length, 0, 'unexpected arrowless stroke')
+  const feeders = new Map(trunks.map(paths => checkComb(data, paths, doc)))
+  assert.equal(feeders.size, trunks.length, 'duplicate fan trunk')
+  const links = view === 'activity' && activityLinks(data, doc)
+  const reached = new Set(), details = []
   for (const [i, path] of lines.entries()) {
     const start = path[0], end = path.at(-1)
     const port = p => cards.find(c => p.y > c.top && p.y < c.bottom &&
       (near(c.left, p.x) || near(c.right, p.x)))
-    const source = port(start), target = port(end)
+    const target = port(end)
+    const branch = feeders.get(start.x)
+    const source = branch ?? port(start)
     assert.ok(source && target, 'unanchored route ' + JSON.stringify({ start, end }))
-    // Activity folds some uncited items into group cards. In that case
-    // check the fixture kind and the complete directed accessible name.
-    const matches = (card, id) => card.id === id ||
-      (card.id.startsWith('group:') && card.id.split(':')[1] === doc.nodes.find(n => n.id === id)?.entity_kind)
-    const candidates = doc.edges.filter(e => matches(source, e.sourceId) && matches(target, e.targetId) &&
-      names.includes(source.title + ' ' + e.label + ' ' + target.title + ' · ' + e.certainty[0].toUpperCase() + e.certainty.slice(1)))
-    // The parallel supports assertions have identical captions but different strokes.
-    const edge = candidates.length < 2 ? candidates[0] : candidates.find(e => e.certainty ===
-      (dashes[i][0] === 1 ? 'possible' : dashes[i][0] === 6 ? 'inferred' : 'observed'))
+    const counted = view === 'trail' && source.id === nodes[6].id && target.id === finding(10).id
+    const activity = links && links.find(e => e.source === source && e.target === target)
+    const edge = links ? activity?.edge : counted ? { label: 'supports (2)', certainty: 'possible' } :
+      doc.edges.find(e => source.id === e.sourceId && target.id === e.targetId)
     const context = source.id.startsWith('case:')
     const word = context && target.id.startsWith('evidence:') ? 'holds'
       : context && target.id.startsWith('finding:') && !doc.edges.some(e => e.targetId === target.id && e.predicate === 'supports')
         ? 'records' : edge?.label
     assert.ok(word, 'unexpected directed pair ' + source.id + ' → ' + target.id)
-    kinds.add(word)
     reached.add(target.id)
     const certainty = edge?.certainty ?? 'observed'
     const title = certainty[0].toUpperCase() + certainty.slice(1)
     const name = source.title + ' ' + word + ' ' + target.title + ' · ' + title
+    if (!context) assert.ok(names.includes(name), 'missing directed relationship ' + name)
     const marker = /^[1-9]\d*$/.test(captions[i]) ? captions[i] : null
     details.push({ source: source.id, target: target.id, name, word, certainty: title, marker })
     if (view === 'activity') {
       const direct = { left: Math.min(start.x, end.x), right: Math.max(start.x, end.x), top: end.y, bottom: end.y }
       const blocked = cards.some(c => c !== source && c !== target && overlaps(direct, c))
-      if (near(midY(source), midY(target)) && !blocked) assert.equal(path.length, 2, 'same-row elbow ' + name)
+      if (activity.long) checkOutside(path, source, target, cards)
+      else if (near(midY(source), midY(target)) && !blocked) assert.equal(path.length, 2, 'same-row elbow ' + name)
       if (certainty === 'possible') {
         const s = strokes[i]
         assert.ok(s.width >= 2.4 && s.cap === 'round', 'faint dots')
@@ -289,7 +405,8 @@ function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, strokes, w
     // In Activity the source can be in a later column than its target.
     const forward = source.left < target.left
     const sign = forward ? 1 : -1
-    assert.ok(near(start.x, forward ? source.right : source.left) && near(end.x, forward ? target.left : target.right), 'wrong card edge')
+    assert.ok((branch || near(start.x, forward ? source.right : source.left)) && near(end.x, forward ? target.left : target.right), 'wrong card edge')
+    if (branch) assert.ok(near(end.y, midY(target)), 'branch misses finding centre')
     const turn = path.at(-2)
     assert.ok(turn.y === end.y && sign * (end.x - turn.x) > 0, 'wrong approach to arrow')
     const [tip, a, b] = arrows[i]
@@ -321,23 +438,30 @@ function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, strokes, w
     assert.ok(box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= height, 'clipped caption')
     assert.ok(!cards.some(c => overlaps(box, c)), 'caption crosses card')
   }
+  let folded = 0
   if (view === 'activity') {
-    checkLanes(lines)
-    assert.ok(details.some(d => d.source === finding(10).id && d.word === 'involves'),
-      'Activity has no drawn involves relationship from Session signal 10')
-    // Activity excludes evidence. Folded entities retain their relationships
-    // under their group titles. Compare the measured paths with that list.
-    assert.equal(names.length, doc.edges.filter(e => e.predicate !== 'supports').length, 'missing Activity names')
-    const visible = cards.filter(c => midY(c) >= 34 && midY(c) <= height && (c.left + c.right) / 2 >= 0 && (c.left + c.right) / 2 <= width)
-    const expected = names.filter(name => visible.some(c => name.startsWith(c.title + ' ')) &&
-      visible.some(c => name.split(' · ')[0].endsWith(' ' + c.title)))
+    const dense = doc.nodes.length >= 60
+    const counts = checkLanes(data, !dense)
+    const expected = links.filter(e => !dense || !e.long || e.source.id === expandedRow)
+    folded = links.length - expected.length
+    assert.ok(!dense || folded > 0, 'no folded Activity links')
     const drawn = details.map(d => d.name)
-    const missing = expected.filter(name => !drawn.includes(name))
-    assert.equal(missing.length, 0, 'Activity missing ' + missing.length + '/' + expected.length + ' on-screen relationships: ' + missing.join(', '))
     assert.equal(drawn.length, new Set(drawn).size, 'duplicate Activity relationship')
-    const required = ['logged on to', 'connected to']
-    if (doc.nodes.length === 60) required.push('involves')
-    for (const word of required) assert.ok(kinds.has(word), 'suppressed ' + word)
+    assert.deepEqual(drawn.sort(), expected.map(e => e.name).sort(), 'wrong visible Activity links')
+    if (doc.nodes.length === 60 && expandedRow === undefined) {
+      assert.equal(links.length, 93, 'Activity relationship total')
+      assert.equal(lines.length, 47, 'default Activity visible lines')
+      assert.equal(folded, 46, 'default Activity folded lines')
+      assert.equal(lines.length + folded, links.length, 'unaccounted Activity relationships')
+      // HEAD measured 124 crossings and 17 markers. Keep the clean default.
+      assert.equal(counts.crossings, 0, 'default Activity crossings')
+      assert.equal(counts.markers, 0, 'default Activity markers')
+    }
+    if (!dense) {
+      assert.equal(links.length, 8, 'small Activity must show every relationship')
+      if (doc !== markerCase) assert.equal(counts.markers, 0, 'small Activity markers')
+      assert.equal(details.filter(d => d.source === finding(10).id && d.word === 'involves').length, 2)
+    }
     assert.ok(details.some(d => d.certainty === 'Possible'), 'no dotted Activity line')
   } else if (doc.nodes.length > 8) {
     const visible = cards.filter(c => c.id.startsWith('finding:') &&
@@ -347,13 +471,15 @@ function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, strokes, w
     console.log('Fan reaches all', visible.length, 'fully visible findings')
   }
   if (view === 'trail' && doc.nodes.length <= 60) {
-    assert.deepEqual(details.filter(d => d.target === finding(10).id && d.word === 'supports').map(d => d.certainty).sort(),
-      ['Observed', 'Possible'], 'parallel supports strokes')
+    assert.deepEqual(details.filter(d => d.target === finding(10).id).map(d => d.name), [countedSupport], 'parallel supports branches')
+    assert.deepEqual(names.filter(n => n.includes(' Session signal 10 · ')), [countedSupport], 'parallel supports names')
+    if (on) assert.ok(captions.includes('supports (2)'), 'missing counted supports caption')
   }
   const numbers = details.filter(d => d.marker).map(d => d.marker)
+  if (view === 'trail' && doc.nodes.length === 60) assert.equal(numbers.length, 0, '60-node Trail markers')
   assert.equal(new Set(numbers).size, numbers.length, 'duplicate marker')
   assert.equal(markers.length, numbers.length, 'marker count mismatch')
-  const expectedStatus = lineStatus(lines.length, numbers.length) + ' · Labels ' + (on ? 'on' : 'off')
+  const expectedStatus = lineStatus(lines.length, numbers.length, folded) + ' · Labels ' + (on ? 'on' : 'off')
   assert.ok((' · ' + status).includes(' · ' + expectedStatus), 'incorrect relationship status ' + status)
   return details
 }
@@ -500,7 +626,7 @@ function mutateCanvas(data, doc, view) {
   data.boxes[0].top -= 6
   const p = data.lines[0][0], q = data.lines[0][1]
   const x = (p.x + q.x) / 2, y = (p.y + q.y) / 2
-  data.cards.push({ left: x - 2, right: x + 2, top: y - 2, bottom: y + 2 })
+  data.cards.push({ id: 'obstacle', left: x - 2, right: x + 2, top: y - 2, bottom: y + 2 })
   assert.throws(check, /route crosses card/)
   geometryCaught += 3
 }
@@ -517,13 +643,15 @@ function mutateActivity(data, doc, details) {
   change(d => { d.strokes[index].width = 1 }, /faint dots/)
   change(d => { d.dashes[index] = [] }, /stroke certainty/)
   change(d => { d.captions[index] = '' }, /caption belongs/)
-  // Leave the accessible list intact. A keyboard-only relationship must not
-  // let an isolated finding pass the drawing check.
+  // The first finding has only long links, so use a finding with a visible
+  // adjacent link. Its accessible name alone must not satisfy the draw check.
+  const findingIndex = details.findIndex(d => d.word === 'involves')
+  assert.ok(findingIndex >= 0, 'no visible finding to mutate')
   change(d => {
     for (const field of ['lines', 'arrows', 'dashes', 'strokes', 'captions', 'boxes']) {
-      d[field] = d[field].filter((_, i) => details[i].source !== finding(10).id)
+      d[field] = d[field].filter((_, i) => i !== findingIndex)
     }
-  }, /no drawn involves relationship/)
+  }, /wrong visible Activity links/)
   change(d => { d.status = '0 lines visible · Labels on' }, /incorrect relationship status/)
   change(d => { d.captions[index] = '999' }, /marker missing full accessible name/)
   const straight = data.lines.findIndex(path => path.length === 2)
@@ -533,8 +661,39 @@ function mutateActivity(data, doc, details) {
     d.lines[straight] = [a, { ...a, y: a.y + 8 }, { ...b, y: b.y + 8 }, b]
   }, /same-row elbow/)
   const [a, b] = data.lines[straight]
-  assert.throws(() => checkLanes([...data.lines, [b, { x: (a.x + b.x) / 2, y: a.y }]]), /shared relationship segment/)
+  assert.throws(() => checkLanes({ ...data, lines: [...data.lines, [b, { x: (a.x + b.x) / 2, y: a.y }]] }), /shared relationship segment/)
   activityCaught++
+  change(d => { d.status = d.status.replace(/\d+ folded/, '0 folded') }, /incorrect relationship status/)
+  assert.throws(() => checkCanvas(data, doc, 'activity', true, finding(10).id), /wrong visible Activity links/)
+  activityCaught++
+}
+
+function mutateComb(data, doc) {
+  const check = d => checkCanvas(d, doc, 'trail', true)
+  const detached = structuredClone(data)
+  const tooth = detached.lines.find(p => p.at(-1).x > data.cards.find(c => c.id === nodes[6].id).right)
+  tooth[0].x += 4
+  assert.throws(() => check(detached), /wrong branch count/)
+  assert.throws(() => check({ ...data, trunks: [] }), /shared trunk stroke/)
+  assert.throws(() => checkLanes({ ...data, trunks: [...data.trunks, ...data.trunks] }), /shared relationship segment/)
+  assert.throws(() => check({ ...data, captions: data.captions.map(c => c === 'supports (2)' ? 'supports' : c) }), /caption belongs/)
+  geometryCaught += 4
+}
+
+function mutateSmall(data, doc, details) {
+  const i = details.findIndex(d => d.word === 'connected to')
+  const path = data.lines[i]
+  const direct = structuredClone(data)
+  direct.lines[i] = [path[0], path.at(-1)]
+  assert.throws(() => checkCanvas(direct, doc, 'activity', true), /long Activity link inside rows/)
+  // Cross an actual horizontal stroke at three distinct interior points.
+  const [a, b] = data.lines.find(p => p.length === 2)
+  const extra = [0.25, 0.5, 0.75].map(t => {
+    const x = a.x + t * (b.x - a.x)
+    return [{ x, y: a.y - 1 }, { x, y: a.y + 1 }]
+  })
+  assert.throws(() => checkLanes({ ...data, lines: [...data.lines, ...extra] }, true), /too many Activity crossings/)
+  smallCaught += 2
 }
 
 async function checkHint(page, { word, certainty }) {
@@ -561,7 +720,99 @@ async function checkMarkers(page, data, details, focus, button) {
   await page.getByRole('tooltip').waitFor({ state: 'hidden' })
 }
 
-let caught = 0, bundleCaught = 0, geometryCaught = 0, activityCaught = 0
+function sameRoutes(before, after) {
+  for (const key of ['lines', 'trunks', 'arrows', 'dashes', 'names', 'cards']) {
+    assert.deepEqual(after[key], before[key], 'changed ' + key)
+  }
+}
+
+async function checkFolds(page, doc, data, theme, shot) {
+  const links = activityLinks(data, doc).filter(e => e.long)
+  const rows = Map.groupBy(links, e => e.source.id)
+  const controls = page.locator('button.relationship-fold')
+  const control = id => page.locator('button.relationship-fold[data-source="' + id + '"]')
+  const first = finding(10).id, second = nodes[3].id
+  assert.ok(rows.has(first) && rows.has(second), 'missing long links on both source cards')
+  const checkControls = async expanded => {
+    const buttons = await controls.evaluateAll(items => items.map(el => ({
+      source: el.dataset.source, expanded: el.getAttribute('aria-expanded'), text: el.innerText.trim(),
+      name: el.getAttribute('aria-label'), focusable: !el.disabled && el.tabIndex >= 0 && el.checkVisibility(),
+    })))
+    assert.deepEqual(buttons.map(b => b.source).sort(), [...rows.keys()].sort(), 'one indicator per source')
+    for (const b of buttons) {
+      const members = rows.get(b.source)
+      assert.ok(b.name?.includes(members[0].source.title) && b.focusable, 'inaccessible fold indicator')
+      assert.equal(b.expanded, String(b.source === expanded), 'wrong expanded source ' + b.source)
+      const label = new Set(members.map(e => e.word)).size === 1 ? members[0].word : 'links'
+      const count = members.length + ' ' + label
+      assert.ok(b.name.includes(count), 'missing accessible fold count')
+      if (b.source !== expanded) assert.equal(b.text, '+' + count, 'wrong indicator count')
+    }
+  }
+  const read = async (id, on) => {
+    const count = data.lines.length + (rows.get(id)?.length ?? 0)
+    await page.waitForFunction(([count, on, folded]) => window.frame.arrows.length === count &&
+      window.frame.captions.length === (on ? count : 0) &&
+      document.querySelector('.relationship-hint').textContent.includes(count + ' lines visible · ' + folded + ' folded'),
+      [count, on, links.length - (rows.get(id)?.length ?? 0)])
+    // Two source controls may have the same count. Wait through the paint
+    // and React's marker update even when the previous footer also matched.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await checkControls(id)
+    const frame = await page.evaluate(canvasGeometry)
+    const details = checkCanvas(frame, doc, 'activity', on, id)
+    assert.deepEqual(frame.names, data.names, 'expansion changed accessible order')
+    return { frame, details }
+  }
+  await checkControls()
+  await control(first).focus()
+  const { frame, details } = await read(first, true)
+  await page.keyboard.press('l')
+  sameRoutes(frame, (await read(first, false)).frame)
+  for (const [i, detail] of details.entries()) {
+    if (detail.source !== first) continue
+    await page.mouse.move(frame.x + midX(frame.boxes[i]), frame.y + midY(frame.boxes[i]))
+    await checkHint(page, detail)
+  }
+  await page.mouse.move(1, 1)
+  await page.keyboard.press('l')
+  sameRoutes(frame, (await read(first, true)).frame)
+  // Pointer focus plus click must expand once, replacing the keyboard row.
+  await control(second).click()
+  await read(second, true)
+  await control(second).click()
+  sameRoutes(data, (await read(undefined, true)).frame)
+  await page.mouse.move(1, 1)
+  const lower = finding(607).id
+  await control(lower).focus()
+  const expanded = await read(lower, true)
+  console.log('FXG10 expanded', theme, expanded.frame.status, geometryCounts(expanded.frame))
+  if (theme === 'light') await shot('activity-60-expanded-light')
+  await page.keyboard.press('Escape')
+  sameRoutes(data, (await read(undefined, true)).frame)
+}
+
+async function checkMembers(inspector) {
+  assert.equal(await inspector.locator('.relationship-inspector-label').innerText(), 'supports (2)')
+  const group = inspector.getByRole('group', { name: 'Individual assertions' })
+  const members = group.getByRole('button')
+  assert.deepEqual(await members.evaluateAll(items => items.map(el => el.dataset.relationshipId).sort()), ['edge-1', 'edge-2'])
+  // Select in reverse order to finish on the assertion with the reasoning
+  // and evidence exercised by the existing inspector mutation.
+  for (const [id, certainty] of [['edge-2', 'Observed'], ['edge-1', 'Possible']]) {
+    const member = group.locator('button[data-relationship-id="' + id + '"]')
+    assert.ok((await member.innerText()).includes('supports · ' + certainty))
+    await member.click()
+    assert.equal(await member.getAttribute('aria-pressed'), 'true')
+    assert.equal(await group.locator('[aria-pressed="true"]').count(), 1)
+    const text = await inspector.innerText()
+    assert.ok(text.includes(id + ' · ' + certainty), 'wrong assertion selected')
+    assert.equal(text.includes('Shared session interval'), certainty === 'Possible', 'wrong member reasoning')
+    await inspector.getByText(/Open evidence/).first().waitFor()
+  }
+}
+
+let caught = 0, bundleCaught = 0, geometryCaught = 0, activityCaught = 0, smallCaught = 0
 async function exercise(theme, view, doc, groupWord) {
   const host = view === 'hosts', mid = doc.nodes.length === 60
   const findings = doc.nodes.filter(n => n.kind === 'finding')
@@ -615,6 +866,13 @@ async function exercise(theme, view, doc, groupWord) {
     await page.getByRole('button', { name: { trail: 'Evidence trail', activity: 'Activity', hosts: 'Hosts' }[view], exact: true }).click()
     await focus.waitFor()
     await settle()
+    if (baseline) {
+      const data = await page.evaluate(() => window.frame)
+      assert.ok(data.arrows.length && data.lines.length && data.captions.length, 'empty baseline')
+      console.log('FXG10_BASELINE', JSON.stringify({ theme, view, nodes: doc.nodes.length,
+        lines: data.arrows.length, ...geometryCounts(data) }))
+      return
+    }
     if (doc === markerCase) {
       const data = await page.evaluate(canvasGeometry)
       const details = checkCanvas(data, doc, view, true)
@@ -624,7 +882,7 @@ async function exercise(theme, view, doc, groupWord) {
       await settle()
       const hidden = await page.evaluate(canvasGeometry)
       checkCanvas(hidden, doc, view, false)
-      assert.deepEqual(hidden.lines, data.lines, 'turning labels off lost a marked route')
+      sameRoutes(data, hidden)
       console.log(theme, 'long caption marker hover, focus, name, status and toggle passed')
       return
     }
@@ -647,26 +905,26 @@ async function exercise(theme, view, doc, groupWord) {
           const data = await page.evaluate(canvasGeometry)
           const details = checkCanvas(data, doc, view, on)
           if (on) {
-            console.log(view, 'numbered markers', data.markers.length)
+            console.log('FXG10', JSON.stringify({ theme, view, nodes: doc.nodes.length, lines: data.lines.length, ...geometryCounts(data) }))
             await checkMarkers(page, data, details, focus, button)
-          }
-          if (view === 'activity' && on) {
             // Hold the camera and focus fixed. Every unlabelled path must
             // have an identical labelled counterpart when L is pressed.
             await button.click()
             await settle()
             const hidden = await page.evaluate(canvasGeometry)
             checkCanvas(hidden, doc, view, false)
-            assert.deepEqual(hidden.lines, data.lines, 'toggle changed routes')
-            assert.deepEqual(hidden.names, data.names, 'toggle changed accessible names')
+            sameRoutes(data, hidden)
             await page.keyboard.press('l')
             await settle()
             assert.equal(await button.getAttribute('aria-pressed'), 'true')
             const restored = await page.evaluate(canvasGeometry)
-            assert.deepEqual(restored.lines, data.lines, 'unstable routes')
+            sameRoutes(data, restored)
             assert.deepEqual(restored.captions, data.captions, 'unstable captions')
-            if (mutateGeometry) mutateActivity(data, doc, details)
-          } else if (view === 'activity') {
+            if (view === 'activity' && mid) await checkFolds(page, doc, data, theme, shot)
+            if (view === 'activity' && !mid && theme === 'light') mutateSmall(data, doc, details)
+            if (mutateGeometry && view === 'activity') mutateActivity(data, doc, details)
+            if (mutateGeometry && view === 'trail') mutateComb(data, doc)
+          } else {
             for (const [i, path] of data.lines.entries()) {
               const tip = path.at(-1), tail = path.at(-2).x - tip.x
               // Crowded lanes can turn less than 14px from the arrow.
@@ -680,8 +938,7 @@ async function exercise(theme, view, doc, groupWord) {
         }
       }
       if (view === 'trail') {
-        assert.equal(row.names.filter(n => n.includes('Session-01.evtx supports Session signal 10')).length, 2)
-        if (!mid && on) assert.ok(row.words.includes('supports'), 'no full supports caption')
+        assert.ok(row.names.includes(countedSupport), 'missing counted supports')
       } else if (mid && !host) {
         assert.ok(row.names.includes('Service 02 logged on to Host 02 · Inferred'), 'reverse direction and certainty')
         assert.ok(row.names.includes('sync-02.exe wrote report-02.csv · Inferred'), 'forward direction and certainty')
@@ -699,7 +956,7 @@ async function exercise(theme, view, doc, groupWord) {
       } else await page.locator('.host-row').first().hover()
       await settle()
       verify(await page.evaluate(sample), on)
-      if (view === 'activity' && !on) await page.mouse.move(1, 1)
+      if (!host && !on) await page.mouse.move(1, 1)
       await focus.press(']')
       if (host) {
         // The relationship list receives keyboard focus below both SVGs.
@@ -781,7 +1038,8 @@ async function exercise(theme, view, doc, groupWord) {
     checkPossible(values)
     if (!host) {
       assert.deepEqual(values.slice(0, 2), view === 'trail' ? ['Session-01.evtx', 'Session signal 10'] : ['Account 03', 'Host 01'])
-      assert.match(content, /Shared session interval/)
+      if (view === 'trail') await checkMembers(inspector)
+      else assert.match(content, /Shared session interval/)
     }
     assert.match(content, host ? /shares account/ : view === 'trail' ? /supports/ : /logged on to/)
     assert.match(content, host ? /Host 01/ : /From/i)
@@ -800,6 +1058,23 @@ async function exercise(theme, view, doc, groupWord) {
       assert.equal(await button.getAttribute('aria-pressed'), 'true')
       verify(await page.evaluate(sample), true)
     }
+    if (mid && view === 'activity') {
+      await inspector.getByRole('button', { name: 'Close relationship inspector' }).click()
+      await inspector.waitFor({ state: 'detached' })
+      await button.focus()
+      await settle()
+      const folded = 'Session signal 10 involves Task 04 · Observed'
+      const index = after.names.indexOf(folded)
+      assert.ok(index >= 0, 'missing folded relationship')
+      await focus.press(']')
+      for (let i = 0; i < index; i++) await page.keyboard.press(']')
+      await checkHint(page, { word: 'involves', certainty: 'Observed' })
+      await page.keyboard.press('Enter')
+      await inspector.waitFor()
+      assert.deepEqual(await inspector.locator('dd').allTextContents(), ['Session signal 10', 'Task 04', 'Observed'])
+      assert.equal(await inspector.locator('.relationship-inspector-label').innerText(), 'involves')
+      await inspector.getByText(/Open evidence/).first().waitFor()
+    }
     deny = true
     await page.evaluate(() => window.invalidate())
     await page.getByText(/Viewing the graph requires/).waitFor()
@@ -814,12 +1089,15 @@ async function checkFrames(page, on) {
     return seen
   })
   assert.ok(frames.length, 'no redraw')
-  for (const frame of frames) assert.equal(frame.captions.length, on ? frame.lines.length : 0, 'caption mismatch during motion')
+  for (const frame of frames) {
+    assert.equal(frame.arrows.length, frame.lines.length, 'arrow mismatch during motion')
+    assert.equal(frame.captions.length, on ? frame.lines.length : 0, 'caption mismatch during motion')
+  }
   assert.equal(new Set(frames.map(f => f.time)).size, frames.length, 'multiple redraws in one animation frame')
 }
 
-// Start with ] already pressed. Check both wrap directions as well as
-// relationships that lost a caption collision and are absent from the canvas.
+// Start with ] already pressed. Include folded relationships in both the
+// accessible order and the keyboard traversal, including wrap in each direction.
 async function traverse(page, host, names, activity) {
   if (host) await page.locator('.inspect-link:focus').waitFor()
   const expected = host ? await page.locator('.hosts-link-list li').allTextContents() : names
@@ -974,7 +1252,7 @@ async function bundles(page, theme, doc, findings, word, grow, shot) {
 // checks both sizes, both themes and the complete mutation totals.
 const only = process.env.FXM4_GRAPH_CASE
 assert.ok(!only || ['8', '60', '500', '5000'].includes(only), 'unknown FXM4_GRAPH_CASE')
-try {
+async function matrix() {
   for (const doc of [projection, sessions()]) {
     if (only && only !== String(doc.nodes.length)) continue
     for (const theme of ['light','dark']) {
@@ -986,12 +1264,14 @@ try {
     for (const theme of ['light','dark']) await exercise(theme, 'activity', markerCase)
     assert.equal(caught, 4)
     console.log('Relationship mutations caught ' + caught + '/4')
+    assert.equal(smallCaught, 2)
+    console.log('Small Activity mutations caught ' + smallCaught + '/2')
   }
   if (!only || only === '60') {
-    assert.equal(activityCaught, 9)
-    console.log('Activity mutations caught ' + activityCaught + '/9')
-    assert.equal(geometryCaught, 10)
-    console.log('Geometry mutations caught ' + geometryCaught + '/10')
+    assert.equal(activityCaught, 11)
+    console.log('Activity mutations caught ' + activityCaught + '/11')
+    assert.equal(geometryCaught, 14)
+    console.log('Geometry mutations caught ' + geometryCaught + '/14')
   }
   if (!only || only === '500') {
     for (const theme of ['light','dark']) await exercise(theme, 'trail', dense(500, false), 'records')
@@ -999,6 +1279,17 @@ try {
     console.log('Bundle mutations caught ' + bundleCaught + '/3')
   }
   if (!only || only === '5000') await exercise('light', 'trail', dense(4993, true), 'supports')
+}
+
+try {
+  if (baseline) {
+    const sixty = sessions()
+    for (const theme of ['light', 'dark']) {
+      await exercise(theme, 'activity', projection)
+      await exercise(theme, 'activity', sixty)
+      await exercise(theme, 'trail', sixty)
+    }
+  } else await matrix()
   assert.deepEqual(off, [])
   assert.deepEqual(errors, [])
   console.log('Off-origin requests 0')

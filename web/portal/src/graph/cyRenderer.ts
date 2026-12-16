@@ -15,6 +15,7 @@ export interface Dot {
 
 interface Line {
   path: P[];
+  trunk?: P[][];
   color: string;
   pattern: string;
   width: number;
@@ -22,19 +23,35 @@ interface Line {
 
 // Cytoscape's straight edges and automatic endpoint clipping don't follow
 // the card gutters. Paint each admitted path once, on the caption canvas.
-function paintLines(ctx: CanvasRenderingContext2D, lines: Line[], ratio: number) {
+export function paintLines(ctx: CanvasRenderingContext2D, lines: Line[], ratio: number) {
   ctx.save();
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.lineJoin = "round";
-  for (const { path, color, pattern, width } of lines) {
+  function stroke(paths: P[][], { color, pattern, width }: Line) {
     ctx.strokeStyle = ctx.fillStyle = color;
     ctx.lineWidth = width;
     ctx.lineCap = pattern === "dotted" ? "round" : "butt";
     ctx.setLineDash(pattern === "dotted" ? [1, 4] : pattern === "dashed" ? [6, 4] : []);
     ctx.beginPath();
-    ctx.moveTo(path[0].x, path[0].y);
-    for (const p of path.slice(1)) ctx.lineTo(p.x, p.y);
+    for (const path of paths) {
+      ctx.moveTo(path[0].x, path[0].y);
+      for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y);
+    }
     ctx.stroke();
+  }
+  // Use the weakest certainty on a common run. Each arrow and its branch
+  // still use that assertion's own pattern, colour and hover emphasis.
+  const trunks = new Map<P[][], Line>();
+  const rank = (line: Line) => line.pattern === "dotted" ? 2 : line.pattern === "dashed" ? 1 : 0;
+  for (const line of lines) {
+    if (!line.trunk) continue;
+    const previous = trunks.get(line.trunk);
+    if (!previous || rank(line) > rank(previous)) trunks.set(line.trunk, line);
+  }
+  for (const [paths, style] of trunks) stroke(paths, style);
+  for (const line of lines) {
+    const { path, trunk } = line;
+    stroke([trunk ? path.slice(-2) : path], line);
     const { x, y } = path[path.length - 1];
     const base = x + (path[path.length - 2].x < x ? -ARROW : ARROW);
     ctx.beginPath();

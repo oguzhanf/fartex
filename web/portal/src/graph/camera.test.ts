@@ -10,6 +10,7 @@ import {
   createButtonZoom,
   defaultView,
   fitView,
+  openSmallTrail,
   spreadActivityRows,
   horizontalScale,
   panBy,
@@ -55,6 +56,28 @@ describe("visibleRect", () => {
   });
 });
 
+describe("counted Trail openings", () => {
+  const stage = { w: 1224, h: 465 };
+  const bounds = { x0: 0, x1: 3 * COL_W + CARD_W, y0: -CARD_H / 2, y1: 8 * ROW_H + CARD_H / 2 };
+  it("fits all nine findings without raising the row pitch for a counted caption", () => {
+    const v = openSmallTrail(bounds, stage, null, true);
+    expect(v).toEqual(openSmallTrail(bounds, stage, null, false));
+    near(v.s * ROW_H, 405 * ROW_H / (8 * ROW_H + CARD_H));
+    const last = worldToScreen(v, stage, { x: 3 * COL_W + CARD_W / 2, y: 8 * ROW_H });
+    expect(last.y + 13).toBeLessThan(stage.h);
+    expect(horizontalScale(v) * COL_W).toBeGreaterThanOrEqual(300);
+    const step = createButtonZoom();
+    expect(step(step(v, stage, "in"), stage, "out")).toEqual(v);
+  });
+  it("retains compact caption room in the single-finding case", () => {
+    const short = { ...bounds, y1: CARD_H / 2 };
+    const v = openSmallTrail(short, stage, null, true);
+    near(v.s, 0.9);
+    const step = createButtonZoom();
+    expect(step(step(v, stage, "in"), stage, "out")).toEqual(v);
+  });
+});
+
 describe("zoomAt", () => {
   it("undoes a capped button zoom exactly without changing other zoom gestures", () => {
     const step = createButtonZoom();
@@ -71,14 +94,14 @@ describe("zoomAt", () => {
     near(ordinary.cy, moved.cy);
     near(step({ ...start, s: 0.5 }, size, "in").s, 0.7);
   });
-  it("uses spare stage height for dense Activity without losing the outer columns or the zoom anchor", () => {
+  it("reserves the upper routing channel while fitting ten Activity rows including the staggered file", () => {
     const bounds = { x0: 0, x1: COL_W * 5 + CARD_W, y0: -26, y1: ROW_H * 9.5 + 26 };
     const size = { w: 1224, h: 577 };
     const v = spreadActivityRows({ cx: bounds.x1 / 2, cy: ROW_H * 4.75, s: 205 / COL_W }, bounds, size);
-    near(v.s * ROW_H, 52);
+    expect(v.s * ROW_H).toBeGreaterThanOrEqual(42);
     near(horizontalScale(v) * COL_W, 205);
     const anchor = worldToScreen(v, size, { x: CARD_W / 2, y: 0 });
-    expect(anchor.y - 13).toBeGreaterThanOrEqual(34);
+    near(anchor.y, 151);
     expect(worldToScreen(v, size, { x: 0, y: 9.5 * ROW_H }).y + 13).toBeLessThan(size.h);
     const z = zoomAt(v, size, 1.3, anchor);
     near(horizontalScale(z), z.s);

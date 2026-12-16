@@ -37,11 +37,31 @@ export function touchesRoute(path: readonly P[], point: P) {
   return nearestRoute([{ id: "", path }], point) !== null;
 }
 
-export interface Pair { id: string; path: P[]; box: LabelBox; caption: string | null; marker?: number }
+export interface Branch {
+  id: string;
+  source: LabelBox;
+  target: LabelBox;
+  w: number;
+  priority: number;
+  label: string;
+  /** Distance in world columns, independent of camera scale and hidden cards. */
+  span?: number;
+}
+
+export interface Pair {
+  id: string;
+  /** Full directed path for hit testing, including the shared portion. */
+  path: P[];
+  box: LabelBox;
+  caption: string | null;
+  marker?: number;
+  /** One connector and rail shared by reference. Only the final leg is unique. */
+  trunk?: P[][];
+}
 
 // Crossing a line is fine. Sharing even part of it makes its direction
 // and certainty ambiguous. Test spans, not just coincident bends.
-function sharesLane(a: P, b: P, pairs: Pair[], spacing: number) {
+export function sharesLane(a: P, b: P, pairs: Pair[], spacing: number) {
   const axis = a.x === b.x ? "x" : "y", span = axis === "x" ? "y" : "x";
   return pairs.some(({ path }) => path.some((d, i) => {
     const c = path[i - 1];

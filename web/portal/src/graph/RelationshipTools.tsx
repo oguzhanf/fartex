@@ -15,6 +15,7 @@ export interface RelationshipDetail {
   undirected?: boolean;
   via?: string;
   presentation?: import("./assertionPresentation").RelationshipPresentation;
+  members?: readonly Pick<import("./model").GEdge, "id" | "label" | "presentation">[];
 }
 
 export interface RelationshipControls {
@@ -57,7 +58,9 @@ export function RelationshipToggle({ labelsOn, toggleLabels }: Pick<Relationship
 }
 
 export function RelationshipInspector({ detail, onClose, onEvidence }: { detail: RelationshipDetail; onClose: () => void; onEvidence?: (id: string) => void }) {
-  const p = detail.presentation;
+  const [memberId, setMemberId] = useState<string>();
+  const selected = detail.members?.find(m => m.id === memberId);
+  const p = selected?.presentation ?? detail.presentation;
   return (
     <aside className="insp-body" aria-label="Relationship inspector">
       <div className="relationship-inspector-head">
@@ -69,8 +72,18 @@ export function RelationshipInspector({ detail, onClose, onEvidence }: { detail:
         <dt>{detail.undirected ? "Host" : "From"}</dt><dd>{detail.source}</dd>
         <dt>{detail.undirected ? "Host" : "To"}</dt><dd>{detail.target}</dd>
         {detail.via && <><dt>Shared in the logs</dt><dd>{detail.via}</dd></>}
-        {p && <><dt>Certainty</dt><dd>{p.certaintyText}</dd></>}
+        {detail.presentation && <><dt>Certainty</dt><dd>{detail.presentation.certaintyText}</dd></>}
       </dl>
+      {detail.members && <div className="relationship-members" role="group" aria-label="Individual assertions">
+        {detail.members.map((member, i) => (
+          <button type="button" key={member.id} className="btn small relationship-member"
+            data-relationship-id={member.id} aria-pressed={selected === member}
+            onClick={() => setMemberId(member.id)}>
+            {i + 1}. {member.label} · {member.presentation?.certaintyText}
+          </button>
+        ))}
+      </div>}
+      {selected && <p><Safe text={selected.id} /> · {p?.certaintyText}</p>}
       {p?.reason && <p><Safe text={[p.reason.ruleId, p.reason.version, p.reason.explanation].filter(Boolean).join(" · ")} /></p>}
       {p?.evidence.map((link, i) => link.evidenceId && onEvidence
         ? <button key={i} className="linkish" onClick={() => onEvidence(link.evidenceId!)}>Open evidence · <Safe text={link.evidenceId} /></button>

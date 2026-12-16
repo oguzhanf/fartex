@@ -207,26 +207,6 @@ it.each([38, 52])("keeps every dense Activity relationship across staggered file
   expect(conflicts).toEqual([]);
 });
 
-it("separates fan segments in both directions and keeps the same-row branch straight", () => {
-  for (const reverse of [false, true]) {
-    const source = card(reverse ? 850 : 590, 60, 168, 26);
-    const targets = Array.from({ length: 9 }, (_, i) => card(reverse ? 590 : 850, 60 + 46 * i, 168, 26));
-    const edges = targets.map((target, i) => ({ id: String(i), source, target, label: "supports", w: 55, priority: 0 }));
-    const boxes = [source, ...targets];
-    const pairs = routePairs(edges, size, boxes, true);
-    expect(pairs).toHaveLength(9);
-    expect(routePairs(edges.reverse(), size, boxes, true)).toEqual(pairs);
-    expect(pairs.find(p => p.id === "0")?.path).toHaveLength(2);
-    expect(new Set(pairs.map(p => p.path[0].y)).size).toBe(9);
-    expect(new Set(pairs.filter(p => p.path.length > 2).map(p => p.path[1].x)).size).toBe(8);
-    for (const { path, id } of pairs) {
-      expect(path.at(-1)?.y).toBe(60 + 46 * Number(id));
-      expect(path[0].y).toBeGreaterThan(source.y0);
-      expect(path[0].y).toBeLessThan(source.y1);
-    }
-  }
-});
-
 it("allocates separate crossings around blocked rows and never paints an uncaptionable route", () => {
   const source = card(20, 70), evidence = card(630, 70);
   const targets = Array.from({ length: 5 }, (_, i) => card(945, 70 + i * 56));

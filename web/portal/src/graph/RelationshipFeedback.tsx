@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import { Safe } from "../ui";
 import type { P } from "./camera";
 
-export function lineStatus(lines: number, markers: number) {
-  const count = lines + (lines === 1 ? " line visible" : " lines visible");
+export function lineStatus(lines: number, markers: number, folded = 0) {
+  const count = lines + (lines === 1 ? " line visible" : " lines visible") + (folded ? " · " + folded + " folded" : "");
   return markers ? count + " · " + markers + (markers === 1 ? " caption on hover" : " captions on hover") : count;
 }
 

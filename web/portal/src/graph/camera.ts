@@ -70,12 +70,15 @@ export function horizontalScale(v: View) {
   return Math.max(v.s, Math.min(LOD.cardsLeaveScale, v.s * (v.spread ?? 1)));
 }
 
-/** Keep the fitted columns and use spare height for separate relationship lanes. */
+/** Leave a channel above Activity for links that skip columns. Fit centres,
+ * including half-row file offsets, since compact cards stay 26 CSS pixels high. */
 export function spreadActivityRows(v: View, bounds: Rect, size: Size): View {
-  const header = 36;
-  const s = Math.min(ACTIVITY_ROW_SCALE, (size.h - header) / (bounds.y1 - bounds.y0));
-  if (s <= v.s) return v;
-  return { ...v, s, spread: horizontalScale(v) / s, cy: (bounds.y0 + bounds.y1) / 2 - header / (2 * s) };
+  const height = bounds.y1 - bounds.y0 - CARD_H;
+  const top = Math.max(72, Math.min(151, size.h - 15 - height * (43 / ROW_H)));
+  const s = Math.min(44 / ROW_H, (size.h - top - 15) / Math.max(ROW_H, height));
+  if (s < LOD.compactEnterScale) return v;
+  const first = Math.max(top, (size.h + 34 - height * s) / 2);
+  return { ...v, s, spread: horizontalScale(v) / s, cy: bounds.y0 + CARD_H / 2 + (size.h / 2 - first) / s };
 }
 
 export function worldToScreen(v: View, size: Size, p: P): P {
@@ -160,6 +163,21 @@ export function fitView(bounds: Rect, size: Size, pad: Pad, maxScale = 1): View 
  */
 export function defaultView(bounds: Rect, size: Size, pad: Pad): View {
   return fitView(bounds, size, pad);
+}
+
+/** Counted captions need horizontal space. When height limits the Trail,
+ * keep its normal vertical fit and widen only the gaps between columns. */
+export function openSmallTrail(bounds: Rect, size: Size, selected: P | null, counted: boolean): View {
+  const tall = (bounds.y1 - bounds.y0) * LOD.cardsEnterScale > size.h - PAD.top - PAD.bottom;
+  const pad = { ...PAD, x: 16, left: 16 };
+  const options = { bounds, size, selected, pad, cardable: true, anchor: "right" as const };
+  if (tall) {
+    const v = openingView({ ...options, floor: 0.75 });
+    const spread = Math.max(1, (size.w - 2 * pad.x) / ((bounds.x1 - bounds.x0) * v.s));
+    return { ...v, spread };
+  }
+  return counted ? openingView({ ...options, floor: 0.9, maxScale: 0.9 })
+    : openingView({ ...options, floor: LOD.cardsEnterScale });
 }
 
 /**

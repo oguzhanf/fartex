@@ -2,6 +2,7 @@ import { createRenderer, type Dot } from "./cyRenderer";
 import { bundleGraph, openingCards } from "./bundles";
 import { nearestRoute, type Pair } from "./gutter";
 import { routePairs } from "./liveGraph";
+import { foldActivityLinks, foldControlBox } from "./relationshipFolding";
 import { BundleDrawer } from "./BundleDrawer";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from "react";
 import { useCommand } from "../commands";
@@ -28,6 +29,7 @@ import {
   autoView,
   avoidShift,
   openingView,
+  openSmallTrail,
   safeRect,
   PAD,
   type P,
@@ -61,7 +63,7 @@ import { readTheme, type GraphTheme } from "./theme";
 
 export interface GraphViewProps extends RelationshipControls {
   model: GraphModel;
-  denseActivity?: boolean;
+  projectionNodeCount?: number;
   slots: ReadonlyMap<string, Slot>;
   /** The selected node's id. */
   selectedId: string | null;
@@ -155,7 +157,6 @@ const OPEN_FLOOR = LOD.compactEnterScale * 1.01;
  * Prefer full cards for a small trail when the rows fit at that scale.
  */
 export const OPEN_FULL_MAX = 40;
-const OPEN_FULL = LOD.cardsEnterScale;
 
 // Both the DOM layer and the router reserve the same caption lane.
 function compactWidth(v: View, activity: boolean) {
@@ -178,6 +179,12 @@ interface ViewState {
   timeDimEdges: ReadonlySet<string> | null;
   filters: Filters;
   fresh: ReadonlySet<string>;
+}
+
+interface FoldControl extends P {
+  source: string;
+  label: string;
+  width: number;
 }
 
 const mixCache = new Map<string, string>();
@@ -315,6 +322,8 @@ export default function GraphView(p: GraphViewProps) {
   const gridEl = useRef<HTMLDivElement>(null);
   const labelsEl = useRef<HTMLCanvasElement>(null);
   const [pairCount, setPairCount] = useState(0);
+  const [expandedSource, setExpandedSource] = useState<string | null>(null);
+  const [folds, setFolds] = useState<{ count: number; controls: FoldControl[] }>({ count: 0, controls: [] });
   const [markers, setMarkers] = useState<ReadonlyMap<string, number>>(new Map());
   const [tipPoint, setTipPoint] = useState<P>();
   const [moreBelow, setMoreBelow] = useState(false);
@@ -438,8 +447,8 @@ export default function GraphView(p: GraphViewProps) {
     return <span key={e.id} role="listitem" data-marker={marker} aria-label={showText(name, 4096)}
       aria-description={showText(marker ? `Marker ${marker}` : "") || undefined}>{e.label}</span>;
   }), [model, geo, edgeIndex, shown, markers]);
-  const relationships = useRef({ edgeIndex, edgeFocus, props: p, ownerByEdge });
-  relationships.current = { edgeIndex, edgeFocus, props: p, ownerByEdge };
+  const relationships = useRef({ edgeIndex, edgeFocus, props: p, ownerByEdge, slots, expandedSource });
+  relationships.current = { edgeIndex, edgeFocus, props: p, ownerByEdge, slots, expandedSource };
   const describeEdge = (id: string) => {
     const g = live.current.geo;
     const index = relationships.current.edgeIndex.get(id);
@@ -503,6 +512,7 @@ export default function GraphView(p: GraphViewProps) {
     const since = new Map<string, number>();
     let fitted = false;
     let lastPairCount = 0;
+    let foldKey = "";
     let lastS = Number.NaN;
     let stageRect = st.getBoundingClientRect();
     const dpr = () => Math.min(2, window.devicePixelRatio || 1);
@@ -578,7 +588,7 @@ export default function GraphView(p: GraphViewProps) {
         names.set(c.id, text);
         c.w = measureText(text);
       }
-      const { edgeFocus, props } = relationships.current;
+      const { edgeFocus, props, slots, expandedSource } = relationships.current;
       const active = hoverEdge.current?.id ?? edgeFocus ?? props.selectedRelationshipId;
       const dots: Dot[] = [];
       const occupied: LabelBox[] = [{ x0: 0, y0: 0, x1: size.w, y1: 34 }];
@@ -612,21 +622,37 @@ export default function GraphView(p: GraphViewProps) {
           border: m === "shapes" ? n.ringColor ?? n.color : s.theme.canvas,
           pattern: n.ringStyle === 2 ? "dotted" : n.ringStyle === 1 ? "dashed" : "solid" });
       }
+      const { rows, foldedIds } = foldActivityLinks(indices.map(i => s.model.edges[i]), slots,
+        props.view, props.projectionNodeCount ?? 0, expandedSource);
+      const controls: FoldControl[] = [];
+      for (const [source, row] of rows) {
+        const box = cards.get(g.index.get(source)!);
+        const tab = box && foldControlBox(box, size, occupied);
+        if (!tab) continue;
+        controls.push({ source, label: row.label, x: tab.x0, y: tab.y0, width: tab.x1 - tab.x0 });
+        occupied.push(tab);
+      }
+      const key = JSON.stringify([foldedIds.size, controls]);
+      if (key !== foldKey) {
+        foldKey = key;
+        setFolds({ count: foldedIds.size, controls });
+      }
       const placed = placeLabelsAt(top, size, { max: MAX_LABELS, occupied });
       occupied.push(...placed.map(p => p.box));
       const candidates = indices.flatMap(index => {
         const e = g.edges[index];
         const a = cards.get(e.reversed ? e.dst : e.src), b = cards.get(e.reversed ? e.src : e.dst);
-        if (!a || !b || e.src === e.dst) return [];
+        if (!a || !b || e.src === e.dst || foldedIds.has(e.id)) return [];
         const w = measureText(e.label);
         const priority = relationships.current.ownerByEdge.has(e.id) ? 2 : 0;
-        return [{ id: e.id, source: a, target: b, priority, label: e.label, w }];
+        const span = Math.abs(g.pts[e.src].x - g.pts[e.dst].x) / COL_W;
+        return [{ id: e.id, source: a, target: b, priority, label: e.label, w, span }];
       });
       // Cache just the latest geometry for this mounted case. Hover, bracket
       // focus, certainty colours and the label toggle only change the paint.
-      const nextKey = JSON.stringify([size, occupied, candidates]);
+      const nextKey = JSON.stringify([props.view, size, occupied, candidates]);
       if (routeKey !== nextKey) {
-        hits = routePairs(candidates, size, occupied, true);
+        hits = routePairs(candidates, size, occupied, true, props.view);
         routeKey = nextKey;
       }
       const pairs = hits;
@@ -650,12 +676,12 @@ export default function GraphView(p: GraphViewProps) {
         lastTip = point;
         setTipPoint(point);
       }
-      const lines = pairs.map(({ id, path }) => {
+      const lines = pairs.map(({ id, path, trunk }) => {
         const i = relationships.current.edgeIndex.get(id)!;
         const e = g.edges[i];
         const style = reduceEdge({ src: g.ids[e.src], dst: g.ids[e.dst], eid: e.id, label: e.label }, s);
         const pattern = s.model.edges[i].presentation?.style ?? "solid";
-        return { path, ...relationshipStroke(pattern, style, s.theme.text, active === id ? s.theme.accent : undefined) };
+        return { path, trunk, ...relationshipStroke(pattern, style, s.theme.text, active === id ? s.theme.accent : undefined) };
       });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       renderer.paint(ctx, dots, lines, f);
@@ -885,26 +911,27 @@ export default function GraphView(p: GraphViewProps) {
       const trail = !live.current.model.activity;
       // Adjacent counted fans need a wider caption lane than full cards
       // leave. Compact cards also let a tall fan open with more rows visible.
-      const adjacentGroup = trail && g.edges.some(e => relationships.current.ownerByEdge.has(e.id) &&
+      const adjacentGroup = trail && g.edges.some(e => (relationships.current.ownerByEdge.has(e.id) || / \(\d+\)$/.test(e.label)) &&
         Math.abs(g.pts[e.src].x - g.pts[e.dst].x) <= COL_W);
-      const tall = (b.y1 - b.y0) * OPEN_FULL > size.h - PAD.top - PAD.bottom;
-      const small = trail && count <= OPEN_FULL_MAX;
+      const selected = i === undefined ? null : { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y };
+      if (trail && cardable && count <= OPEN_FULL_MAX) return openSmallTrail(b, size, selected, adjacentGroup);
       const v = openingView({
         bounds: b,
         size,
         pad: trail ? { ...PAD, x: 16, left: 16 } : PAD,
-        floor: small ? adjacentGroup ? 0.9 : tall ? 0.75 : OPEN_FULL : OPEN_FLOOR,
+        floor: OPEN_FLOOR,
         maxScale: adjacentGroup ? 0.9 : undefined,
         // The findings are the last column, and what is read first: a small graph that has to be panned starts at them.
         anchor: live.current.model.activity || count <= OPEN_FULL_MAX ? "right" : "left",
         cardable,
-        selected: i === undefined ? null : { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y },
+        selected,
       });
-      if (small && tall) v.spread = Math.max(1, (size.w - 32) / ((b.x1 - b.x0) * v.s));
       // Fitting a tall Activity column must not squeeze out the caption
       // gutter when the canvas has room for the full compact-card pitch.
-      if (!trail && cardable) v.spread = Math.max(1, Math.min(205 / COL_W, (size.w - 32) / (b.x1 - b.x0)) / v.s);
-      if (cardable && relationships.current.props.denseActivity) return spreadActivityRows(v, b, size);
+      if (!trail && cardable) {
+        v.spread = Math.max(1, Math.min(205 / COL_W, (size.w - 32) / (b.x1 - b.x0)) / v.s);
+        return spreadActivityRows(v, b, size);
+      }
       return v;
     };
     const contentChanged = () => {
@@ -1201,9 +1228,10 @@ export default function GraphView(p: GraphViewProps) {
   // Selection, filters, search and fresh markers change what is drawn, not where.
   useEffect(() => {
     ctl.current?.wake();
-  }, [selectedId, related, relatedEdges, timeDim, matches, query, filters, fresh, mask, hovered, theme, p.labelsOn, p.selectedRelationshipId, edgeFocus, geo]);
+  }, [selectedId, related, relatedEdges, timeDim, matches, query, filters, fresh, mask, hovered, theme, p.labelsOn, p.selectedRelationshipId, edgeFocus, geo, expandedSource, p.projectionNodeCount]);
   useEffect(() => {
     setEdgeFocus(null);
+    setExpandedSource(null);
   }, [filters, p.view]);
   useEffect(() => {
     // A list refresh can rebuild the geometry between a bracket and Enter.
@@ -1333,7 +1361,8 @@ export default function GraphView(p: GraphViewProps) {
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
-    if (t.closest(".graph-ui, .legend")) return;
+    if (t.closest(".graph-ui, .legend") && !(t.closest(".relationship-fold") &&
+      (e.key === "[" || e.key === "]" || (e.key === "Enter" && edgeFocus !== null)))) return;
     const keys: Record<string, Dir> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
     if (e.key === "[" || e.key === "]" || (e.key === "Enter" && edgeFocus !== null)) {
       e.preventDefault();
@@ -1598,6 +1627,30 @@ export default function GraphView(p: GraphViewProps) {
           dimNodes={range && timeDim ? timeDim.nodes : null}
           view={activity ? "activity" : "trail"}
         />
+        {folds.controls.map(({ source, label, x, y, width }) => {
+          const node = model.byId.get(source);
+          if (!node || !activity) return null;
+          const open = expandedSource === source;
+          const text = open ? label.replace("+", "−") : label;
+          const name = `${open ? "Collapse" : "Expand"} ${text} · ${node.raw}`;
+          return <button key={source} type="button" className="graph-ui relationship-fold" data-source={source}
+            aria-expanded={open} aria-label={showText(name)} title={showText(name)} style={{ left: x, top: y, width }}
+            onPointerDown={e => e.preventDefault()}
+            onFocus={() => { setEdgeFocus(null); setExpandedSource(source); }}
+            onClick={e => {
+              // Suppress the pointer's implicit focus above, then focus and
+              // commit one toggle using the state from before the press.
+              e.currentTarget.focus({ preventScroll: true });
+              setExpandedSource(open ? null : source);
+            }}
+            onKeyDown={e => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setExpandedSource(null);
+                setEdgeFocus(null);
+              }
+            }}>{width === 26 ? text.split(" ")[0] : text}</button>;
+        })}
         <div ref={headsEl} className="graph-heads" aria-hidden="true">
           {heads.map((h) => (
             <span key={h.col} className="graph-head" data-form="full">
@@ -1683,7 +1736,7 @@ export default function GraphView(p: GraphViewProps) {
         {model.edges.length > 0 && <span className="relationship-hint muted small" data-labels-on={p.labelsOn}>
           {preview && <strong>{preview.label} · {preview.presentation?.certaintyText ?? "Not stated"} · </strong>}
           {moreBelow && <strong>↓ More below · </strong>}
-          {lineStatus(pairCount, markers.size)} · Labels {p.labelsOn ? "on" : "off"} · Use [ and ] to browse relationships.
+          {lineStatus(pairCount, markers.size, folds.count)} · Labels {p.labelsOn ? "on" : "off"} · Use [ and ] to browse relationships.
         </span>}
         {theme && <Minimap geo={geo} model={model} theme={theme} shown={shown} narrow={narrow} footprint={footprint} register={registerMinimap} onMove={onMinimap} />}
       </div>

@@ -1,11 +1,13 @@
 import type { GraphDoc } from "../api";
 import type { GraphProjection } from "../graphApi";
+import { activityRoutes } from "./activityRoutes";
 import { presentAssertion } from "./assertionPresentation";
 import type { P, Size } from "./camera";
-import { alternatePaths, ARROW, crossesBox, fallbackPath, routeRelationship, type Pair } from "./gutter";
+import { alternatePaths, ARROW, crossesBox, fallbackPath, routeRelationship, sharesLane, type Branch, type Pair } from "./gutter";
 import { labelBox, placeLabelsAt, type LabelBox } from "./labels";
 import { activityColumn, type GraphModel } from "./model";
 import { placeStableNodes, type SlotMap } from "./stableLayout";
+import { trailFans } from "./trailRoutes";
 
 export function adaptProjection(graph: GraphProjection): GraphDoc {
   return {
@@ -80,8 +82,6 @@ export function admitPairs(candidates: Candidate[], size: { w: number; h: number
   return pairs;
 }
 
-interface Branch { id: string; source: LabelBox; target: LabelBox; w: number; priority: number; label: string }
-
 const MARKER_HEIGHT = 13;
 
 const overlaps = (a: LabelBox, b: LabelBox) => a.x0 < b.x1 + 2 && b.x0 < a.x1 + 2 &&
@@ -108,20 +108,68 @@ function along(path: P[], w: number, h: number, size: Size, occupied: LabelBox[]
   }
 }
 
-/** The first pass reserves the preferred target captions and straight
- * routes. A missed placement enters the alternate lane search, never a
- * visibility filter. Number markers in stable assertion order. */
-export function routePairs(edges: Branch[], size: Size, occupied: LabelBox[], on: boolean) {
+function reservedRoutes(ordered: Branch[], size: Size, occupied: LabelBox[], on: boolean, view: GraphModel["view"]) {
+  const pairs: Pair[] = [];
+  let number = 0;
+  const clear = (path: P[]) => path.every((p, i) => !i || !sharesLane(path[i - 1], p, pairs, 1)) &&
+    !pairs.some(p => crossesBox(path, p.box));
+  function reserve(edge: Branch, path: P[], run: P[], obstacles: LabelBox[], trunk?: P[][]) {
+    const { id, w, label } = edge;
+    const marker = number + 1;
+    const width = Math.max(16, String(marker).length * 8);
+    const full = along(run, w + 6, 16, size, obstacles, pairs);
+    const x = (run[0].x + run[1].x) / 2, y = run[0].y;
+    const box = full ?? along(run, width, MARKER_HEIGHT, size, obstacles, pairs) ??
+      along(path, width, MARKER_HEIGHT, size, obstacles, pairs) ??
+      labelBox({ x, y, id, w: width - 6, height: MARKER_HEIGHT, r: 0, centred: true, priority: 0 });
+    pairs.push({ id, path, box, trunk, caption: on ? label : null, marker: full ? undefined : ++number });
+  }
+  if (view === "activity") {
+    const { outer, local } = activityRoutes(ordered, occupied, size);
+    // Reserve all vertical approaches before placing the first caption.
+    // A later, interleaved interval may cross an earlier horizontal run.
+    const legs = outer.flatMap(({ path }) => [1, 3].map(i => ({
+      x0: path[i].x, x1: path[i].x,
+      y0: Math.min(path[i].y, path[i + 1].y), y1: Math.max(path[i].y, path[i + 1].y),
+    })));
+    const obstacles = [...occupied, ...legs];
+    for (const { edge, path } of outer) {
+      // A shallow viewport can put neighbouring lanes inside the text
+      // height. Slide the caption outside their common horizontal extent.
+      const nearby = outer.flatMap(({ path: p }) => p !== path && Math.abs(p[2].y - path[2].y) < 10 ? [{
+        x0: Math.min(p[2].x, p[3].x), x1: Math.max(p[2].x, p[3].x), y0: p[2].y, y1: p[2].y,
+      }] : []);
+      reserve(edge, path, path.slice(2, 4), obstacles.concat(nearby));
+    }
+    for (const { edge, path } of local) {
+      if (!clear(path) || occupied.some(b => b !== edge.source && b !== edge.target && crossesBox(path, b))) continue;
+      const box = along(path, edge.w + 6, 16, size, occupied, pairs);
+      if (box) pairs.push({ id: edge.id, path, box, caption: on ? edge.label : null });
+    }
+  } else if (view === "trail") {
+    for (const fan of trailFans(ordered, occupied, size)) {
+      if (!fan.every(({ path }) => clear(path))) continue;
+      for (const { edge, path, trunk } of fan) reserve(edge, path, path.slice(-2), occupied, trunk);
+    }
+  }
+  return { pairs, number };
+}
+
+/** Reserve the view's common geometry first. Any unplaced local edge
+ * still enters the ordinary lane search, never a visibility filter. */
+export function routePairs(edges: Branch[], size: Size, occupied: LabelBox[], on: boolean, view?: GraphModel["view"]) {
   const ordered = edges.filter(e => e.label.trim()).sort((a, b) =>
     a.id.length - b.id.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const points = ordered.flatMap(e => {
-    const route = routeRelationship(e.source, e.target, occupied, e.w, size);
+  const initial = reservedRoutes(ordered, size, occupied, on, view);
+  const pairs = initial.pairs;
+  let number = initial.number;
+  const reserved = new Set(pairs.map(p => p.id));
+  const points = ordered.filter(e => !reserved.has(e.id)).flatMap(e => {
+    const route = routeRelationship(e.source, e.target, occupied, e.w, size, pairs);
     return route ? [{ ...e, ...route }] : [];
   }).sort((a, b) => a.path.length - b.path.length);
-  const placed = admitPairs(points, size, occupied, on);
+  const placed = admitPairs(points, size, occupied.concat(pairs.map(p => p.box)), on);
   placed.sort((a, b) => points[a.index].path.length - points[b.index].path.length);
-  const pairs: Pair[] = [];
-  const reserved = new Set<string>();
   for (const { index, box, caption } of placed) {
     const { source, target, id, w } = points[index];
     if (pairs.some(p => crossesBox(p.path, box))) continue;
@@ -131,7 +179,6 @@ export function routePairs(edges: Branch[], size: Size, occupied: LabelBox[], on
       reserved.add(id);
     }
   }
-  let number = 0;
   // The longest skips have the fewest free corridors. Short branches can
   // still fit beside them in one gutter.
   const span = (e: Branch) => Math.abs(e.target.x0 - e.source.x0);
@@ -169,7 +216,7 @@ export function routePairs(edges: Branch[], size: Size, occupied: LabelBox[], on
   }
   // Markers can move along their route once all the lanes are known.
   for (const pair of pairs) {
-    if (!pair.marker) continue;
+    if (!pair.marker || pair.trunk) continue;
     const others = pairs.filter(p => p !== pair);
     const w = pair.box.x1 - pair.box.x0;
     pair.box = along(pair.path, w, MARKER_HEIGHT, size, occupied, others) ??

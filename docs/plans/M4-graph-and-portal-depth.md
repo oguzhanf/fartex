@@ -483,6 +483,36 @@ The browser caught 4/4 relationship, 9/9 geometry and 3/3 bundle mutations. It r
 
 **Limits and owner review.** The search is bounded. In compressed views markers can overlap other paths and cards can obscure parts of a line. Real data, hardware rendering, assistive technology, other viewport combinations and owner screenshot review remain unverified.
 
+#### As built. Task 4 Activity folding and shared Evidence trail branches (slice 7)
+
+**Tests first.** At `29e5ce0` the folding module was missing and four routing tests failed. The browser rejected long Activity links routed inside the rows and the missing shared trunk and branches in Evidence trail.
+
+**Activity.** With at least 60 nodes in the projection, [Activity](../../web/portal/src/graph/relationshipFolding.ts) folds links that span more than one column. Same-column and adjacent links stay eligible for drawing. The count on each source names the relationship, such as **+2 involves**, or says **links** for mixed predicates. Focus or click the count to show that source’s long links. Opening another source closes the first. Click the open count again or press Escape on it to collapse. The footer separates visible lines, folded links and numbered captions. The bracket keys still reach folded relationships and Enter opens the inspector.
+
+[Routing](../../web/portal/src/graph/activityRoutes.ts) reserves lanes above the cards for long links, with longer spans placed first. Shorter links use the gaps between cards. A clear level link can run straight. Toggling labels hides captions and markers without changing which source is open.
+
+**Evidence trail.** A [shared trunk](../../web/portal/src/graph/trailRoutes.ts) connects one source to findings in the same target column when the route is clear. The renderer draws the trunk once and gives each finding its own horizontal branch, arrow and certainty style. The 60-node case has one `holds` line and nine branches. The trunk adds no relationship to that count.
+
+**Counted assertions.** Assertions with the same original source, target and predicate share one line at the weakest member certainty. Reverse directions and different predicates stay separate. The first finding’s dotted `supports (2)` line represents one Observed and one Possible assertion. Under **Individual assertions**, the [inspector](../../web/portal/src/graph/RelationshipTools.tsx) lets the analyst select either member for its own ID, certainty, evidence and any supplied reasoning.
+
+**Synthetic measurements.** The [browser fixture](../../scripts/test/m4/graph.browser.mjs) gave the same counts in light and dark themes at 1440 × 900. Each pair compares the baseline with the new default view.
+
+| View | Visible lines | Folded links | Crossings | Numbered markers |
+|---|---:|---:|---:|---:|
+| Activity, 8 nodes | 8 → 8 | 0 → 0 | 4 → 0 | 0 → 0 |
+| Activity, 60 nodes | 93 → 47 | 0 → 46 | 124 → 0 | 17 → 0 |
+| Evidence trail, 60 nodes | 11 → 10 | 0 → 0 | 45 → 0 | 0 → 0 |
+
+Expanding the lower finding’s three long `involves` links in Activity gave **50 visible lines, 43 folded links, 39 crossings and zero numbered markers**. Crossings count intersections strictly inside both segments, excluding branch junctions. Exact collinear overlaps of positive length were zero before and after, including the expanded view.
+
+**Release portal.** All 1,144 tests across 90 files, `tsc` and the production build passed. Entry JavaScript measured 189,322 bytes against the 190,000-byte limit. The lazy GraphView chunk measured 515,636 bytes against the provisional 610,000-byte limit.
+
+**M4 browser.** Across both themes, 24/24 synthetic states passed, along with focus and click checks for fold controls, long captions and inspection of both duplicate members. The browser caught 34/34 mutations (4 relationship, 2 small Activity, 11 Activity, 14 geometry and 3 bundle). It reached all 500 members in both themes and all 4,993 members of the 5,000-node fixture in light mode. There were no off-origin requests.
+
+**M3 regression.** The sealed `hostile.sh all` run passed 90/90 checks and caught 18/18 mutations. No injected scripts ran and no off-origin requests occurred.
+
+**Scope and limits.** The [folding tests](../../web/portal/src/graph/relationshipFolding.test.ts) cover the projection threshold, source switching and member identity. The [routing tests](../../web/portal/src/graph/relationshipRouting.test.ts) distinguish crossings from shared runs. In tight views a source control may show only its count or have no space to fit. A caption can still fall back to a marker. These fixture measurements do not establish behaviour at other viewport sizes, on live cases or with hardware graphics or assistive technology. Task 4 remains open.
+
 ### Task 5. Replay incident time and recorded case knowledge
 
 **Serves** DG-8, DG-17, DG-19 and DG-23. Owner 11, 12. **After 3–4. Needs browser and owner screenshot review.** M3 Tasks 1, 6 and 8 plus Task 9 **Show events, clock uncertainty and processing lag in the case**. Recorded defender-side fixtures suffice for development. Live lane in Task 10.

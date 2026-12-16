@@ -8,6 +8,7 @@ import { hostDetail, hostRelationshipId, RelationshipInspector, useRelationshipL
 import { hostTurns } from "../graph/hostsMapLayout";
 import { buildHostOverview, defaultViewFor } from "../graph/hosts";
 import { projectModel, viewSlots } from "../graph/liveGraph";
+import { groupDuplicates } from "../graph/relationshipFolding";
 import type { SlotMap } from "../graph/stableLayout";
 import { buildActivityModel } from "../graph/activityModel";
 import { FOLD_PAGE, indexActivity, revealFor, searchAll, selectActivity, type Focus } from "../graph/activityView";
@@ -174,6 +175,10 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     [kase, data.graph, collections, endpoints, view, expanded, ix, activityView],
   );
   const model = useMemo(() => data.graph ? projectModel(baseModel, data.graph) : baseModel, [baseModel, data.graph]);
+  const { drawing, membersById } = useMemo(() => {
+    const { edges, membersById } = groupDuplicates(model.edges, model.foldedInto.size ? data.graph?.edges : undefined);
+    return { drawing: membersById.size ? { ...model, edges } : model, membersById };
+  }, [model, data.graph]);
   // Resolve against the current scope every time. Never retain prior evidence
   // or reasoning when an upsert replaces an assertion or a removal hides it.
   const relationship = useMemo<RelationshipDetail | null>(() => {
@@ -183,13 +188,13 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       const name = (id: string) => overview.rows.find(row => row.id === id)?.label ?? "";
       return link ? hostDetail(link, name(link.a), name(link.b)) : null;
     }
-    const e = model.edges.find(edge => edge.id === relationshipId);
+    const e = drawing.edges.find(edge => edge.id === relationshipId);
     if (!e) return null;
     const original = data.graph.edges.find(edge => edge.id === e.id);
     const name = (id: string) => showText(data.graph?.nodes.find(n => n.id === id)?.label ?? model.byId.get(id)?.raw ?? "");
     return { id: e.id, label: e.label, source: name(original?.source ?? e.source),
-      target: name(original?.target ?? e.target), presentation: e.presentation };
-  }, [relationshipId, data.graph, workView, model, overview]);
+      target: name(original?.target ?? e.target), presentation: e.presentation, members: membersById.get(e.id) };
+  }, [relationshipId, data.graph, workView, model, overview, drawing, membersById]);
   useEffect(() => {
     if (!relationship) setRelationship(null);
   }, [relationship]);
@@ -779,7 +784,8 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   }, []);
   // Choose once on entering Activity. A stream append must not resize either
   // pane or reset the camera merely because the graph became denser.
-  const denseActivity = useMemo(() => workView === "activity" && model.edges.length > 60, [caseId, operatorId, graphEpoch, workView]);
+  const projectionNodeCount = data.graph?.nodes.length ?? 0;
+  const denseActivity = useMemo(() => workView === "activity" && projectionNodeCount >= 60, [caseId, operatorId, graphEpoch, workView]);
   const panelH = panelHeightForTab(prefs.panelHeight, mainH || 600, prefs.panelTab === "timeline" ? "investigator" : prefs.panelTab, denseActivity);
   const showInspector = sel !== null && inspOpen && !entityGone;
   const counts: Record<PanelTab, number | null> = {
@@ -867,9 +873,9 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       <Suspense fallback={<div className="graph-note quiet">Loading the graph...</div>}>
         <GraphView
           key={graphEpoch}
-          denseActivity={denseActivity}
+          projectionNodeCount={projectionNodeCount}
           {...relationshipControls}
-          model={model}
+          model={drawing}
           slots={slots}
           selectedId={selectedId}
           fresh={fresh}
