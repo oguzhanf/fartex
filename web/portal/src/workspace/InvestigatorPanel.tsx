@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { InvestigationRun } from "../api";
 import type { LiveState } from "../events";
 import { Icon } from "../Icons";
@@ -11,7 +11,12 @@ import { NowLine, Meters, NoteList, ReadingCaption, RunHeader, StepList, runLabe
 import { ReasonText } from "./ReasonText";
 import type { InvestigationsData } from "./useInvestigations";
 
+const AgentRoster = lazy(() => import("./AgentRoster"));
+
 interface Props {
+  roster: boolean;
+  toggleRoster: () => void;
+  accessEpoch: number;
   inv: InvestigationsData;
   model: ModelState;
   live: LiveState;
@@ -45,7 +50,7 @@ function RunsList({ runs, openId, onOpen, notesOf }: { runs: InvestigationRun[];
 }
 
 /** The Investigator tab of the lower panel: the run, its live steps, and the notes that the model wrote. */
-export function InvestigatorPanel({ inv, model, live, confirming, onAskStop, onConfirmStop, onKeep, onStart, onOpenInspector }: Props) {
+export function InvestigatorPanel({ inv, model, live, confirming, onAskStop, onConfirmStop, onKeep, onStart, onOpenInspector, roster, toggleRoster, accessEpoch }: Props) {
   const [view, setView] = useState<"notes" | "steps" | null>(null);
   const runs = inv.runs;
   const gate = canInvestigate(model, runs ?? [], inv.starting);
@@ -62,8 +67,19 @@ export function InvestigatorPanel({ inv, model, live, confirming, onAskStop, onC
   const notConfigured = model.kind === "ok" && !model.status.configured;
   const data = model.kind === "ok" && model.status.configured ? model.status.data_notice : null;
 
+  const switchView = <button type="button" className="btn" aria-pressed={roster} onClick={toggleRoster}>
+    {roster ? "Back to investigations" : "Agent roster"}
+  </button>;
+  if (roster) return <div className="inv">
+    <div className="inv-bar">{switchView}<strong>Agent roster</strong><span className="muted small">Fixture controls · provisional, awaiting owner</span></div>
+    {live.kind === "live" ? <Suspense fallback={<Skeleton rows={3} />}>
+      <AgentRoster key={JSON.stringify([inv.caseId, accessEpoch])} caseId={inv.caseId} stamp={inv.stamp} onChange={inv.refresh} />
+    </Suspense> : <p className="inv-empty">Roster paused until the case reconnects.</p>}
+  </div>;
+
   const bar = (
     <div className="inv-bar">
+      {switchView}
       <button type="button" className={gate.ok ? "btn primary" : "btn off"} aria-disabled={!gate.ok} onClick={onStart} title={showText(gate.ok ? "Ask the AI model to read this case and write notes (i)" : (gate.reason ?? ""))}>
         <Icon name="spark" size={14} /> {inv.starting ? "Starting..." : "Investigate"} <kbd>i</kbd>
       </button>

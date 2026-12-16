@@ -24,6 +24,8 @@ export interface RunDetailState {
 }
 
 export interface InvestigationsData {
+  caseId: string;
+  stamp: number;
   /** Newest first. Null until the first load. */
   runs: InvestigationRun[] | null;
   runsError: string | null;
@@ -182,7 +184,7 @@ export function useInvestigations(caseId: string, stamp: number, enabled = true)
   }, []);
 
   return useMemo(
-    () => ({ runs, runsError, runsFetchedAt, notes, openRunId, detail: detail && detail.run.id === openRunId ? detail : null, detailError, starting, startError, stopping, openRun: setChosen, start, stop, refresh }),
-    [runs, runsError, runsFetchedAt, notes, openRunId, detail, detailError, starting, startError, stopping, start, stop, refresh],
+    () => ({ caseId, stamp, runs, runsError, runsFetchedAt, notes, openRunId, detail: detail && detail.run.id === openRunId ? detail : null, detailError, starting, startError, stopping, openRun: setChosen, start, stop, refresh }),
+    [caseId, stamp, runs, runsError, runsFetchedAt, notes, openRunId, detail, detailError, starting, startError, stopping, start, stop, refresh],
   );
 }

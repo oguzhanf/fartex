@@ -7,6 +7,13 @@
   overflow: auto;
   background: var(--surface);
 }
+.roster { flex: 1; min-height: 0; }
+.roster .brief-split { grid-template-columns: minmax(270px, 40%) minmax(0, 1fr); }
+.roster .run-row { min-height: 48px; }
+.roster-details .brief-body { padding-top: var(--s3); }
+.roster-details h3 { margin-bottom: var(--s2); font-size: var(--fs-title); }
+.roster-details .linkish { white-space: normal; overflow-wrap: anywhere; }
+.roster-review { color: var(--tone-wait); }
 .brief-header, .brief-stage, .brief-commands, .brief-line {
   display: flex;
   align-items: center;
@@ -107,7 +114,7 @@
   resize: vertical;
 }
 @container (max-width: 760px) {
-  .brief-split {
+  .brief-split, .roster .brief-split {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(116px, 35%) minmax(180px, 1fr);
     min-height: 320px;

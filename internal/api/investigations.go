@@ -125,6 +125,10 @@ func (s *Server) getInvestigation(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	run, err := s.backend.Ledger.GetAgentRun(ctx, id)
+	if errors.Is(err, ledger.ErrNotFound) {
+		s.rosterInvestigation(w, r, id, false)
+		return
+	}
 	if err != nil {
 		writeLedgerError(w, err, "investigation")
 		return
@@ -170,6 +174,26 @@ func (s *Server) getInvestigation(w http.ResponseWriter, r *http.Request) {
 func (s *Server) stopInvestigation(w http.ResponseWriter, r *http.Request) {
 	id, ok := idParam(w, r, "investigation")
 	if !ok || !s.ledgerReady(w) {
+		return
+	}
+	legacy, err := s.backend.Ledger.GetAgentRun(r.Context(), id)
+	if errors.Is(err, ledger.ErrNotFound) {
+		s.rosterInvestigation(w, r, id, true)
+		return
+	}
+	if err != nil {
+		writeLedgerError(w, err, "investigation")
+		return
+	}
+	if r.ContentLength != 0 {
+		var cmd rosterStop
+		if !briefBody(w, r, &cmd) || cmd.CaseID != legacy.CaseID {
+			writeNotFound(w, "investigation")
+			return
+		}
+	}
+	if _, err := s.backend.Ledger.GraphAccessScope(r.Context(), legacy.CaseID, sessionFrom(r.Context()).Operator.ID); err != nil {
+		writeLedgerError(w, err, "investigation")
 		return
 	}
 	run, err := s.backend.Ledger.RequestAgentStop(r.Context(), id)

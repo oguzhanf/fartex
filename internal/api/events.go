@@ -68,6 +68,10 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		writeNotFound(w, "case")
 		return
 	}
+	if allowed, err := s.backend.Ledger.AgentRosterStreamAccess(ctx, caseID, actor); err != nil || !allowed {
+		writeNotFound(w, "case")
+		return
+	}
 	var sessionToken string
 	if cookie, err := r.Cookie(auth.CookieName); err == nil {
 		sessionToken = cookie.Value
@@ -118,7 +122,11 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if isRegistered != registered || current != access {
+		allowed, err := s.backend.Ledger.AgentRosterStreamAccess(ctx, caseID, actor)
+		if err != nil {
+			return err
+		}
+		if isRegistered != registered || current != access || !allowed {
 			_ = write("event: reach.access_changed\ndata: {}\n\n")
 			return errClientGone
 		}
@@ -135,7 +143,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, event := range events {
-				if registered {
+				if registered || strings.HasPrefix(event.Type, "agent.") {
 					if err := checkAccess(); err != nil {
 						return err
 					}
@@ -233,6 +241,34 @@ func (state *analysisStreamState) changed(current analysis.Progress, now time.Ti
 }
 
 func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {
+	switch event.Type {
+	case ledger.EventAgentRun, ledger.EventAgentStep, ledger.EventAgentNote:
+		var ref struct {
+			RunID string `json:"run_id"`
+		}
+		if json.Unmarshal(event.Payload, &ref) != nil || !ledger.ValidID(ref.RunID) {
+			return "", nil, nil
+		}
+		run, err := s.backend.Ledger.GetAgentRun(ctx, ref.RunID)
+		if errors.Is(err, ledger.ErrNotFound) {
+			// A scoped worker emits only an invalidation. Derive visibility
+			// again on replay, including the event's actual case binding.
+			row, err := s.backend.Ledger.AgentRosterRun(ctx, ref.RunID, actor)
+			if err != nil || row.CaseID != event.CaseID {
+				return "", nil, nil
+			}
+			return event.Type, []byte("{}"), nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		if run.CaseID != event.CaseID {
+			return "", nil, nil
+		}
+		if _, err := s.backend.Ledger.GraphAccessScope(ctx, event.CaseID, actor); err != nil {
+			return "", nil, nil
+		}
+	}
 	if event.Type == "brief.invalidated" || event.Type == "brief.issued" {
 		// Even historical frames are invalidations only. Never forward an
 		// issuance identifier or replay content after a membership change.

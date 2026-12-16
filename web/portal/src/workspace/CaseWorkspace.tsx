@@ -105,6 +105,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   const [confirmId, setConfirmId] = useState<string | null>(null);
   // The confirm of "Cancel this investigation".
   const [confirmStop, setConfirmStop] = useState(false);
+  const [roster, setRoster] = useState(false);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
   const [dragging, setDragging] = useState(false);
   const [mainH, setMainH] = useState(0);
@@ -398,6 +399,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   // Investigate: start a run, or say in plain words why not. The panel shows the reason and the run.
   const gate = canInvestigate(aiModel, inv.runs ?? [], inv.starting);
   const showInvestigator = useCallback(() => {
+    setRoster(false);
     if (!section) update({ panelTab: "investigator", panelCollapsed: false });
     setMaximised(false);
   }, [section, update]);
@@ -426,7 +428,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
         e.preventDefault();
         setConfirmId(c.id);
       }
-    } else if (e.key === "x" && !confirmId && openActiveRun && (sel?.kind === "run" || prefs.panelTab === "investigator") && !section) {
+    } else if (e.key === "x" && !confirmId && openActiveRun && (sel?.kind === "run" || (prefs.panelTab === "investigator" && !roster)) && !section) {
       e.preventDefault();
       setConfirmStop(true);
     } else if (e.key === "y" && confirmStop && openActiveRun) {
@@ -659,6 +661,9 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
         return (
           <Suspense fallback={<Skeleton rows={4} />}>
             <InvestigatorPanel
+              roster={roster}
+              accessEpoch={data.reachAccessStamp}
+              toggleRoster={() => { setConfirmStop(false); setRoster(!roster); }}
               inv={inv}
               model={aiModel}
               live={data.live}

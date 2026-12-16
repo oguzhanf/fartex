@@ -76,8 +76,10 @@ func (s *Server) registerRoutes() {
 	rt.add("GET", "/api/v1/model", false, s.getModel)
 	rt.add("POST", "/api/v1/cases/{id}/investigations", false, s.startInvestigation)
 	rt.add("GET", "/api/v1/cases/{id}/investigations", false, s.listInvestigations)
+	rt.add("GET", "/api/v1/cases/{id}/agent-roster", false, s.listAgentRoster)
 	rt.add("GET", "/api/v1/investigations/{id}", false, s.getInvestigation)
 	rt.add("POST", "/api/v1/investigations/{id}/stop", false, s.stopInvestigation)
+	rt.add("POST", "/api/v1/investigations/{id}/redirect", false, s.redirectInvestigation)
 	rt.add("GET", "/api/v1/cases/{id}/notes", false, s.listInvestigationNotes)
 }
 
