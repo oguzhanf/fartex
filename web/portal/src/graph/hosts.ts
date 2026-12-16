@@ -86,7 +86,7 @@ export interface HostLink {
   a: string;
   b: string;
   via: LinkVia[];
-  /** `inferred` when any edge that makes the link is inferred. */
+  /** Weakest certainty across every assertion supporting this link. */
   certainty: "observed" | "inferred" | "possible";
 }
 /** Host links are undirected and are derived from shared entities in the log edges. */
@@ -170,22 +170,22 @@ export function buildHostOverview(doc: GraphDoc): HostOverview {
     certainty: e.certainty === "possible" || e.certainty === "inferred" ? e.certainty : "observed",
     evidence: [...(e.presentation?.evidence ?? [])],
   });
-  const hostsOf = new Map<string, Map<string, Support>>();
-  const touch = (entityId: string, hostId: string, value: Support) => {
-    let m = hostsOf.get(entityId);
-    if (!m) hostsOf.set(entityId, (m = new Map()));
+  type SupportByHost = Map<string, Map<string, Support>>;
+  const hostsOf: SupportByHost = new Map();
+  const procHost: SupportByHost = new Map();
+  const touch = (index: SupportByHost, entityId: string, hostId: string, value: Support) => {
+    let m = index.get(entityId);
+    if (!m) index.set(entityId, (m = new Map()));
     const prior = m.get(hostId);
     m.set(hostId, prior ? combine(prior, value) : value);
   };
-  const procHost = new Map<string, { host: string; support: Support }>();
-  for (const e of doc.edges) if (e.kind === "ran_on" && hostIds.has(e.target)) procHost.set(e.source, { host: e.target, support: support(e) });
+  for (const e of doc.edges) if (e.kind === "ran_on" && hostIds.has(e.target)) touch(procHost, e.source, e.target, support(e));
   for (const e of doc.edges) {
     const src = byId.get(e.source);
-    if (e.kind === "logged_on_to" && src?.entity_kind === "account" && hostIds.has(e.target)) touch(e.source, e.target, support(e));
-    else if (e.kind === "connected_from" && src?.entity_kind === "address" && hostIds.has(e.target)) touch(e.source, e.target, support(e));
+    if (e.kind === "logged_on_to" && src?.entity_kind === "account" && hostIds.has(e.target)) touch(hostsOf, e.source, e.target, support(e));
+    else if (e.kind === "connected_from" && src?.entity_kind === "address" && hostIds.has(e.target)) touch(hostsOf, e.source, e.target, support(e));
     else if (e.kind === "connected_to" && byId.get(e.target)?.entity_kind === "address") {
-      const p = procHost.get(e.source);
-      if (p) touch(e.target, p.host, combine(p.support, support(e)));
+      for (const [host, value] of procHost.get(e.source) ?? []) touch(hostsOf, e.target, host, combine(value, support(e)));
     }
   }
   const pairs = new Map<string, HostLink>();

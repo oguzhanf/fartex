@@ -1,6 +1,38 @@
 import { expect, it } from "vitest";
 import type { GraphAssertion, GraphProjection } from "../graphApi";
-import { adaptProjection, admitPairs } from "./liveGraph";
+import { doc, entity, gnode, kase } from "../fixtures";
+import { buildDocModel } from "./model";
+import { adaptProjection, admitPairs, projectModel, viewSlots } from "./liveGraph";
+
+it("reserves hidden rows and fractional pins through overflow in independent live views", () => {
+  const findings = Array.from({ length: 81 }, (_, i) => gnode(`finding:${i}`, { kind: "finding", label: `Rule ${i}` }));
+  for (const view of ["activity", "trail"] as const) {
+    const last = view === "activity" ? 5 : 3;
+    const build = (rows: typeof findings) => buildDocModel({ kase: kase(), doc: doc(rows, []) }, { view });
+    const pin = { col: last, row: 1.5 };
+    const initial = viewSlots(build(findings.slice(0, 40)), new Map([["finding:0", pin]]));
+    const clipped = viewSlots(build(findings.slice(40, 80)), initial);
+    const full = viewSlots(build(findings.slice().reverse()), clipped);
+    for (const [id, slot] of initial) expect(full.get(id)).toEqual(slot);
+    expect(full.get("finding:0")).toEqual(pin);
+    expect(full.get("finding:40")?.col).toBe(last + 1);
+    expect(full.get("finding:80")?.col).toBe(last + 2);
+    expect(new Set(Array.from(full.values(), s => s.col + ":" + s.row)).size).toBe(full.size);
+  }
+});
+
+it("keeps parallel edge identity, source and possible certainty when drawing from a lower column", () => {
+  const nodes = [entity("h", "host", "Host 01"), entity("p", "process", "Process 01")];
+  const edge = { id: "1", sourceId: "entity:p", targetId: "entity:h", predicate: "ran_on", label: "ran on",
+    certainty: "possible", evidence: [], reason: null };
+  const graph = adaptProjection({ nodes, edges: [edge, { ...edge, id: "2" }] } as unknown as GraphProjection);
+  const model = projectModel(buildDocModel({ kase: null, doc: graph }, { view: "activity" }), graph);
+  expect(model.edges.map(e => e.id)).toEqual(["1", "2"]);
+  for (const e of model.edges) {
+    expect(e).toMatchObject({ source: "entity:p", target: "entity:h", from: "entity:h", to: "entity:p",
+      reversed: true, label: "ran on", presentation: { style: "dotted", certaintyText: "Possible" } });
+  }
+});
 
 it("maps directed assertions without collapsing parallel or possible relationships", () => {
   const edge = { id: "a", sourceId: "p", targetId: "u", predicate: "runs_as", label: "runs as",

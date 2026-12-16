@@ -8,7 +8,7 @@ import { Safe } from "../ui";
 import { formatSpan, hostLinkLabel, MAX_PAIR_HOSTS, SEV_ORDER, SEV_TONE, type HostLink, type HostOverview, type HostRow, type NoHostRow, type SevKey } from "./hosts";
 import type { WorkView } from "./model";
 import { HostsMap } from "./HostsMap";
-import { hostDetail, HostRelationship, hostLabelWidth, hostRelationshipId, placeHostLabels, RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
+import { hostDetail, HostRelationship, hostRelationshipId, placeHostLabels, RelationshipToggle, wrapHostLabel, type RelationshipControls } from "./RelationshipTools";
 import { ViewSwitch } from "./ViewSwitch";
 
 /** The height of a row, in pixels. The arcs are placed by it, so a row never grows: a long title is cut at two lines (the full text is in its title). */
@@ -84,14 +84,15 @@ export function HostsOverviewView(p: Props) {
   const drawnArcs = useMemo(() => arcs.slice(0, 120).map(({ l, i, j }) => {
     const y1 = i * ROW_H + ROW_H / 2;
     const y2 = j * ROW_H + ROW_H / 2;
-    const dx = Math.min(ARC_W - 10, 14 + 5 * Math.abs(j - i));
+    // At t=.5 the curve is at x=.5+.75*dx. Keep that midpoint in
+    // the middle of the gutter, clear of the neighbouring row controls.
+    const dx = (ARC_W / 2 - 0.5) / 0.75;
     const label = hostLinkLabel(l);
-    return { l, label, id: hostRelationshipId(l), x: Math.min(0.5 + 0.75 * dx, ARC_W - 4 - hostLabelWidth(label) / 2),
+    return { l, label, lines: wrapHostLabel(label, ARC_W - 16), id: hostRelationshipId(l), x: ARC_W / 2,
       y: (y1 + y2) / 2, d: `M2 ${y1} C ${dx} ${y1}, ${dx} ${y2}, 2 ${y2}` };
   }), [arcs]);
-  // The curve gutter may borrow the last part of a host row for long labels.
-  const arcLabels = useMemo(() => p.labelsOn ? placeHostLabels(drawnArcs.map((arc) => ({ ...arc, x: arc.x + 190 })),
-    { w: ARC_W + 190, h: o.rows.length * ROW_H }) : null, [p.labelsOn, drawnArcs, o.rows.length]);
+  const arcLabels = useMemo(() => p.labelsOn ? placeHostLabels(drawnArcs,
+    { w: ARC_W, h: o.rows.length * ROW_H }) : null, [p.labelsOn, drawnArcs, o.rows.length]);
   // The hosts that the hovered or selected host is linked to: their rows are marked, so a link can be followed with the eye.
   const partners = useMemo(() => {
     const s = new Set<string>();
@@ -214,12 +215,12 @@ export function HostsOverviewView(p: Props) {
           </ul>
           {arcs.length > 0 && (
             <svg className="host-arcs" width={ARC_W} height={o.rows.length * ROW_H} role="group" aria-label="Links between hosts">
-              {drawnArcs.map(({ l, id, x, y, d }) => {
+              {drawnArcs.map(({ l, id, x, y, lines, d }) => {
                 const on = active !== null && (l.a === active || l.b === active);
-                const cls = ["host-arc", l.certainty === "inferred" ? "inferred" : "", on ? "on" : active !== null ? "off" : ""].filter(Boolean).join(" ");
+                const cls = `host-arc${on ? " on" : active !== null ? " off" : ""}`;
                 return (
                   <HostRelationship key={id} link={l} source={hostLabel(l.a)} target={hostLabel(l.b)}
-                    d={d} x={x} y={y} className={cls} show={arcLabels?.has(id) === true} controls={p} />
+                    d={d} x={x} y={y} lines={lines} className={cls} show={arcLabels?.has(id) === true} controls={p} />
                 );
               })}
               {o.rows.map((r, i) => (r.links > 0 ? <circle key={r.id} className={`host-dot${active === r.id ? " on" : ""}`} cx={2} cy={i * ROW_H + ROW_H / 2} r={3} /> : null))}
@@ -239,7 +240,7 @@ export function HostsOverviewView(p: Props) {
           {o.links.length === 0 && <p className="muted small">No account or address is seen on two hosts in this case.</p>}
           <ul className="hosts-link-list">
             {shownLinks.map((l) => (
-              <li key={`${l.a}|${l.b}`}>
+              <li key={hostRelationshipId(l)}>
                 <button type="button" className="linkish" onClick={() => p.onOpenHost(l.a.slice(l.a.indexOf(":") + 1))}>
                   <Safe text={hostLabel(l.a)} />
                 </button>
@@ -250,6 +251,7 @@ export function HostsOverviewView(p: Props) {
                 <span className="muted small">
                   {" "}
                   <button type="button" className="linkish inspect-link"
+                    aria-label={showText(`${hostLabel(l.a)} and ${hostLabel(l.b)}, ${hostLinkLabel(l)}. Inspect relationship.`)}
                     onClick={() => p.onInspectRelationship(hostDetail(l, hostLabel(l.a), hostLabel(l.b)))}>
                     {hostLinkLabel(l)}
                   </button> · <Safe text={viaWords(l)} max={200} />

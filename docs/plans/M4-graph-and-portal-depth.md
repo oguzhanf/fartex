@@ -412,6 +412,27 @@ At the end of slice 1 neither module was mounted.
 
 **Open.** Browser evidence covers synthetic fetch and stream fixtures, mounted card positions and host circle coordinates. It does not qualify every physical frame, real reconnect, hardware GPU, live lab, 5,000-node browser timing, screen readers or owner screenshot review. The 500-node case is a still and draw check. Historical slot maps, manual pin controls and whole-case navigation qualification remain open. No exit is claimed.
 
+#### As built. Task 4 live graph review and counted relationships (slice 3)
+
+**Live updates.** [GraphView](../../web/portal/src/graph/GraphView.tsx) schedules camera, card and caption updates together once per animation frame. Pointer hits and bracket focus follow relationship IDs across redraws. The [workspace](../../web/portal/src/workspace/CaseWorkspace.tsx) invalidates reservations, folds, focus and graph selection even when React commits a clear and replacement together. A closed stream's late 401 cannot invalidate its replacement. [Transport fixtures](../../web/portal/src/graphApi.test.ts) cover superseded reads, a late denial after a case switch, session end and access changes.
+
+**Hosts.** A severity reorder keeps the same undirected relationship ID. Parallel process assertions contribute their evidence and weakest certainty. Row captions wrap inside the arc gutter. The ring reserves the larger hover radius before admitting a caption. A collision with labels on suppresses the pair.
+
+**Counted relationships.** [Grouping](../../web/portal/src/graph/bundles.ts) requires more than 12 visible leaves of the same kind in the same view and column with identical incoming sources, predicates and captions. Bridges, existing groups, explicitly opened group members, repeated identical incoming relationships and already counted captions stay separate. Each source keeps its direction and a counted caption with the weakest member certainty. The group borrows a covered member's slot. An append updates the count and marks the group changed without moving existing reservations.
+
+Views with findings or bundles request at least compact card scale on opening. The [member panel](../../web/portal/src/graph/BundleDrawer.tsx) shows severity totals for findings and pages of 20 members. Each original relationship opens its own inspector with its authorized support. Choosing a member expands the group and selects that item. **Expand group** shows the individual cards, and **Collapse group** returns to the summary. During expansion the renderer checks visible endpoints before applying the edge limit. It suppresses both line and caption for connections that cross unrelated cards.
+
+**Verification.** All 1,098 portal tests in 87 files, typecheck and build passed. Initial JavaScript measured 189,322 bytes against 190,000. The lazy GraphView file measured 511,676 bytes against the proposed 610,000. The [sealed browser fixture](../../scripts/test/m4/graph.browser.mjs) passed all 24 states for 8 and 60 nodes across three views, two themes and both label states. It caught 4/4 relationship mutations and 3/3 bundle mutations with zero off-origin requests. The [M3 harness](../../scripts/test/m3/hostile.browser.mjs) now expands the large group and zooms out to reach the shapes layer for its canvas text check. The `hostile.sh real` rerun passed 68/68 checks across both themes.
+
+**Dense Evidence trail cases.** The browser traversed every member page, matched all references to the projection and exercised expansion, collapse, live growth and member selection.
+
+| Synthetic input | Unique members reached | Light, first stable frame | Dark, first stable frame |
+|---|---:|---:|---:|
+| 500 findings with local `records` links | 500 | 590.2 ms | 538.5 ms |
+| 5,000 total nodes with `supports` links | 4,993 | 1,155.2 ms | Unmeasured |
+
+**Provisional, awaiting owner.** The grouping threshold, page size, representative slot and software timing method remain proposals. Timing starts at case navigation from a loaded case list and records the first of three consecutive animation frames with matching card geometry, camera and counted captions. Hardware rendering, live service latency, screen-reader behavior and owner screenshot review remain open.
+
 ### Task 5. Replay incident time and recorded case knowledge
 
 **Serves** DG-8, DG-17, DG-19 and DG-23. Owner 11, 12. **After 3–4. Needs browser and owner screenshot review.** M3 Tasks 1, 6 and 8 plus Task 9 **Show events, clock uncertainty and processing lag in the case**. Recorded defender-side fixtures suffice for development. Live lane in Task 10.

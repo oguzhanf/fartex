@@ -1,9 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api";
-import { loadCaseGraph } from "./useCaseData";
+import { doc } from "../fixtures";
+import { advanceGraph, loadCaseGraph } from "./useCaseData";
 
 describe("case graph access", () => {
   afterEach(() => { vi.restoreAllMocks(); });
+
+  it("invalidates reservations even when a clear and a new page commit together", () => {
+    const graph = doc([], []);
+    const before = { graph, epoch: 3 };
+    const append = advanceGraph(before, { ...graph, version: 2 });
+    expect(append.epoch).toBe(before.epoch);
+    const cleared = advanceGraph(append, null);
+    expect(cleared.graph).toBeNull();
+    const reread = advanceGraph(cleared, graph);
+    expect(reread.epoch).toBeGreaterThan(before.epoch);
+    expect(reread.graph).toBe(graph);
+  });
 
   it("skips graph requests for an approver without the investigator role", async () => {
     const get = vi.spyOn(api, "getGraph").mockResolvedValue({ notModified: true });

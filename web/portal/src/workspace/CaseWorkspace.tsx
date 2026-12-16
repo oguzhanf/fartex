@@ -3,7 +3,7 @@ import { buildActivity, type ActivityRow, type Selection } from "../activity";
 import { api, type Endpoint, type Finding, type ReachEvidence } from "../api";
 import { canCancel, unreachableLine } from "../collections";
 import { isModalOpen, runCommand, useCommand } from "../commands";
-import { buildDocModel, nodeId, type GraphView as ViewName, type WorkView } from "../graph/model";
+import { buildDocModel, isEntityKind, nodeId, type GraphView as ViewName, type WorkView } from "../graph/model";
 import { hostDetail, hostRelationshipId, RelationshipInspector, useRelationshipLabels, type RelationshipDetail } from "../graph/RelationshipTools";
 import { hostTurns } from "../graph/hostsMapLayout";
 import { buildHostOverview, defaultViewFor } from "../graph/hosts";
@@ -128,15 +128,25 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   const loaded = !!kase && evidence !== null && findings !== null && collections !== null;
   // The graph document is the other half: a layout made before it arrived is not kept.
   const graphReady = loaded && data.graph !== null;
-  useEffect(() => {
-    if (!data.graph) {
-      setRelationship(null);
-      setMaximised(false);
+  // Reset before rendering descendants. Otherwise a replacement page in the
+  // same commit could reserve slots or open an inspector for the old focus.
+  const [graphEpoch, setGraphEpoch] = useState(data.graphEpoch);
+  if (graphEpoch !== data.graphEpoch) {
+    setGraphEpoch(data.graphEpoch);
+    setRelationship(null);
+    setMaximised(false);
+    setFocus({ mode: "findings" });
+    setExpanded(new Set());
+    setPages(new Map());
+    setRevealLog([]);
+    if (sel && sel.kind !== "run") {
+      setSel(null);
+      setInspOpen(false);
     }
-  }, [data.graph]);
+  }
   // The Hosts overview, and the view that the case opens on (see `defaultViewFor`). A choice of the person always wins.
   const overview = useMemo(() => (data.graph ? buildHostOverview(data.graph) : null), [data.graph]);
-  const hostSlots = useMemo(() => ({ turns: new Map<string, number>() }), [caseId, operatorId, data.graph === null]);
+  const hostSlots = useMemo(() => ({ turns: new Map<string, number>() }), [caseId, operatorId, graphEpoch]);
   const turns = useMemo(() => hostTurns(overview?.rows ?? [], hostSlots.turns), [overview, hostSlots]);
   useLayoutEffect(() => { hostSlots.turns = turns; }, [turns, hostSlots]);
   useEffect(() => {
@@ -184,7 +194,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     if (!relationship) setRelationship(null);
   }, [relationship]);
   const reservations = useMemo<Record<ViewName, SlotMap>>(
-    () => ({ trail: new Map(), activity: new Map() }), [caseId, operatorId, data.graph === null],
+    () => ({ trail: new Map(), activity: new Map() }), [caseId, operatorId, graphEpoch],
   );
   const slots = useMemo(() => viewSlots(model, reservations[view]), [model, reservations, view]);
   useLayoutEffect(() => {
@@ -265,6 +275,13 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   );
   const selectFinding = useCallback((id: string) => selectItem({ kind: "finding", id }, true), [selectItem]);
   const selectedNode = sel && sel.kind !== "run" ? nodeId(sel.kind, sel.id) : null;
+  const entityGone = !!sel && isEntityKind(sel.kind) && !ix?.byId.has(selectedNode!);
+  useEffect(() => {
+    if (entityGone) {
+      setSel(null);
+      setInspOpen(false);
+    }
+  }, [entityGone]);
   const selectedId = selectedNode ? (model.byId.has(selectedNode) ? selectedNode : (model.foldedInto.get(selectedNode) ?? null)) : null;
 
   // A folded evidence item that is selected opens its group.
@@ -761,7 +778,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     return () => ro?.disconnect();
   }, []);
   const panelH = panelHeightForTab(prefs.panelHeight, mainH || 600, prefs.panelTab === "timeline" ? "investigator" : prefs.panelTab);
-  const showInspector = sel !== null && inspOpen;
+  const showInspector = sel !== null && inspOpen && !entityGone;
   const counts: Record<PanelTab, number | null> = {
     activity: activity ? activity.length : null,
     evidence: evidenceRows?.length ?? null,
@@ -827,6 +844,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       {decided === "hosts" && overview && (
         <Suspense fallback={<div className="graph-note quiet">Loading the hosts...</div>}>
           <HostsOverviewView
+            key={graphEpoch}
             {...relationshipControls}
             overview={overview}
             turns={turns}
@@ -845,6 +863,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       {decided !== null && decided !== "hosts" && (
       <Suspense fallback={<div className="graph-note quiet">Loading the graph...</div>}>
         <GraphView
+          key={graphEpoch}
           {...relationshipControls}
           model={model}
           slots={slots}

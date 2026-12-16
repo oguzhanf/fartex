@@ -1381,11 +1381,11 @@ table.mini td {
 .relationship-toggle[aria-pressed="true"] {
   border-color: var(--accent);
 }
-.relationship-zoom {
-  display: none;
-}
-.relationship-hint[data-labels-on="true"][data-zoomed-out="true"] .relationship-zoom {
-  display: inline;
+.relationship-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .relationship-inspector-head {
   display: flex;
@@ -2378,6 +2378,77 @@ div.gcard.group {
 }
 .gcard-main:hover .gcard-fact {
   color: var(--text);
+  text-decoration: underline;
+}
+.bundle .gcard-tile {
+  --kind: var(--tone);
+}
+.bundle-rating {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bundle-rating[data-tone="critical"] { color: var(--tone-critical); }
+.bundle-rating[data-tone="bad"] { color: var(--tone-bad); }
+.bundle-rating[data-tone="wait"] { color: var(--tone-wait); }
+.bundle-drawer {
+  position: absolute;
+  z-index: 8;
+  inset: 0 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  width: min(415px, 100%);
+  padding: var(--s3);
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  cursor: auto;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.bundle-drawer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.bundle-drawer .row {
+  flex-wrap: wrap;
+  text-align: center;
+}
+.bundle-ratings, .bundle-member {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.bundle-ratings { flex-wrap: wrap; }
+.bundle-drawer ol {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border-block: 1px solid var(--border);
+}
+.bundle-drawer li { padding: var(--s1); }
+.bundle-drawer li + li { border-top: 1px solid var(--border); }
+.bundle-member, .bundle-relationship {
+  padding: var(--s1);
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bundle-member { width: 100%; }
+.bundle-member .mono { color: var(--accent); }
+.bundle-relationship {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.bundle-member:hover .grow, .bundle-relationship:hover {
+  color: var(--accent);
   text-decoration: underline;
 }
 .gcard-collapse {

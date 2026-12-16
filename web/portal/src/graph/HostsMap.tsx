@@ -63,7 +63,11 @@ function LinkMap(p: Props & { w: number }) {
   const m = useMemo(() => linkMap(rows, links, { w, h }, p.turns), [rows, links, w, h, p.turns]);
   const linkById = useMemo(() => new Map(links.map((l) => [hostRelationshipId(l), l])), [links]);
   const nameById = useMemo(() => new Map(rows.map((r) => [r.id, r.label])), [rows]);
-  const labels = useMemo(() => p.labelsOn ? placeHostLabels(m.chords.map((c) => ({ ...c, id: hostRelationshipId(c) })), { w, h }) : null, [p.labelsOn, m, w, h]);
+  // Reserve the larger hover/focus radius even at rest so no gesture covers a caption.
+  const labels = useMemo(() => p.labelsOn ? placeHostLabels(
+    m.chords.map((c) => ({ ...c, id: hostRelationshipId(c) })), { w, h },
+    m.nodes.map(({ x, y }) => ({ x0: x - 8, y0: y - 8, x1: x + 8, y1: y + 8 })),
+  ) : null, [p.labelsOn, m, w, h]);
   const [hover, setHover] = useState<string | null>(null);
   const active = hover ?? (selectedHostId ? `entity:${selectedHostId}` : null);
   return (
@@ -74,7 +78,7 @@ function LinkMap(p: Props & { w: number }) {
           const id = hostRelationshipId(c);
           return <HostRelationship key={id} link={linkById.get(id)!} source={nameById.get(c.a) ?? ""} target={nameById.get(c.b) ?? ""}
             x={c.x} y={c.y} show={labels?.has(id) === true} controls={p}
-            className={`hm-chord${c.certainty === "inferred" ? " inferred" : ""}${on ? " on" : active !== null ? " off" : ""}`} d={c.d} />;
+            className={`hm-chord${on ? " on" : active !== null ? " off" : ""}`} d={c.d} />;
         })}
         {m.nodes.map((n) => {
           const on = n.id === active;

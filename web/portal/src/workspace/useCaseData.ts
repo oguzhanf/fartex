@@ -1,6 +1,6 @@
 import { createGraphClient } from "../graphApi";
 import { adaptProjection } from "../graph/liveGraph";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, type CaseItem, type Collection, type EndpointList, type EvidenceItem, type Finding, type GraphDoc, type GraphReply } from "../api";
 import { openEventStream, type EventStreamHandle, type LiveState } from "../events";
 import { browserVisibilityEnv, watchPageVisibility } from "../streamGate";
@@ -45,6 +45,7 @@ export interface CaseData {
   endpointsError: string | null;
   /** The graph document of the case, or null until it has arrived. */
   graph: GraphDoc | null;
+  graphEpoch: number;
   graphNotice: string | null;
   graphError: string | null;
   /** Rises when an event can have changed the timeline. */
@@ -71,6 +72,14 @@ interface Refetchers {
   graph: Refetcher;
 }
 
+interface GraphState { graph: GraphDoc | null; epoch: number }
+
+// A clear and replacement can share one React commit. Carry the invalidation
+// through that batch, so no prior inspector or slots survive the clear.
+export function advanceGraph(state: GraphState, graph: GraphDoc | null): GraphState {
+  return { graph, epoch: state.epoch + (state.graph && !graph ? 1 : 0) };
+}
+
 /** Everything the workspace shows about one case, kept fresh by the event stream. */
 export function useCaseData(caseId: string, investigator?: boolean): CaseData {
   const [kase, setKase] = useState<CaseItem | null>(null);
@@ -85,7 +94,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
   const [collError, setCollError] = useState<string | null>(null);
   const [endpoints, setEndpoints] = useState<EndpointList | null>(null);
   const [endpointsError, setEndpointsError] = useState<string | null>(null);
-  const [graph, setGraph] = useState<GraphDoc | null>(null);
+  const [{ graph, epoch: graphEpoch }, setGraph] = useReducer(advanceGraph, { graph: null, epoch: 0 });
   const [graphNotice, setGraphNotice] = useState<string | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
   const [timelineStamp, setTimelineStamp] = useState(0);
@@ -251,9 +260,11 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
       publishReach({ type: "disconnect" });
     };
     let stream: EventStreamHandle | null = null;
+    let streamGeneration = 0;
     let lastEventId: string | undefined;
     const open = () => {
       if (stream || dead) return;
+      const generation = ++streamGeneration;
       stream = openEventStream({
         url: api.eventsUrl(caseId),
         lastEventId,
@@ -294,6 +305,8 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
           setCaseAccessDenied(true);
         },
         onUnauthorized: () => {
+          // A closed fetch can still resolve 401 after a visibility pause.
+          if (dead || generation !== streamGeneration) return;
           binding?.onUnauthorized();
           setGraphNotice(denied);
           window.dispatchEvent(new Event("fartex:unauthorized"));
@@ -302,6 +315,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
     };
     const shut = () => {
       if (!stream) return;
+      streamGeneration++;
       lastEventId = stream.lastId() ?? lastEventId;
       stream.close();
       stream = null;
@@ -353,6 +367,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
     endpoints,
     endpointsError,
     graph: investigator === false || caseAccessDenied ? null : graph,
+    graphEpoch,
     graphNotice,
     graphError,
     timelineStamp,

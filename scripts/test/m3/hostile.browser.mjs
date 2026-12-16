@@ -202,6 +202,19 @@ function steps(fx) {
       fx.useBig = true
       await page.reload(); s.mark.navs = s.net.navs; await page.locator('.ws-graph').waitFor(); await page.waitForTimeout(2500)
       await page.getByRole('button', { name: 'Evidence trail', exact: true }).click(); await page.waitForTimeout(1500)
+      // The 420 tagged fill findings share one source. Open the fan before
+      // zooming so the canvas must paint actual member titles, not just a count.
+      await page.locator('.ws-graph .gcard.bundle .gcard-main').click()
+      await page.getByRole('button', { name: 'Expand group', exact: true }).click()
+      await page.locator('.ws-graph .gcard[data-kind="finding"]').first().waitFor()
+      const graph = page.locator('.ws-graph .graph')
+      const zoomOut = page.getByRole('button', { name: 'Zoom out (-)', exact: true })
+      for (let i = 0; i < 6 && await graph.getAttribute('data-mode') !== 'shapes'; i++) {
+        await zoomOut.click()
+        await page.waitForTimeout(250)
+      }
+      await page.locator('.ws-graph .graph[data-mode="shapes"]').waitFor()
+      await page.waitForFunction(tag => window.__m3hCanvas.some(text => text.includes(tag + 'fill')), TAG)
       await check('graphShapes', [], caseUrl, true, [], true)
       await page.getByRole('button', { name: 'Relationship labels' }).click(); await page.waitForTimeout(800)
       const box = await page.locator('.ws-graph canvas').first().boundingBox()

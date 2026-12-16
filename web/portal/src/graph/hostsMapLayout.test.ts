@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostLink, HostRow } from "./hosts";
-import { MAP_MAX_HOSTS, linkMap, miniTimelines, TIMELINE_MAX_HOSTS } from "./hostsMapLayout";
+import { MAP_MAX_HOSTS, hostTurns, linkMap, miniTimelines, TIMELINE_MAX_HOSTS } from "./hostsMapLayout";
+import { hostLabelWidth, placeHostLabels, wrapHostLabel } from "./RelationshipTools";
 
 const row = (n: number, over: Partial<HostRow> = {}): HostRow => ({
   id: `entity:h${n}`,
@@ -20,6 +21,31 @@ const row = (n: number, over: Partial<HostRow> = {}): HostRow => ({
 const link = (a: number, b: number): HostLink => ({ a: `entity:h${a}`, b: `entity:h${b}`, via: [{ id: "entity:a1", kind: "account", label: "CORP\\bob", certainty: "observed" }], certainty: "observed" });
 
 describe("linkMap: the hosts on a circle, a chord for each link", () => {
+  it("keeps ring positions through clipping, row changes and appends", () => {
+    const linked = [0, 1, 2, 3].map(i => row(i, { links: 1 }));
+    const prior = hostTurns(linked.slice(0, 3), new Map());
+    const next = hostTurns([linked[3], linked[1]], prior);
+    const restored = hostTurns(linked.slice().reverse(), next);
+    for (const [id, turn] of prior) expect(restored.get(id)).toBe(turn);
+    expect(new Set(restored.values()).size).toBe(4);
+  });
+
+  it("rejects a caption that would be covered by a ring node", () => {
+    const candidates = [{ id: "1", x: 150, y: 45, label: "shares account (log)" }];
+    const view = { w: 300, h: 90 };
+    expect(placeHostLabels(candidates, view).size).toBe(1);
+    expect(placeHostLabels(candidates, view, [{ x0: 190, y0: 40, x1: 206, y1: 56 }]).size).toBe(0);
+  });
+
+  it("keeps arc captions inside the gutter and drops overlapping wrapped pairs", () => {
+    const label = "shares account and address (possible)";
+    const lines = wrapHostLabel(label, 80);
+    expect(lines.join(" ")).toBe(label);
+    expect(lines.every(line => hostLabelWidth(line) <= 80)).toBe(true);
+    const one = { id: "1", x: 48, y: 68, label, lines };
+    const near = { ...one, id: "2", y: 102 };
+    expect([...placeHostLabels([one, near], { w: 96, h: 204 })]).toEqual(["1"]);
+  });
   it("puts every host with a link on the circle, inside the box, with its chords", () => {
     const rows = [row(0, { links: 2 }), row(1, { links: 1 }), row(2, { links: 1 }), row(3)];
     const m = linkMap(rows, [link(0, 1), link(0, 2)], { w: 600, h: 320 });

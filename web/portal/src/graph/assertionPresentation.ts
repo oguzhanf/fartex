@@ -59,13 +59,19 @@ function usable(link: EvidenceLink) {
 }
 
 export function presentAssertion(edge: DisplayAssertion): RelationshipPresentation {
+  return presentRelationship({ ...edge, label: caption(edge) });
+}
+
+// Shared host links have a local, undirected caption but use the same
+// certainty and support rules as directed assertions.
+export function presentRelationship(edge: Omit<DisplayAssertion, "predicate">): RelationshipPresentation {
   let { evidence, reason } = edge;
   if (!evidence.length || !evidence.every(usable) || reason?.premises.some(p => !usable(p))) {
     evidence = [];
     const explanation = evidenceNotice(reason?.explanation);
     reason = { ruleId: reason?.ruleId ?? "", version: reason?.version ?? "", explanation, premises: [] };
   }
-  return { label: caption(edge), ...certainty[edge.certainty], evidence, reason };
+  return { label: edge.label, ...certainty[edge.certainty], evidence, reason };
 }
 
 function evidenceNotice(explanation?: string) {

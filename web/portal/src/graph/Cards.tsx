@@ -13,6 +13,8 @@ import { Icon } from "../Icons";
 import { StatusPill } from "../StatusPill";
 import { Parts } from "../Shown";
 import { showText } from "../text";
+import { severityTone, TONE_GLYPH } from "../tone";
+import type { Bundle } from "./bundles";
 import { cardName, compactGlyph, compactParts, KIND_ICON, labelParts } from "./card";
 import type { GraphGeometry } from "./geometry";
 import { inRange } from "./lod";
@@ -23,6 +25,7 @@ export type CardMode = "cards" | "compact";
 
 export interface CardProps {
   n: GNode;
+  bundle?: Bundle;
   /** The left edge and the middle of the card, in world units. */
   x: number;
   y: number;
@@ -40,7 +43,7 @@ export interface CardProps {
   onCollapse?: (id: string) => void;
 }
 
-const Card = memo(function Card({ n, x, y, mode, selected, dim, fresh, level, tabbable, focusReq, onPick, onCollapse }: CardProps) {
+const Card = memo(function Card({ n, bundle, x, y, mode, selected, dim, fresh, level, tabbable, focusReq, onPick, onCollapse }: CardProps) {
   const ref = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (focusReq.current === n.id) {
@@ -55,6 +58,35 @@ const Card = memo(function Card({ n, x, y, mode, selected, dim, fresh, level, ta
     ? ({ "--x": `${x + CARD_W / 2}px`, "--y": `${y}px` } as CSSProperties)
     : { transform: `translate(${x}px, ${y - CARD_H / 2}px)` };
   const glyph = compact ? compactGlyph(n) : null;
+  if (bundle) {
+    const ratings = bundle.severities.map(([severity, count]) => {
+      const info = severityTone(severity === "none" ? null : severity);
+      const short = bundle.members.length > 999 ? info.label[0] : info.label.length > 4 ? info.label.slice(0, 3) : info.label;
+      return { ...info, label: info.label + " " + count, short, count };
+    });
+    const title = [bundle.name, ...ratings.map(r => r.label), fresh && "Changed", "Inspect members"].filter(Boolean).join(", ");
+    return (
+      <div className={cls + " bundle"} data-id={n.id} data-kind="group" data-tone={c.tone} style={style}>
+        <button type="button" className="gcard-main" ref={ref} title={showText(title)} aria-label={showText(title)}
+          onClick={() => onPick(n.id)} tabIndex={0}>
+          {(compact || ratings.length < 2 || (ratings.length === 2 && bundle.members.length <= 999)) && <span className="gcard-tile" aria-hidden="true"><Icon name="group" size={compact ? 12 : 16} /></span>}
+          <span className="gcard-body">
+            <span className="gcard-name">{bundle.name}</span>
+            {!compact && (
+              <span className="gcard-sub">
+                {ratings.length === 0 ? <span className="gcard-fact">Inspect members</span> :
+                  ratings.map((r, i) => ratings.length <= 2 ? <StatusPill key={i} info={r} compact /> :
+                    <span key={i} className="bundle-rating" data-tone={r.tone} title={showText(r.label)}>
+                      {ratings.length === 3 ? `${TONE_GLYPH[r.tone]} ${r.short} ${r.count}` : r.label[0] + r.count}
+                    </span>)}
+              </span>
+            )}
+          </span>
+        </button>
+        {fresh && <span className="gcard-new" role="img" aria-label="Changed" title="New members" />}
+      </div>
+    );
+  }
   if (n.kind === "group" && n.groupKind) {
     // A group card of the Activity view holds two buttons: the card itself shows the next page of what is folded, and the small one closes what was opened.
     const open = (n.revealed ?? 0) > 0;
@@ -145,6 +177,7 @@ const Card = memo(function Card({ n, x, y, mode, selected, dim, fresh, level, ta
 
 export interface LayerProps {
   model: { byId: Map<string, GNode> };
+  bundles?: ReadonlyMap<string, Bundle>;
   geo: GraphGeometry;
   mode: CardMode;
   /** The width level of the compact cards: 0 to 3. */
@@ -181,6 +214,7 @@ export const CardLayer = forwardRef<HTMLDivElement, LayerProps>(function CardLay
           <Card
             key={id}
             n={n}
+            bundle={p.bundles?.get(id)}
             x={geo.pts[i].x}
             y={geo.pts[i].y}
             mode={mode}

@@ -319,7 +319,7 @@ export function buildModel(input: GraphInput, opts: ModelOptions = {}): GraphMod
       label: named("evidence", ev.original_name),
       raw: ev.original_name,
       column: 2,
-      card: { fact: `${formatBytes(ev.size_bytes)} · ${showText(ev.sha256.slice(0, 8))}`, mono: true, tone: "neutral" },
+      card: { fact: [formatBytes(ev.size_bytes), showText(ev.sha256.slice(0, 8))].filter(Boolean).join(" · "), mono: true, tone: "neutral" },
       name: ev.original_name.toLowerCase(),
       hash: ev.sha256.toLowerCase(),
       ...extra,
@@ -620,7 +620,7 @@ export function buildDocModel(input: DocInput, opts: DocOptions): GraphModel {
         column: 2,
         card: {
           pill: pill ?? undefined,
-          fact: `${formatBytes(ev.size_bytes ?? 0)} · ${showText((ev.sha256 ?? "").slice(0, 8))}`,
+          fact: [formatBytes(ev.size_bytes ?? 0), showText((ev.sha256 ?? "").slice(0, 8))].filter(Boolean).join(" · "),
           mono: true,
           tone: pill && pill.tone !== "ok" ? pill.tone : "neutral",
         },

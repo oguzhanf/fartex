@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { doc, entity, gedge, gnode, sampleDoc } from "../fixtures";
 import { buildHostOverview, defaultViewFor, MAX_PAIR_HOSTS } from "./hosts";
 import { mockDoc, SPEC_HUGE, SPEC_SMALL } from "./mockDoc";
+import { hostDetail, hostRelationshipId } from "./RelationshipTools";
+import { presentAssertion } from "./assertionPresentation";
 
 const finding = (id: string, sev: string, hostId: string | null, extra: Record<string, unknown> = {}) =>
   gnode(`finding:${id}`, {
@@ -99,6 +101,34 @@ describe("buildHostOverview: rows", () => {
 
 describe("buildHostOverview: links", () => {
   const base = () => [entity("h1", "host", "H1"), entity("h2", "host", "H2"), entity("h3", "host", "H3")];
+
+  it("retains the undirected inspector key when a live finding reverses row order", () => {
+    const d = doc([...base(), entity("a", "account", "Account 01")], [
+      gedge("logged_on_to", "entity:a", "entity:h1"), gedge("logged_on_to", "entity:a", "entity:h2"),
+    ]);
+    const before = buildHostOverview(d).links[0];
+    d.nodes.push(finding("1", "critical", "h2"));
+    const after = buildHostOverview(d).links[0];
+    expect(before.a).toBe(after.b);
+    expect(hostRelationshipId(after)).toBe(hostRelationshipId(before));
+  });
+
+  it("preserves weaker parallel process assertions and their evidence in either order", () => {
+    const ran = (certainty: "possible" | "observed") => gedge("ran_on", "entity:p", "entity:h1", {
+      id: certainty, certainty, presentation: presentAssertion({
+        predicate: "ran_on", label: "ran on", certainty, reason: null,
+        evidence: [{ kind: "event", objectId: certainty, evidenceId: certainty, locator: null }],
+      }),
+    });
+    for (const assertions of [[ran("possible"), ran("observed")], [ran("observed"), ran("possible")]]) {
+      const d = doc([...base(), entity("p", "process", "Process 01"), entity("d", "address", "Address 01")], [
+        ...assertions, gedge("connected_to", "entity:p", "entity:d"), gedge("connected_from", "entity:d", "entity:h2"),
+      ]);
+      const link = buildHostOverview(d).links[0];
+      expect(hostDetail(link, "H1", "H2").presentation).toMatchObject({ style: "dotted", certaintyText: "Possible" });
+      expect(link.evidence?.map(e => e.evidenceId).sort()).toEqual(["observed", "possible"]);
+    }
+  });
 
   it("links two hosts that one account logged on to, and names the account", () => {
     const o = buildHostOverview(
