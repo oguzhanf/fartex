@@ -350,6 +350,25 @@ func snapshotBrokerLedger(t *testing.T, f brokeredFixture, execution reach.Execu
 	t.Helper()
 	ctx := t.Context()
 	owner := f.roles.Owner
+	restore := snapshotLedger(t, owner)
+	return func() {
+		t.Helper()
+		restore()
+		f.roles.API.Pool.Reset()
+		f.connectorDB.Pool.Reset()
+		var live bool
+		err := owner.QueryRow(ctx, `SELECT EXISTS (SELECT FROM brokered_sessions
+			WHERE collection_id=$1 AND worker=$2 AND generation=$3 AND closed_at IS NULL
+			AND access_until>clock_timestamp())`, execution.CollectionID, execution.Worker, execution.LeaseGeneration).Scan(&live)
+		if err != nil || !live {
+			t.Fatal("restore did not preserve the unexpired session intent")
+		}
+	}
+}
+
+func snapshotLedger(t *testing.T, owner *ledger.DB) func() {
+	t.Helper()
+	ctx := t.Context()
 	cfg := owner.Pool.Config().ConnConfig
 	schema := cfg.RuntimeParams["search_path"]
 	if !regexp.MustCompile(`^t_[0-9a-f]{16}$`).MatchString(schema) {
@@ -376,14 +395,5 @@ func snapshotBrokerLedger(t *testing.T, f brokeredFixture, execution reach.Execu
 			t.Fatal("fixture pg_restore failed")
 		}
 		owner.Pool.Reset()
-		f.roles.API.Pool.Reset()
-		f.connectorDB.Pool.Reset()
-		var live bool
-		err := owner.QueryRow(ctx, `SELECT EXISTS (SELECT FROM brokered_sessions
-			WHERE collection_id=$1 AND worker=$2 AND generation=$3 AND closed_at IS NULL
-			AND access_until>clock_timestamp())`, execution.CollectionID, execution.Worker, execution.LeaseGeneration).Scan(&live)
-		if err != nil || !live {
-			t.Fatal("restore did not preserve the unexpired session intent")
-		}
 	}
 }

@@ -16,6 +16,7 @@ func TestM2UpgradePreservesEnrolledFindingAndCustody(t *testing.T) {
 	if n, err := ledger.MigrateTo(ctx, db.Pool, 14); err != nil || n != 14 {
 		t.Fatalf("M1 migrations = %d, %v", n, err)
 	}
+	removeWriters := fixtureAppendFunctions(t, db)
 	c, _ := seedCase(t, db)
 	endpoint := seedEndpoint(t, db, "C.0123456789abcdef", "web-01")
 	col := newCollection(t, db, c.ID, endpoint.ID)
@@ -52,6 +53,7 @@ func TestM2UpgradePreservesEnrolledFindingAndCustody(t *testing.T) {
 		return entries[0].EntryHash
 	}
 	before := receipt()
+	removeWriters()
 	if n, err := ledger.Migrate(ctx, db.Pool); err != nil || n == 0 {
 		t.Fatalf("upgrade = %d, %v", n, err)
 	}

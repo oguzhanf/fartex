@@ -2,7 +2,7 @@ import { visibleRect, worldToScreen, type P, type Size, type View } from "./came
 import { visibleEdges, type GraphGeometry } from "./geometry";
 import { labelBox, placeLabelsAt, type LabelBox, type LabelCandidate } from "./labels";
 import { CARD_W, COL_W, GUTTER } from "./layout";
-import type { Mode } from "./lod";
+import { inRange, type Mode } from "./lod";
 import { compactLevel } from "./route";
 
 export const MIN_RELATIONSHIP_SCALE = 0.25;
@@ -97,7 +97,8 @@ export function relationshipLabels(o: {
   const { geo, view, size, mode, measure } = o;
   if (view.s < MIN_RELATIONSHIP_SCALE) return [];
   const rect = visibleRect(view, size);
-  const indices = mode === "shapes" ? visibleEdges(geo, rect, o.shown, MAX_CANDIDATES) : o.cardEdges;
+  // As in CardLayer, the previous view's card indices can outlive its geometry by one render.
+  const indices = mode === "shapes" ? visibleEdges(geo, rect, o.shown, MAX_CANDIDATES) : inRange(o.cardEdges, geo.edges.length);
   const width = mode === "shapes" ? 220 : mode === "cards" ? GUTTER * view.s - 8 : COL_W * view.s - compactLevel(view.s).width - 8;
   if (width < 45) return [];
   const candidates: LabelCandidate[] = [];

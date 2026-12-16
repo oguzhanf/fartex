@@ -15,6 +15,7 @@ func TestM4GraphHistoryCompleteness(t *testing.T) {
 	if _, err := ledger.MigrateTo(ctx, db.Pool, 24); err != nil {
 		t.Fatal(err)
 	}
+	fixtureAppendFunctions(t, db)
 	c, actor := seedCase(t, db)
 	endpoint := seedEndpoint(t, db, "C.0123456789abcdef", "web-01")
 	col := newCollection(t, db, c.ID, endpoint.ID)

@@ -538,13 +538,16 @@ func TestProtectedTablesRefuseUpdateAndDelete(t *testing.T) {
 // TestLegacyEvidenceIsMarkedNotInconsistent: a chain written before the case id
 // joined the hashed payload is checked under its own rules and marked legacy.
 func TestLegacyEvidenceIsMarkedNotInconsistent(t *testing.T) {
-	db := ledgertest.Open(t)
+	db := ledgertest.OpenUnmigrated(t)
 	ctx := context.Background()
-	c, _ := seedCase(t, db)
+	if _, err := ledger.MigrateTo(ctx, db.Pool, 44); err != nil {
+		t.Fatal(err)
+	}
+	caseID, _ := queueCase(t, db, "operator")
 	sha := hashOf("old data")
 	evidenceID := ledger.NewID()
 	mustExec(t, db, `INSERT INTO evidence (id, case_id, sha256, size_bytes, kind, original_name, source, stored_at, added_by, custody_format)
-		VALUES ($1, $2, $3, 8, 'file', 'old.bin', '{"type":"upload"}', 'x', 'operator', 1)`, evidenceID, c.ID, sha)
+		VALUES ($1, $2, $3, 8, 'file', 'old.bin', '{"type":"upload"}', 'x', 'operator', 1)`, evidenceID, caseID, sha)
 
 	at := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
 	entry, err := evidence.NewEntry(sha, "", evidenceID, at, "operator", "received",
@@ -557,6 +560,9 @@ func TestLegacyEvidenceIsMarkedNotInconsistent(t *testing.T) {
 	mustExec(t, db, `INSERT INTO audit_log (actor, action, object_type, object_id, detail) VALUES ('operator', 'evidence.added', 'evidence', $1, $2)`,
 		evidenceID, []byte(`{"entry_hash":"`+entry.EntryHash+`"}`))
 
+	if _, err := ledger.Migrate(ctx, db.Pool); err != nil {
+		t.Fatal(err)
+	}
 	report, err := db.CustodyReport(ctx, evidenceID)
 	if err != nil {
 		t.Fatal(err)
@@ -577,7 +583,7 @@ func TestLegacyEvidenceIsMarkedNotInconsistent(t *testing.T) {
 		t.Fatalf("an edited legacy record: %+v, %v", report, err)
 	}
 	// New evidence is not legacy.
-	item, _, err := db.AddEvidence(ctx, c.ID, meta("new"), hashOf("new"), 3)
+	item, _, err := db.AddEvidence(ctx, caseID, meta("new"), hashOf("new"), 3)
 	if err != nil {
 		t.Fatal(err)
 	}

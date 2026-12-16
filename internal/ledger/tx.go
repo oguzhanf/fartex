@@ -33,7 +33,7 @@ func mustJSON(value any) []byte {
 
 func writeAudit(ctx context.Context, tx pgx.Tx, at time.Time, actor, action, objectType, objectID string, detail any) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO audit_log (at, actor, action, object_type, object_id, detail) VALUES ($1, $2, $3, $4, $5, $6)`,
+		`SELECT audit_append($1, $2, $3, $4, $5, $6)`,
 		at, actor, action, objectType, objectID, mustJSON(detail))
 	return err
 }

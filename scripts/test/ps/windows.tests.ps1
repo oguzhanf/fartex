@@ -128,6 +128,46 @@ Test-Case '-RequireSignature with the placeholder key gives exit 4' {
     Assert-True ($r.Code -eq 4) "exit $($r.Code): $($r.Output)"
     Assert-True ($r.Output -match 'signature verification is required') 'message missing'; Assert-NothingInstalled $d
 }
+Test-Case 'configured key without minisign requires explicit -AllowUnsigned' {
+    # Limit command discovery to the test directory so the host's tools cannot affect the result.
+    $fixture = (Get-Content -LiteralPath $Script -Raw).Replace('RWQ_REPLACE_WITH_PROJECT_PUBLIC_KEY', 'RWQtestkey0123456789')
+    $tools = Get-NewDirPath
+    [void][IO.Directory]::CreateDirectory($tools)
+    $Script = Join-Path $tools 'install-key.ps1'
+    [IO.File]::WriteAllText($Script, $fixture)
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = $tools
+        $d = Get-NewDirPath
+        $r = Invoke-Install ($common + '-Yes') -InstallDir $d
+        Assert-True ($r.Code -eq 4) "-Yes exit $($r.Code)"
+        Assert-True ($r.Output -match 'Install minisign' -and $r.Output -match '-AllowUnsigned') 'missing recovery instructions'
+        Assert-NothingInstalled $d
+        $r = Invoke-Install $common -InstallDir $d
+        Assert-True ($r.Code -eq 4) "default exit $($r.Code)"
+        Assert-NothingInstalled $d
+        $r = Invoke-Install ($common + '-RequireSignature' + '-AllowUnsigned') -InstallDir $d
+        Assert-True ($r.Code -eq 4) "strict exit $($r.Code)"
+        Assert-NothingInstalled $d
+        $r = Invoke-Install ($common + '-AllowUnsigned') -Release tampered -InstallDir $d
+        Assert-True ($r.Code -eq 4) "tampered exit $($r.Code)"
+        Assert-NothingInstalled $d
+        $r = Invoke-Install ($common + '-AllowUnsigned') -InstallDir $d
+        Assert-True ($r.Code -eq 0) "override exit $($r.Code)"
+        Assert-True ($r.Output -match 'WARNING:.*signature.*checksum') 'missing checksum-only warning'
+        Assert-True ((Get-Sha (Join-Path $d 'fartex.exe')) -eq (Get-ServedSha 'good')) 'wrong launcher'
+
+        [IO.File]::WriteAllText((Join-Path $tools 'minisign.cmd'), '@exit /b 1')
+        $d = Get-NewDirPath
+        $r = Invoke-Install ($common + '-AllowUnsigned') -InstallDir $d
+        Assert-True ($r.Code -eq 4 -and $r.Output -match 'could not authenticate') 'failed signature was ignored'
+        Assert-NothingInstalled $d
+    }
+    finally {
+        $env:PATH = $savedPath
+        [IO.File]::Delete((Join-Path $tools 'minisign.cmd'))
+    }
+}
 Test-Case 'non-https bases are refused with exit 3' {
     foreach ($b in 'http://example.com/r', 'http://127.0.0.1.evil.example/r', 'http://127.0.0.1@evil.example/r', 'ftp://127.0.0.1/r', 'foo') {
         $d = Get-NewDirPath; $r = Invoke-Install $common -InstallDir $d -BaseOverride $b

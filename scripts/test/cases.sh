@@ -266,9 +266,13 @@ c_proxy_not_used_for_loopback() {
 c_signature_real_key() {
     setup
     sed 's/^public_key=.*/public_key=RWQtestkey0123456789/' "$S" >"$W/install-key.sh"; SCRIPT=$W/install-key.sh
-    inst --no-run; rc_is 6; has 'declined' "$W/out"; nothing_installed; tmp_clean
+    inst --no-run --yes; rc_is 4; has 'Install minisign' "$W/out"; has '--allow-unsigned' "$W/out"; nothing_installed; tmp_clean
+    inst --no-run; rc_is 4; nothing_installed; tmp_clean
     inst --no-run --require-signature; rc_is 4; nothing_installed
-    inst --no-run --yes; rc_is 0; exists "$T"; rm -f "$T"
+    inst --no-run --require-signature --allow-unsigned; rc_is 4; nothing_installed
+    inst --no-run --allow-unsigned; rc_is 0; exists "$T"; rm -f "$T"
+    has 'WARNING:' "$W/out"; has 'signature' "$W/out"; has 'checksum' "$W/out"
+    REL=tampered; inst --no-run --allow-unsigned; rc_is 4; nothing_installed; REL=good
     # shellcheck disable=SC2016 # the shim expands its own variables
     shim minisign 'echo "$@" >>"$FX_LOG.mini"; exit 0'
     inst --no-run; rc_is 0; exists "$T"; rm -f "$T"
@@ -276,6 +280,7 @@ c_signature_real_key() {
     has 'SHA256SUMS.minisig' "$W/launcher.log.mini"
     shim minisign 'exit 1'
     inst --no-run --yes; rc_is 4; has 'did not verify' "$W/out"; nothing_installed; tmp_clean
+    inst --no-run --allow-unsigned; rc_is 4; has 'did not verify' "$W/out"; nothing_installed; tmp_clean
 }
 c_private_temp_folder() {
     [ "$DL" = curl ] || return 0

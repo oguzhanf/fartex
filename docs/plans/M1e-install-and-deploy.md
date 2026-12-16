@@ -483,3 +483,11 @@ The Debian Docker kill matrix verified healthy resume and clean rollback at all 
 ## As built, 2026-12-16
 
 All three new tests in `internal/launcher/backup_m1e_test.go` failed on their respective mutations and passed on unmodified code. A changed `kit.yaml` inside the backup failed the configuration checksum during verification and restore. Failure to save the pre-restore backup left current data intact. A failed final rename left no partial file. These are fake-engine fixtures. The integrity check covers the archived kit only. The eight unsigned bootstrap findings and existing exclusions remain unchanged. Classification remains provisional, awaiting owner.
+
+### As built, 2026-12-16 — bootstrap signature checks
+
+With a configured release key and no minisign, both installers now exit 4 even with `--yes` or `-Yes`. Only `--allow-unsigned` or `-AllowUnsigned` permits checksum-only installation in that case, with a warning. Strict mode takes precedence. A failed signature or checksum still stops installation.
+
+Both focused harness cases first reproduced exit 0 with automatic consent. They then passed under Git sh and PowerShell 7, with the PowerShell case also passing under Windows PowerShell 5.1. These isolated runs used stub downloads and temporary fixture names, with Linux platform selection simulated under Git sh. The tests caught eight of eight mutations across both scripts covering automatic consent, missing warnings, strict mode and rejected signatures. The full platform matrix and real signing were not exercised.
+
+The placeholder keys and signature format are unchanged. The single key agreement test in `internal/release/release_test.go` is skipped pending the signature format decision. The eight unsigned bootstrap findings remain open. Signature format is provisional, awaiting owner.

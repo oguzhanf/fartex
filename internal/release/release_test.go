@@ -102,6 +102,22 @@ func TestFileSHA256(t *testing.T) {
 	}
 }
 
+func TestInstallerAndLauncherPlaceholderKeysMustHoldOneValue(t *testing.T) {
+	t.Skip("awaiting owner: signature format")
+	for script, assignment := range map[string]string{
+		"install.sh":  "public_key=" + PlaceholderKey,
+		"install.ps1": "$publicKey = '" + PlaceholderKey + "'",
+	} {
+		src, err := os.ReadFile(filepath.Join("..", "..", "scripts", script))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains("\n"+strings.ReplaceAll(string(src), "\r\n", "\n"), "\n"+assignment+"\n") {
+			t.Errorf("%s must carry the same public key as the launcher", script)
+		}
+	}
+}
+
 func TestVerifySignatureRefusesThePlaceholderKey(t *testing.T) {
 	ok, err := VerifySignature(nil, "SHA256SUMS", "SHA256SUMS.minisig", PlaceholderKey, nil)
 	if ok || err == nil || !strings.Contains(err.Error(), "placeholder") {

@@ -113,12 +113,12 @@ var matrix = map[string]decision{
 	"sessions":             {api: tbl("SUD"), collector: none, detect: none},
 	"cases":                {api: colU("SI", "updated_at", "status", "title"), collector: colSU([]string{"id", "updated_at"}, "updated_at"), detect: colSU([]string{"id", "updated_at", "finding_seq"}, "updated_at", "finding_seq")},
 	"evidence":             {api: colU("SI", "event_log"), collector: colU("SI", "event_log"), detect: tbl("S")},
-	"custody_events":       {api: tbl("SI"), collector: tbl("SI"), detect: tbl("SI")},
+	"custody_events":       {api: tbl("S"), collector: tbl("S"), detect: tbl("S")},
 	"findings":             {api: tbl("S"), collector: none, detect: colU("SI", "occurrence_count", "first_seen", "last_seen")},
 	"finding_evidence":     {api: tbl("S"), collector: none, detect: tbl("SI")},
 	"jobs":                 {api: tbl("SIU"), collector: tbl("SIUD"), detect: tbl("SIU")}, // the collector clears its own finished sync jobs (EnsurePeriodicJob)
 	"case_events":          {api: tbl("SI"), collector: tbl("SI"), detect: tbl("SI")},
-	"audit_log":            {api: tbl("SI"), collector: tbl("SI"), detect: tbl("SI")},
+	"audit_log":            {api: tbl("S"), collector: tbl("S"), detect: tbl("S")},
 	"endpoints":            {api: colS("", "id", "hostname", "os", "last_seen_at", "first_seen_at", "collector_client_id"), collector: colU("SI", "hostname", "os", "last_seen_at", "raw"), detect: colS("", "id", "hostname")},
 	"collections":          {api: colU("SI", "status", "flow_id", "message", "stats", "started_at", "finished_at"), collector: colU("S", "status", "flow_id", "stats", "message", "started_at", "finished_at", "start_intent_at"), detect: colS("", "id", "case_id", "endpoint_id")},
 	"collection_files":     {api: tbl("S"), collector: colU("SI", "status", "evidence_id", "size_bytes", "reason", "at"), detect: colS("", "collection_id", "evidence_id", "at")},
@@ -204,7 +204,6 @@ var agentsMatrix = map[string]spec{
 // The isolated brief ledger has no login or runtime membership.
 var briefsMatrix = map[string]spec{
 	"case_events":      tbl("I"),
-	"audit_log":        tbl("I"),
 	"brief_previews":   tbl("SI"),
 	"brief_releases":   tbl("SI"),
 	"brief_delivery":   tbl("SI"),
@@ -216,9 +215,9 @@ var briefsMatrix = map[string]spec{
 // sequences: which role may call nextval. Nothing may call setval.
 var sequences = map[string][]string{
 	"case_ref_seq":                {ledger.RoleAPI},
-	"custody_events_id_seq":       {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
+	"custody_events_id_seq":       {},
 	"case_events_id_seq":          {ledger.RoleBriefs, ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},
-	"audit_log_id_seq":            {ledger.RoleBriefs, ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
+	"audit_log_id_seq":            {},
 	"finding_occurrences_id_seq":  {ledger.RoleDetect},
 	"brokered_checkpoints_id_seq": {},
 }

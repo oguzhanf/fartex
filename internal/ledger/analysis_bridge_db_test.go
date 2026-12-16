@@ -34,7 +34,9 @@ func TestAnalysisBridgePolicy(t *testing.T) {
 		}
 		return item.ID
 	}
+	removeWriters := fixtureAppendFunctions(t, db)
 	old := upload(c)
+	removeWriters()
 	mustExec(t, db, "INSERT INTO analysis_sources(case_id,evidence_id) VALUES ($1,$2)", c, old)
 	mustExec(t, db, "INSERT INTO analysis_readers VALUES ($1,$2,$3)", c, old, owner)
 	mustExec(t, db, "SELECT analysis_reconcile(1,$1,$2)", c, old)

@@ -14,6 +14,7 @@ func TestM4IdentityUpgrade(t *testing.T) {
 	if _, err := ledger.MigrateTo(ctx, db.Pool, 25); err != nil {
 		t.Fatal(err)
 	}
+	fixtureAppendFunctions(t, db)
 	c, op := seedCase(t, db)
 	e := assertionSource(t, db, c).EvidenceID
 	run, f, host := ledger.NewID(), ledger.NewID(), ledger.NewID()

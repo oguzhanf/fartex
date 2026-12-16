@@ -24,6 +24,22 @@ const named = (model: GraphModel) => {
 };
 
 describe("relationship labels on drawn edges", () => {
+  it.each(["cards", "compact"] as const)("drops stale Activity indices while a trail relationship is focused in %s", (mode) => {
+    const input = { kase: kase(), doc: sampleDoc() };
+    const activity = buildDocModel(input, { view: "activity" });
+    const previous = buildGeometry(activity, layoutSlots(activity, new Map()));
+    const trail = buildDocModel(input, { view: "trail" });
+    const geo = buildGeometry(trail, layoutSlots(trail, new Map()));
+    expect(previous.edges.length).toBeGreaterThan(geo.edges.length);
+    const labels = (cardEdges: number[]) => relationshipLabels({
+      geo, view: { cx: 800, cy: 300, s: mode === "cards" ? 1 : 0.8 }, size: { w: 2400, h: 1400 },
+      mode, shown: () => true, measure: (word) => word.length * 6, cardEdges, active: 0, priority: () => 0,
+    });
+    const current = labels([0, 1]);
+    expect(current.map((label) => label.index)).toEqual([1]);
+    expect(labels([0, geo.edges.length, 1])).toEqual(current);
+  });
+
   it.each([
     ["small", mockDoc(SPEC_SMALL)],
     ["740 items", mockDoc(SPEC_HUGE)],

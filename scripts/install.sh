@@ -11,6 +11,7 @@ bundle=
 run=yes
 yes=no
 strict=no
+allow_unsigned=no
 proxy=${HTTPS_PROXY:-${https_proxy:-}}
 explicit_proxy=no
 release_base=${FARTEX_RELEASE_BASE:-https://github.com/oguzhanf/fartex/releases}
@@ -21,13 +22,16 @@ usage() {
 Install the Fartex launcher in ~/.local/bin and run fartex install.
 
 Usage: install.sh [--version TAG] [--bundle FILE] [--no-run]
-                  [--proxy URL] [--yes] [--require-signature]
+                  [--proxy URL] [--yes] [--require-signature | --allow-unsigned]
                   [--release-base URL] [--add-to-path | --no-path]
                   [-h | --help]
 
 The default version is latest. --bundle passes a local payload bundle to
 fartex install. For offline installation, obtain the verified launcher for
 your platform separately and run it with install --bundle FILE.
+With a release key, install minisign to verify the signature. If minisign
+is missing, only --allow-unsigned permits checksum-only installation.
+--yes never grants this permission. --require-signature always takes precedence.
 Environment: HTTPS_PROXY, FARTEX_RELEASE_BASE, FARTEX_INSTALL_DIR (absolute
 path that replaces ~/.local/bin; for tests).
 EOF
@@ -52,6 +56,7 @@ while [ "$#" -gt 0 ]; do
         --no-run) run=no ;;
         --yes) yes=yes ;;
         --require-signature) strict=yes ;;
+        --allow-unsigned) allow_unsigned=yes ;;
         --add-to-path|--no-path)
             case "$path_choice" in
                 auto|"$1") path_choice=$1 ;;
@@ -127,7 +132,8 @@ case "$public_key" in
                 "$release_url/SHA256SUMS" "$release_url/SHA256SUMS.minisig" \
                 "minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -P '$public_key'" >&2
             [ "$strict" = no ] || fail 4 'A signature is required. Install minisign and retry.'
-            [ "$yes" = yes ] || confirm 'Continue with checksum verification only?' || fail 6 'Checksum-only installation declined. Install minisign and retry.'
+            [ "$allow_unsigned" = yes ] || fail 4 'Install minisign and retry, or explicitly use --allow-unsigned for checksum verification only.'
+            printf '%s\n' 'WARNING: minisign is unavailable. Skipping signature verification. Only the checksum will be checked.' >&2
         fi ;;
 esac
 

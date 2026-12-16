@@ -14,6 +14,7 @@ param(
     [string]$Proxy,
     [switch]$Yes,
     [switch]$RequireSignature,
+    [switch]$AllowUnsigned,
     [string]$ReleaseBase,
     [switch]$AddToPath,
     [switch]$NoPath,
@@ -106,11 +107,14 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 if ($Help) {
     Write-InstallMessage @'
 Usage: install.ps1 [-Version <tag>] [-Bundle <file>] [-NoRun] [-Proxy <url>]
-                   [-Yes] [-RequireSignature] [-ReleaseBase <url>]
+                   [-Yes] [-RequireSignature | -AllowUnsigned] [-ReleaseBase <url>]
                    [-AddToPath | -NoPath] [-Help | -?]
 The default release is latest. -Proxy overrides HTTPS_PROXY and -ReleaseBase
 overrides FARTEX_RELEASE_BASE. -Bundle is passed to fartex install. -Yes
 consents to prompts and adds the user PATH entry unless -NoPath is set.
+With a release key, install minisign to verify the signature. If minisign
+is missing, only -AllowUnsigned permits checksum-only installation.
+-Yes never grants this permission. -RequireSignature always takes precedence.
 Environment: HTTPS_PROXY, FARTEX_RELEASE_BASE, FARTEX_INSTALL_DIR (absolute
 folder that replaces %LOCALAPPDATA%\Programs\fartex; for tests).
 '@
@@ -221,10 +225,11 @@ try {
             Write-InstallMessage 'Install minisign and rerun with -RequireSignature to verify the manifest in the bootstrap.'
             $verificationFailure = 'Minisign is unavailable and signature verification is required.'
             if ($RequireSignature) { throw $verificationFailure }
-            if (-not $Yes -and -not (Read-InstallConsent 'Continue without a verified signature?')) {
-                Write-InstallMessage 'Installation declined. Install minisign and rerun to verify the signature.'
-                exit 6
+            if (-not $AllowUnsigned) {
+                Write-InstallMessage 'Install minisign and retry, or explicitly use -AllowUnsigned for checksum verification only.'
+                exit 4
             }
+            Write-InstallMessage 'WARNING: minisign is unavailable. Skipping signature verification. Only the checksum was checked.'
         }
     }
     catch {

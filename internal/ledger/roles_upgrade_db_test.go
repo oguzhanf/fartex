@@ -18,6 +18,27 @@ import (
 	"github.com/oguzhanf/fartex/internal/reach"
 )
 
+func checkAppendPrivileges(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	for signature, roles := range map[string][]string{
+		"custody_json(jsonb)":                                 {},
+		"custody_append(uuid,timestamptz,text,text,jsonb)":    {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect},
+		"audit_append(timestamptz,text,text,text,text,jsonb)": {ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleBriefs},
+	} {
+		var got []string
+		err := db.QueryRow(t.Context(), `SELECT ARRAY(SELECT rolname::text FROM pg_roles
+			WHERE rolname LIKE 'fartex\_%' AND oid <> p.proowner AND has_function_privilege(oid,p.oid,'EXECUTE') ORDER BY 1)
+			FROM pg_proc p WHERE p.oid=$1::regprocedure
+			AND p.prosecdef=$2 AND p.proconfig @> ARRAY[format('search_path=pg_catalog, %I, pg_temp', current_schema())]
+			AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) WHERE grantee=0)`,
+			signature, len(roles) > 0).Scan(&got)
+		slices.Sort(roles)
+		if err != nil || !slices.Equal(got, roles) {
+			t.Errorf("%s settings or executors: got %v, want %v, err %v", signature, got, roles, err)
+		}
+	}
+}
+
 func checkAnalysisUpgrade(t *testing.T) {
 	fresh := ledgertest.Open(t)
 	upgraded := ledgertest.OpenUnmigrated(t)
@@ -297,6 +318,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 		freshDumps[name] = dump(t, fresh)
 	}
 	t.Run("fresh", func(t *testing.T) {
+		checkAppendPrivileges(t, fresh)
 		checkGraphPrivileges(t, fresh)
 		checkModelProjectionPrivileges(t, fresh)
 		checkM5GatewayGrants(t, fresh)
@@ -329,6 +351,7 @@ func TestM2RolesAndUpgrade(t *testing.T) {
 					t.Errorf("%s differ between fresh and upgraded ledger:\n%s", name, firstDifference(want, got))
 				}
 			}
+			checkAppendPrivileges(t, old)
 			checkGraphPrivileges(t, old)
 			checkModelProjectionPrivileges(t, old)
 			checkM5GatewayGrants(t, old)

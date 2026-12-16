@@ -198,34 +198,22 @@ func addEvidenceTx(ctx context.Context, tx pgx.Tx, db *DB, caseID string, meta E
 	return item, true, err
 }
 
-// appendCustody adds one entry to the custody chain of item, with its audit
-// row and, when eventType is not empty, a case event. The case must be locked
-// by the caller; that lock also serialises appends, so the chain cannot fork.
+// custody_append locks the case and writes both the chain entry and its audit
+// anchor. Evidence intake also takes the case lock before the blob lock.
 func appendCustody(ctx context.Context, tx pgx.Tx, item EvidenceItem, at time.Time, actor, action string, detail any, eventType string) (evidence.Entry, error) {
-	prev := item.SHA256
-	err := tx.QueryRow(ctx,
-		`SELECT entry_hash FROM custody_events WHERE evidence_id = $1 ORDER BY id DESC LIMIT 1`, item.ID).Scan(&prev)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return evidence.Entry{}, err
-	}
-	entry, err := evidence.NewEntry(prev, custodyCaseID(item), item.ID, at, actor, action, detail)
+	raw, err := json.Marshal(detail)
 	if err != nil {
 		return evidence.Entry{}, err
 	}
+	if detail == nil {
+		raw = []byte("{}")
+	}
+	entry := evidence.Entry{
+		EvidenceID: item.ID, CaseID: custodyCaseID(item), At: at, Actor: actor, Action: action,
+	}
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO custody_events (evidence_id, at, actor, action, detail, prev_hash, entry_hash)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		item.ID, entry.At, actor, action, []byte(entry.Detail), entry.PrevHash, entry.EntryHash).Scan(&entry.ID); err != nil {
-		return evidence.Entry{}, err
-	}
-	// The audit row repeats the entry hash. The custody endpoint compares the
-	// last custody hash with it, which shows that entries were cut off the end.
-	auditAction := "custody." + action
-	if action == "received" {
-		auditAction = "evidence.added"
-	}
-	if err := writeAudit(ctx, tx, at, actor, auditAction, "evidence", item.ID,
-		map[string]any{"case_id": item.CaseID, "custody_id": entry.ID, "entry_hash": entry.EntryHash, "sha256": item.SHA256}); err != nil {
+		`SELECT id, prev_hash, entry_hash, $5::jsonb FROM custody_append($1,$2,$3,$4,$5)`,
+		item.ID, at, actor, action, raw).Scan(&entry.ID, &entry.PrevHash, &entry.EntryHash, &entry.Detail); err != nil {
 		return evidence.Entry{}, err
 	}
 	if eventType != "" {
@@ -239,7 +227,7 @@ func appendCustody(ctx context.Context, tx pgx.Tx, item EvidenceItem, at time.Ti
 	return entry, nil
 }
 
-// AppendCustody adds a custody entry (read, verified, verify_failed, exported)
+// AppendCustody adds a custody entry (read or verify_failed)
 // to an evidence item, with an audit row and a custody.added case event.
 func (db *DB) AppendCustody(ctx context.Context, evidenceID, actor, action string, detail any) (evidence.Entry, error) {
 	var entry evidence.Entry
@@ -250,9 +238,6 @@ func (db *DB) AppendCustody(ctx context.Context, evidenceID, actor, action strin
 			return ErrNotFound
 		}
 		if err != nil {
-			return err
-		}
-		if err := lockCase(ctx, tx, item.CaseID); err != nil {
 			return err
 		}
 		entry, err = appendCustody(ctx, tx, item, now(), actor, action, detail, "custody.added")

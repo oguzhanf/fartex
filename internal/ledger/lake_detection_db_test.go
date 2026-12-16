@@ -21,7 +21,9 @@ func TestM3DetectionLineage(t *testing.T) {
 		if n, err := ledger.MigrateTo(ctx, upgraded.Pool, 22); err != nil || n != 22 {
 			t.Fatalf("migration baseline = %d %v", n, err)
 		}
+		removeWriters := fixtureAppendFunctions(t, upgraded)
 		c, item := seedLog(t, upgraded)
+		removeWriters()
 		run := begin(t, upgraded, item.ID)
 		m := match("prior-native-rule", 9, "FS01")
 		add(t, upgraded, run.ID, m)

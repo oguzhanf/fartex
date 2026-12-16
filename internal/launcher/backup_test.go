@@ -115,6 +115,14 @@ func (f *failingStream) RunStream(ctx context.Context, in io.Reader, out io.Writ
 	return "pg_dump: error: connection failed", 1, errors.New("exit status 1")
 }
 
+func TestCustodyDumpSignatures(t *testing.T) {
+	for _, name := range []string{"custody_json(jsonb)", "custody_append(uuid, timestamp with time zone, text, text, jsonb)", "audit_append(timestamp with time zone, text, text, text, text, jsonb)"} {
+		if !allowedDumpObject("FUNCTION public "+name+" fartex") || allowedDumpObject("FUNCTION public "+strings.Replace(name, "jsonb", "text", 1)+" fartex") {
+			t.Errorf("wrong restore policy for %s", name)
+		}
+	}
+}
+
 func TestRestoreRoundTripIntoTheSameVersion(t *testing.T) {
 	f := dataFixture(t)
 	out := filepath.Join(t.TempDir(), "b.fxbak")
