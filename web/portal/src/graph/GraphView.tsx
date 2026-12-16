@@ -1,6 +1,7 @@
 import { createRenderer, type Dot } from "./cyRenderer";
 import { admitPairs } from "./liveGraph";
-import { bundleGraph, crossesCard, openingCards } from "./bundles";
+import { bundleGraph, openingCards } from "./bundles";
+import { routeRelationship, touchesRoute } from "./gutter";
 import { BundleDrawer } from "./BundleDrawer";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from "react";
 import { useCommand } from "../commands";
@@ -14,6 +15,7 @@ import {
   MAX_SCALE,
   MIN_SCALE,
   centerOn,
+  horizontalScale,
   minScaleFor,
   panBy,
   panIntoView,
@@ -49,7 +51,6 @@ import type { GraphModel, GraphView, NodeKind, WorkView } from "./model";
 import { ViewSwitch } from "./ViewSwitch";
 import { neighbor, pathHighlight, relatedSet, type Dir } from "./paths";
 import { headerForm } from "./header";
-import { shapeEnds } from "./relationshipLayout";
 import { RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
 import { compactLevel } from "./route";
 import { shapeScale } from "./shapeSize";
@@ -148,11 +149,17 @@ const MAX_LABELS = 90;
 /** A graph for cards opens at this scale at the least: a little above the one where compact cards begin. */
 const OPEN_FLOOR = LOD.compactEnterScale * 1.01;
 /**
- * A graph of this many nodes or fewer opens with full cards (two-line titles, the whole name), even if it must be panned to
- * see all of it. Compact cards cut a title to what fits in a slot of the grid, and a case this small has no need for them.
+ * Prefer full cards for a small trail when the rows fit at that scale.
  */
 export const OPEN_FULL_MAX = 40;
 const OPEN_FULL = LOD.cardsEnterScale;
+
+// Both the DOM layer and the router reserve the same caption lane.
+function compactWidth(v: View, activity: boolean) {
+  const available = Math.floor(COL_W * horizontalScale(v)) - 104;
+  const cap = !activity && (v.spread ?? 1) > 1 ? 214 : compactLevel(v.s).width;
+  return Math.min(cap, Math.max(activity ? 100 : 132, available));
+}
 
 interface ViewState {
   model: GraphModel;
@@ -166,8 +173,6 @@ interface ViewState {
   relatedEdges: ReadonlySet<string> | null;
   timeDim: ReadonlySet<string> | null;
   timeDimEdges: ReadonlySet<string> | null;
-  /** Lines at rest are faint (the Activity view). */
-  faint: boolean;
   filters: Filters;
   fresh: ReadonlySet<string>;
 }
@@ -228,7 +233,7 @@ function reduceEdge(a: { src: string; dst: string; eid: string; label: string },
   const th = s.theme;
   if (a.label === UNKNOWN_RELATION) return { color: th.tones.wait, size: 1.5 };
   const { src, dst, eid: id } = a;
-  const base = s.faint ? dimmed(th.edge, th.canvas, 0.55) : th.edge;
+  const base = th.text2;
   if (s.timeDimEdges?.has(id)) return { color: dimmed(th.edge, th.canvas, 0.8), size: 1 };
   if (s.related === null) return { color: base, size: 1 };
   if (s.relatedEdges) return s.relatedEdges.has(id) ? { color: th.accent, size: 1.8 } : { color: dimmed(th.edge, th.canvas, 0.75), size: 1 };
@@ -307,6 +312,7 @@ export default function GraphView(p: GraphViewProps) {
   const gridEl = useRef<HTMLDivElement>(null);
   const labelsEl = useRef<HTMLCanvasElement>(null);
   const [pairCount, setPairCount] = useState(0);
+  const [moreBelow, setMoreBelow] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const tools = useRef<HTMLDivElement>(null);
   const chipsWrap = useRef<HTMLDivElement>(null);
@@ -455,7 +461,6 @@ export default function GraphView(p: GraphViewProps) {
     relatedEdges,
     timeDim: timeDim && range ? timeDim.nodes : null,
     timeDimEdges: timeDim && range ? timeDim.edges : null,
-    faint: !!activity,
     filters,
     fresh,
   };
@@ -470,7 +475,7 @@ export default function GraphView(p: GraphViewProps) {
     const th = readTheme(el);
     state.current.theme = th;
     let renderer: ReturnType<typeof createRenderer>;
-    let hits: { id: string; box: LabelBox }[] = [];
+    let hits: { id: string; box: LabelBox; path: P[] }[] = [];
     try {
       setTheme(th);
       renderer = createRenderer();
@@ -565,7 +570,7 @@ export default function GraphView(p: GraphViewProps) {
       const dots: Dot[] = [];
       const occupied: LabelBox[] = [{ x0: 0, y0: 0, x1: size.w, y1: 34 }];
       if (drawerWidth.current) occupied.push({ x0: size.w - drawerWidth.current, y0: 0, x1: size.w, y1: size.h });
-      const points = new Map<number, P>();
+      const cards = new Map<number, LabelBox>();
       const opened = [...s.bundles.keys()].some(id => !g.index.has(id));
       const inFrame = (i: number) => {
         const { x, y } = worldToScreen(v, size, { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y });
@@ -574,7 +579,6 @@ export default function GraphView(p: GraphViewProps) {
       // In an expanded fan there may be thousands of off-screen targets.
       // Cull before applying the edge cap so later lanes are still reachable.
       const indices = visibleEdges(g, visibleRect(v, size), opened ? i => show(i) && inFrame(i) : show, MAX_EDGES);
-      const obstacles = new Map<number, LabelBox>();
       const needed = new Set(visibleIndices(g.pts, visibleRect(v, size), CARD_W, CARD_H).filter(show));
       for (const i of indices) {
         needed.add(g.edges[i].src);
@@ -585,13 +589,12 @@ export default function GraphView(p: GraphViewProps) {
         const n = reduceNode(id, s);
         if (!n || n.hidden) continue;
         const position = worldToScreen(v, size, { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y });
-        points.set(i, position);
-        const width = m === "shapes" ? n.size * rad * 2 : m === "compact" ? compactLevel(v.s).width : CARD_W * v.s;
+        const width = m === "shapes" ? n.size * rad * 2 : m === "compact" ? compactWidth(v, !!s.model.activity) : CARD_W * v.s;
         const height = m === "shapes" ? width : m === "compact" ? 26 : CARD_H * v.s;
         const { x, y } = position;
         const box = { x0: x - width / 2, x1: x + width / 2, y0: y - height / 2, y1: y + height / 2 };
         occupied.push(box);
-        if (opened && m !== "shapes") obstacles.set(i, box);
+        cards.set(i, box);
         dots.push({ id: "n" + id, position, width, height, color: m === "shapes" ? n.color : s.theme.canvas,
           shape: m === "shapes" ? n.type : "round-rectangle",
           border: m === "shapes" ? n.ringColor ?? n.color : s.theme.canvas,
@@ -601,15 +604,13 @@ export default function GraphView(p: GraphViewProps) {
       occupied.push(...placed.map(p => p.box));
       const candidates = indices.flatMap(index => {
         const e = g.edges[index];
-        const a = points.get(e.src), b = points.get(e.dst);
+        const a = cards.get(e.reversed ? e.dst : e.src), b = cards.get(e.reversed ? e.src : e.dst);
         if (!a || !b || e.src === e.dst) return [];
-        if (Math.hypot(a.x - b.x, a.y - b.y) < 32) return [];
-        for (const [i, box] of obstacles) {
-          if (i !== e.src && i !== e.dst && crossesCard(a, b, box)) return [];
-        }
+        const w = measureText(e.label);
+        const route = routeRelationship(a, b, occupied, w, size);
+        if (!route) return [];
         const priority = active === e.id ? 3 : relationships.current.ownerByEdge.has(e.id) ? 2 : s.relatedEdges?.has(e.id) ? 1 : 0;
-        return [{ index, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, priority,
-          label: e.label, w: measureText(e.label) }];
+        return [{ index, ...route, priority, label: e.label, w }];
       });
       const pairs = admitPairs(candidates, size, occupied, props.labelsOn);
       if (pairs.length !== lastPairCount) {
@@ -620,11 +621,11 @@ export default function GraphView(p: GraphViewProps) {
         const i = candidates[index].index;
         const e = g.edges[i];
         const style = reduceEdge({ src: g.ids[e.src], dst: g.ids[e.dst], eid: e.id, label: e.label }, s);
-        return { id: "e" + e.id, source: "n" + g.ids[e.reversed ? e.dst : e.src], target: "n" + g.ids[e.reversed ? e.src : e.dst],
-          color: active === e.id ? s.theme.accent : style.color, width: active === e.id ? 2 : Math.max(1.4, style.size),
+        return { path: candidates[index].path,
+          color: active === e.id ? s.theme.accent : style.color, width: active === e.id ? 2.4 : Math.max(1.6, style.size),
           pattern: s.model.edges[i].presentation?.style ?? "solid" };
       });
-      hits = pairs.map(({ index, box }) => ({ id: g.edges[candidates[index].index].id, box }));
+      hits = pairs.map(({ index, box }) => ({ id: g.edges[candidates[index].index].id, box, path: candidates[index].path }));
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       renderer.paint(ctx, dots, lines, f);
       ctx.setTransform(f, 0, 0, f, 0, 0);
@@ -675,19 +676,22 @@ export default function GraphView(p: GraphViewProps) {
       const size = sizeRef.current;
       const lay = layer.current;
       const m = modeRef.current;
+      const sx = horizontalScale(v);
       if (lay) {
-        lay.style.transform = `translate(${size.w / 2 - v.s * v.cx}px, ${size.h / 2 - v.s * v.cy}px) scale(${v.s})`;
+        lay.style.transform = `translate(${size.w / 2 - sx * v.cx}px, ${size.h / 2 - v.s * v.cy}px) scale(${sx}, ${v.s})`;
         // A compact card divides by the scale to keep its size: only the compact cards read it.
         if (m === "compact" && v.s !== lastS) {
           lay.style.setProperty("--s", String(v.s));
           lastS = v.s;
         }
         if (m === "compact") {
-          const lv = compactLevel(v.s);
-          if (lv.level !== levelRef.current) {
-            levelRef.current = lv.level;
-            lay.style.setProperty("--cw", `${lv.width}px`);
-            setLevel(lv.level);
+          const width = compactWidth(v, !!live.current.model.activity);
+          const level = Math.max(0, Math.floor((width - 132) / 12));
+          lay.style.setProperty("--sx", String(sx));
+          lay.style.setProperty("--cw", `${width}px`);
+          if (level !== levelRef.current) {
+            levelRef.current = level;
+            setLevel(level);
           }
         }
         // While the view moves the layer is one texture that the compositor moves; it is drawn sharp again at rest.
@@ -717,13 +721,13 @@ export default function GraphView(p: GraphViewProps) {
           const c = he.children[i] as HTMLElement;
           const h = list[i];
           if (!h) continue;
-          // A compact card is centred on the middle of its slot and is 132 px wide: the header starts at its left edge.
-          const cw = compactLevel(v.s).width;
+          // The header starts at the left edge of the centred card.
+          const cw = compactWidth(v, !!live.current.model.activity);
           const x = compact ? worldToScreen(v, size, { x: h.x + CARD_W / 2, y: 0 }).x - cw / 2 : worldToScreen(v, size, { x: h.x, y: 0 }).x;
           // A header is as wide as its column, so that two never overlap.
           // A column of several lanes has a header over all of them.
-          const more = (h.lanes - 1) * COL_W * v.s;
-          const w = compact ? Math.max(cw, COL_W * v.s - 4) + more : Math.min(CARD_W * v.s, COL_W * v.s - 10) + more;
+          const more = (h.lanes - 1) * COL_W * sx;
+          const w = compact ? Math.max(cw, COL_W * sx - 4) + more : Math.min(CARD_W * v.s, COL_W * sx - 10) + more;
           const form = headerForm(h.title, h.count, w, h.total);
           if (c.dataset.form !== form) c.dataset.form = form;
           c.hidden = form === "none" || x + w < 0 || x > size.w;
@@ -745,6 +749,9 @@ export default function GraphView(p: GraphViewProps) {
       const strict = visibleRect(v, size, 0);
       const inStrict = visibleIndices(g.pts, strict, CARD_W, CARD_H).filter(show);
       const next = decideMode({ scale: v.s, count: inStrict.length }, modeRef.current);
+      const half = halfFootprint(next, v.s);
+      setMoreBelow(g.pts.some((pt, i) => show(i) && pt.y + half.h / v.s > strict.y1 + 0.5 &&
+        pt.x + CARD_W / 2 >= strict.x0 && pt.x + CARD_W / 2 <= strict.x1));
       if (next !== modeRef.current) {
         modeRef.current = next;
         setMode(next);
@@ -807,7 +814,8 @@ export default function GraphView(p: GraphViewProps) {
       const tick = (now: number) => {
         const t = Math.min(1, (now - t0) / ms);
         const e = easeOut(t);
-        apply({ cx: from.cx + (to.cx - from.cx) * e, cy: from.cy + (to.cy - from.cy) * e, s: from.s * (to.s / from.s) ** e });
+        const spread = (from.spread ?? 1) * (1 - e) + (to.spread ?? 1) * e;
+        apply({ cx: from.cx + (to.cx - from.cx) * e, cy: from.cy + (to.cy - from.cy) * e, s: from.s * (to.s / from.s) ** e, spread });
         anim = t < 1 ? requestAnimationFrame(tick) : 0;
       };
       anim = requestAnimationFrame(tick);
@@ -828,16 +836,26 @@ export default function GraphView(p: GraphViewProps) {
       const sel = state.current.selectedId;
       const i = sel === null ? undefined : g.index.get(sel);
       const { count, cardable } = openingCards(live.current.model.nodes, live.current.shown, state.current.bundles);
-      return openingView({
+      const trail = !live.current.model.activity;
+      // Adjacent counted fans need a wider caption lane than full cards
+      // leave. Compact cards also let a tall fan open with more rows visible.
+      const adjacentGroup = trail && g.edges.some(e => relationships.current.ownerByEdge.has(e.id) &&
+        Math.abs(g.pts[e.src].x - g.pts[e.dst].x) <= COL_W);
+      const tall = (b.y1 - b.y0) * OPEN_FULL > size.h - PAD.top - PAD.bottom;
+      const small = trail && count <= OPEN_FULL_MAX;
+      const v = openingView({
         bounds: b,
         size,
-        pad: PAD,
-        floor: !live.current.model.activity && count <= OPEN_FULL_MAX ? OPEN_FULL : OPEN_FLOOR,
+        pad: trail ? { ...PAD, x: 16, left: 16 } : PAD,
+        floor: small ? adjacentGroup ? 0.9 : tall ? 0.75 : OPEN_FULL : OPEN_FLOOR,
+        maxScale: adjacentGroup ? 0.9 : undefined,
         // The findings are the last column, and what is read first: a small graph that has to be panned starts at them.
         anchor: live.current.model.activity || count <= OPEN_FULL_MAX ? "right" : "left",
         cardable,
         selected: i === undefined ? null : { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y },
       });
+      if (small && tall) v.spread = Math.max(1, (size.w - 32) / ((b.x1 - b.x0) * v.s));
+      return v;
     };
     const contentChanged = () => {
       if (userMoved.current) apply(viewRef.current);
@@ -854,6 +872,7 @@ export default function GraphView(p: GraphViewProps) {
       const v = viewRef.current;
       const c = { x: g.pts[i].x + CARD_W / 2, y: g.pts[i].y };
       const half = halfFootprint(modeRef.current ?? "cards", v.s);
+      if (modeRef.current === "compact") half.w = compactWidth(v, !!live.current.model.activity) / 2;
       // A card that is in view stays where it is, even next to the edge; one that is not goes in with some air around it.
       let to: View | null = panIntoView(v, size, PAD, c, half, 0) ? panIntoView(v, size, PAD, c, half, 16) : null;
       // And it never stays under the map.
@@ -888,15 +907,8 @@ export default function GraphView(p: GraphViewProps) {
       for (const { id, box } of hits) {
         if (pt.x >= box.x0 && pt.x <= box.x1 && pt.y >= box.y0 && pt.y <= box.y1) return relationships.current.edgeIndex.has(id) ? id : null;
       }
-      const v = viewRef.current;
-      const { geo } = live.current;
-      for (const { id } of hits) {
-        const index = relationships.current.edgeIndex.get(id);
-        if (index === undefined) continue;
-        const [a, b] = shapeEnds(geo, index).map(p => worldToScreen(v, sizeRef.current, p));
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const t = Math.min(1, Math.max(0, ((pt.x-a.x)*dx + (pt.y-a.y)*dy) / (dx*dx+dy*dy || 1)));
-        if (Math.hypot(pt.x-a.x-t*dx, pt.y-a.y-t*dy) < 6) return geo.edges[index].id;
+      for (const { id, path } of hits) {
+        if (relationships.current.edgeIndex.has(id) && touchesRoute(path, pt)) return id;
       }
       return null;
     };
@@ -1078,7 +1090,7 @@ export default function GraphView(p: GraphViewProps) {
         // The person has taken the view: nothing jumps. The canvas grows or shrinks at the right and the bottom,
         // and what was at the top left stays there. A node that is open is kept in view.
         const v = viewRef.current;
-        apply({ cx: v.cx + (now.w - before.w) / (2 * v.s), cy: v.cy + (now.h - before.h) / (2 * v.s), s: v.s });
+        apply(panBy(v, (before.w - now.w) / 2, (before.h - now.h) / 2));
         const sel = state.current.selectedId;
         if (sel !== null) ensureVisible(sel);
       } else apply(viewRef.current);
@@ -1610,6 +1622,7 @@ export default function GraphView(p: GraphViewProps) {
           }}>{openBundles.length === 1 ? "Collapse group" : "Collapse groups"}</button>}
         </div>
         {model.edges.length > 0 && <span className="relationship-hint muted small" data-labels-on={p.labelsOn}>
+          {moreBelow && <strong>↓ More below · </strong>}
           {pairCount} {pairCount === 1 ? "line" : "lines"} visible · Labels {p.labelsOn ? "on" : "off"} · Use [ and ] to browse relationships.
         </span>}
         {theme && <Minimap geo={geo} model={model} theme={theme} shown={shown} narrow={narrow} footprint={footprint} register={registerMinimap} onMove={onMinimap} />}

@@ -1,6 +1,8 @@
 import type { GraphDoc } from "../api";
 import type { GraphProjection } from "../graphApi";
 import { presentAssertion } from "./assertionPresentation";
+import type { P } from "./camera";
+import { crossesBox } from "./gutter";
 import { placeLabelsAt, type LabelBox } from "./labels";
 import type { GraphModel } from "./model";
 import { placeStableNodes, type SlotMap } from "./stableLayout";
@@ -60,11 +62,16 @@ export function viewSlots(model: GraphModel, prior: SlotMap) {
   return placeStableNodes(nodes, model.edges.map(e => ({ sourceId: e.source, targetId: e.target })), prior);
 }
 
-interface Candidate { x: number; y: number; label: string; w: number; priority: number; height?: number }
+interface Candidate { x: number; y: number; label: string; w: number; priority: number; height?: number; path?: P[] }
 
 export function admitPairs(candidates: Candidate[], size: { w: number; h: number }, occupied: LabelBox[], on: boolean) {
   const points = candidates.map((c, i) => ({ ...c, id: String(i), centred: true, r: 0 })).filter(c => c.label.trim());
-  return placeLabelsAt(points, size, { occupied, max: 36 }).map(({ id, box }) => ({
-    index: Number(id), box, caption: on ? candidates[Number(id)].label : null,
-  }));
+  const pairs: { index: number; box: LabelBox; caption: string | null }[] = [];
+  for (const { id, box } of placeLabelsAt(points, size, { occupied, max: 60 })) {
+    const index = Number(id);
+    const point = candidates[index];
+    if (pairs.some(p => crossesBox(point.path ?? [], p.box) || crossesBox(candidates[p.index].path ?? [], box))) continue;
+    pairs.push({ index, box, caption: on ? point.label : null });
+  }
+  return pairs;
 }

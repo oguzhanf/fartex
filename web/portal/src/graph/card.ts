@@ -65,7 +65,7 @@ export function compactGlyph(n: GNode): string | null {
 }
 
 /** How many characters of a name a compact card has room for, by width level (see `compactLevel`): 12 px text, about 6.2 px a letter. */
-export const nameBudget = (level: number): number => Math.floor((132 + 12 * Math.max(0, Math.min(3, level)) - 50) / 6.2);
+export const nameBudget = (level: number): number => Math.floor((132 + 12 * Math.max(0, Math.min(5, level)) - 50) / 6.2);
 
 /** The text that a card names the thing by: the file name for a process or a file (the whole path is in the title and the inspector). */
 export const baseOf = (n: GNode): string => (n.kind === "process" || n.kind === "file" ? baseName(n.raw) : n.raw);

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { showText } from "../text";
 import { SEV_TONE, type HostLink, type HostRow, type SevKey } from "./hosts";
 import { linkMap, miniTimelines } from "./hostsMapLayout";
-import { HostRelationship, hostRelationshipId, placeHostLabels, type RelationshipControls } from "./RelationshipTools";
+import { hostRelationshipId, type RelationshipControls } from "./RelationshipTools";
+import { HostRelationship, hostPairFits, placeHostLabels, useHostViewport } from "./HostRelationship";
 
 const SEV_WORD: Record<SevKey, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info", unrated: "Not rated" };
 const TONE_VAR: Record<string, string> = { critical: "var(--tone-critical)", bad: "var(--tone-bad)", wait: "var(--tone-wait)", neutral: "var(--text-2)" };
@@ -64,20 +65,25 @@ function LinkMap(p: Props & { w: number }) {
   const linkById = useMemo(() => new Map(links.map((l) => [hostRelationshipId(l), l])), [links]);
   const nameById = useMemo(() => new Map(rows.map((r) => [r.id, r.label])), [rows]);
   // Reserve the larger hover/focus radius even at rest so no gesture covers a caption.
-  const labels = useMemo(() => p.labelsOn ? placeHostLabels(
-    m.chords.map((c) => ({ ...c, id: hostRelationshipId(c) })), { w, h },
-    m.nodes.map(({ x, y }) => ({ x0: x - 8, y0: y - 8, x1: x + 8, y1: y + 8 })),
-  ) : null, [p.labelsOn, m, w, h]);
+  const { ref, view } = useHostViewport(m);
+  const shown = useMemo(() => {
+    const at = new Map(m.nodes.map(n => [n.id, n]));
+    const visible = m.chords.filter(c => hostPairFits(view, at.get(c.a)!, at.get(c.b)!, p.labelsOn ? c : undefined));
+    return p.labelsOn ? placeHostLabels(
+      visible.map(c => ({ ...c, id: hostRelationshipId(c) })), { w, h },
+      m.nodes.map(({ x, y }) => ({ x0: x - 8, y0: y - 8, x1: x + 8, y1: y + 8 })),
+    ) : new Set(visible.map(hostRelationshipId));
+  }, [p.labelsOn, m, w, h, view]);
   const [hover, setHover] = useState<string | null>(null);
   const active = hover ?? (selectedHostId ? `entity:${selectedHostId}` : null);
   return (
     <>
-      <svg className="hosts-linkmap" width={w} height={h} role="group" aria-label="The hosts on a circle, a line between two linked hosts">
+      <svg ref={ref} className="hosts-linkmap" width={w} height={h} role="group" aria-label="The hosts on a circle, a line between two linked hosts">
         {m.chords.map((c) => {
           const on = active !== null && (c.a === active || c.b === active);
           const id = hostRelationshipId(c);
           return <HostRelationship key={id} link={linkById.get(id)!} source={nameById.get(c.a) ?? ""} target={nameById.get(c.b) ?? ""}
-            x={c.x} y={c.y} show={labels?.has(id) === true} controls={p}
+            x={c.x} y={c.y} show={shown.has(id)} controls={p}
             className={`hm-chord${on ? " on" : active !== null ? " off" : ""}`} d={c.d} />;
         })}
         {m.nodes.map((n) => {
@@ -88,6 +94,7 @@ function LinkMap(p: Props & { w: number }) {
           return (
             <g
               key={n.id}
+              data-host-id={n.id}
               className={`hm-node${on ? " on" : ""}`}
               tabIndex={0}
               role="button"
@@ -116,7 +123,7 @@ function LinkMap(p: Props & { w: number }) {
       <p className="muted small">
         A line joins two hosts that share an account or an address, as in the list above; dashes mean inferred and dots mean possible. A dot has the colour of the worst finding on the host.
         {m.hidden > 0 ? ` The ${m.nodes.length} most linked hosts are drawn; ${m.hidden} more are in the rows.` : ""}
-        {labels && labels.size < m.chords.length ? " Overlapping links are listed below." : ""}
+        {p.labelsOn && shown.size < m.chords.length ? " Links that do not fit are listed below." : ""}
       </p>
     </>
   );

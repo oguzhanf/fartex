@@ -8,12 +8,12 @@ import { Safe } from "../ui";
 import { formatSpan, hostLinkLabel, MAX_PAIR_HOSTS, SEV_ORDER, SEV_TONE, type HostLink, type HostOverview, type HostRow, type NoHostRow, type SevKey } from "./hosts";
 import type { WorkView } from "./model";
 import { HostsMap } from "./HostsMap";
-import { hostDetail, HostRelationship, hostRelationshipId, placeHostLabels, RelationshipToggle, wrapHostLabel, type RelationshipControls } from "./RelationshipTools";
+import { hostDetail, hostRelationshipId, RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
+import { hostArc, HostRelationship, hostPairFits, placeHostLabels, useHostViewport } from "./HostRelationship";
 import { ViewSwitch } from "./ViewSwitch";
 
 /** The height of a row, in pixels. The arcs are placed by it, so a row never grows: a long title is cut at two lines (the full text is in its title). */
 export const ROW_H = 68;
-const ARC_W = 96;
 const SEV_WORD: Record<SevKey, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info", unrated: "Not rated" };
 
 const countPill = (k: SevKey, n: number): ToneInfo => ({ ...severityTone(k === "unrated" ? null : k), label: `${n} ${SEV_WORD[k]}` });
@@ -81,18 +81,16 @@ export function HostsOverviewView(p: Props) {
         .filter((x) => x.i >= 0 && x.j >= 0 && x.i !== x.j),
     [o.links, index],
   );
+  const { ref, view } = useHostViewport(arcs);
   const drawnArcs = useMemo(() => arcs.slice(0, 120).map(({ l, i, j }) => {
     const y1 = i * ROW_H + ROW_H / 2;
     const y2 = j * ROW_H + ROW_H / 2;
-    // At t=.5 the curve is at x=.5+.75*dx. Keep that midpoint in
-    // the middle of the gutter, clear of the neighbouring row controls.
-    const dx = (ARC_W / 2 - 0.5) / 0.75;
-    const label = hostLinkLabel(l);
-    return { l, label, lines: wrapHostLabel(label, ARC_W - 16), id: hostRelationshipId(l), x: ARC_W / 2,
-      y: (y1 + y2) / 2, d: `M2 ${y1} C ${dx} ${y1}, ${dx} ${y2}, 2 ${y2}` };
+    return { l, id: hostRelationshipId(l), ...hostArc(y1, y2, hostLinkLabel(l)) };
   }), [arcs]);
-  const arcLabels = useMemo(() => p.labelsOn ? placeHostLabels(drawnArcs,
-    { w: ARC_W, h: o.rows.length * ROW_H }) : null, [p.labelsOn, drawnArcs, o.rows.length]);
+  const gutter = Math.max(0, ...drawnArcs.map(c => c.width));
+  const visible = drawnArcs.filter(c => hostPairFits(view, c.a, c.b, p.labelsOn ? c : undefined) && c.apex <= view.x1);
+  const shown = p.labelsOn ? placeHostLabels(visible, { w: gutter, h: o.rows.length * ROW_H })
+    : new Set(visible.map(c => c.id));
   // The hosts that the hovered or selected host is linked to: their rows are marked, so a link can be followed with the eye.
   const partners = useMemo(() => {
     const s = new Set<string>();
@@ -162,7 +160,7 @@ export function HostsOverviewView(p: Props) {
           <p className="muted hosts-empty">No host is named in this case yet. Hosts appear when a rule matches events in an analysed log.</p>
         )}
         {(o.rows.length > 0 || o.noHost) && (
-          <div className="hosts-head" aria-hidden="true">
+          <div className="hosts-head" aria-hidden="true" style={{ marginRight: gutter }}>
             <span>Host</span>
             <span>Worst finding</span>
             <span>Findings by severity</span>
@@ -177,7 +175,8 @@ export function HostsOverviewView(p: Props) {
                   type="button"
                   className={`host-row${p.selectedHostId === r.entityId ? " selected" : ""}${r.worst ? "" : " quiet"}${partners.has(r.id) ? " partner" : ""}`}
                   data-tone={SEV_TONE[r.worst?.severity ?? "unrated"]}
-                  style={{ height: ROW_H - 8, marginTop: 4 }}
+                  data-host-id={r.id}
+                  style={{ height: ROW_H - 8 }}
                   onClick={() => p.onOpenHost(r.entityId)}
                   onMouseEnter={() => setHover(r.id)}
                   onFocus={() => setHover(r.id)}
@@ -214,16 +213,17 @@ export function HostsOverviewView(p: Props) {
             ))}
           </ul>
           {arcs.length > 0 && (
-            <svg className="host-arcs" width={ARC_W} height={o.rows.length * ROW_H} role="group" aria-label="Links between hosts">
-              {drawnArcs.map(({ l, id, x, y, lines, d }) => {
+            <svg ref={ref} className="host-arcs" width={gutter} height={o.rows.length * ROW_H} role="group" aria-label="Links between hosts">
+              {drawnArcs.map(arc => {
+                const { l, id, x, y, d } = arc;
                 const on = active !== null && (l.a === active || l.b === active);
                 const cls = `host-arc${on ? " on" : active !== null ? " off" : ""}`;
                 return (
                   <HostRelationship key={id} link={l} source={hostLabel(l.a)} target={hostLabel(l.b)}
-                    d={d} x={x} y={y} lines={lines} className={cls} show={arcLabels?.has(id) === true} controls={p} />
+                    d={d} x={x} y={y} arc={arc} className={cls} show={shown.has(id)} controls={p} />
                 );
               })}
-              {o.rows.map((r, i) => (r.links > 0 ? <circle key={r.id} className={`host-dot${active === r.id ? " on" : ""}`} cx={2} cy={i * ROW_H + ROW_H / 2} r={3} /> : null))}
+              {o.rows.map((r, i) => (r.links > 0 ? <circle key={r.id} className={`host-dot${active === r.id ? " on" : ""}`} cx={0} cy={i * ROW_H + ROW_H / 2} r={3} /> : null))}
             </svg>
           )}
         </div>

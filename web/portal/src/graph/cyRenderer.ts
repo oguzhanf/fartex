@@ -1,5 +1,6 @@
 import cytoscape from "cytoscape";
 import type { P } from "./camera";
+import { ARROW } from "./gutter";
 
 export interface Dot {
   id: string;
@@ -12,13 +13,38 @@ export interface Dot {
   pattern: string;
 }
 
-export interface Line {
-  id: string;
-  source: string;
-  target: string;
+interface Line {
+  path: P[];
   color: string;
   pattern: string;
   width: number;
+}
+
+// Cytoscape's straight edges and automatic endpoint clipping don't follow
+// the card gutters. Paint each admitted path once, on the caption canvas.
+function paintLines(ctx: CanvasRenderingContext2D, lines: Line[], ratio: number) {
+  ctx.save();
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.lineJoin = "round";
+  for (const { path, color, pattern, width } of lines) {
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = pattern === "dotted" ? "round" : "butt";
+    ctx.setLineDash(pattern === "dotted" ? [1, 4] : pattern === "dashed" ? [6, 4] : []);
+    ctx.beginPath();
+    ctx.moveTo(path[0].x, path[0].y);
+    for (const p of path.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    const { x, y } = path[path.length - 1];
+    const base = x + (path[0].x < x ? -ARROW : ARROW);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(base, y - 4);
+    ctx.lineTo(base, y + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 // The pinned Canvas renderer exposes renderTo in src/core/renderer.mjs,
@@ -41,11 +67,6 @@ export function createRenderer() {
         "background-color": "data(color)", "border-width": 1,
         "border-style": e => e.data("pattern"), "border-color": "data(border)",
       } },
-      { selector: "edge", style: {
-        "curve-style": "straight", "line-color": "data(color)", width: "data(width)",
-        "target-arrow-shape": "triangle", "target-arrow-color": "data(color)",
-        "line-style": e => e.data("pattern"), "arrow-scale": 0.7,
-      } },
     ],
   }) as unknown as CanvasCore;
   return {
@@ -54,7 +75,7 @@ export function createRenderer() {
       // One synchronous paint into the caption canvas. A delayed internal
       // Cytoscape refresh cannot expose a different frame underneath it.
       cy.batch(() => {
-        const keep = new Set([...dots, ...lines].map(item => item.id));
+        const keep = new Set(dots.map(item => item.id));
         cy.elements().filter(item => !keep.has(item.id())).remove();
         for (const { position, ...data } of dots) {
           const node = cy.getElementById(data.id);
@@ -65,17 +86,12 @@ export function createRenderer() {
             if (Object.entries(data).some(([key, value]) => node.data(key) !== value)) node.data(data);
           }
         }
-        for (const data of lines) {
-          const edge = cy.getElementById(data.id);
-          if (edge.length && (edge.data("source") !== data.source || edge.data("target") !== data.target)) edge.remove();
-          if (!edge.length || edge.removed()) cy.add({ data });
-          else edge.data(data);
-        }
       });
       cy.elements().boundingBox();
       ctx.save();
       cy.renderTo(ctx, ratio, { x: 0, y: 0 }, 1);
       ctx.restore();
+      paintLines(ctx, lines, ratio);
     },
   };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostLink, HostRow } from "./hosts";
 import { MAP_MAX_HOSTS, hostTurns, linkMap, miniTimelines, TIMELINE_MAX_HOSTS } from "./hostsMapLayout";
-import { hostLabelWidth, placeHostLabels, wrapHostLabel } from "./RelationshipTools";
+import { HOST_GUTTER, hostLabelWidth, placeHostLabels, hostPairFits, hostArc } from "./HostRelationship";
 
 const row = (n: number, over: Partial<HostRow> = {}): HostRow => ({
   id: `entity:h${n}`,
@@ -37,14 +37,42 @@ describe("linkMap: the hosts on a circle, a chord for each link", () => {
     expect(placeHostLabels(candidates, view, [{ x0: 190, y0: 40, x1: 206, y1: 56 }]).size).toBe(0);
   });
 
-  it("keeps arc captions inside the gutter and drops overlapping wrapped pairs", () => {
+  it("keeps all row arcs and leaders clear of the left-aligned caption column", () => {
+    const short = hostArc(34, 102, "shares account (log)");
+    const long = hostArc(34, 442, "shares account (possible)");
+    const far = hostArc(1394, 34, "shares account and address (inferred)");
+    expect(short.apex).toBeLessThan(long.apex);
+    for (const c of [short, long, far]) {
+      expect(c.y).toBe((c.a.y + c.b.y) / 2);
+      expect(c.apex).toBeLessThan(c.left - 8);
+      expect(c.left).toBe(short.left);
+      expect(c.x - hostLabelWidth(c.label) / 2).toBe(c.left);
+      expect(c.x + hostLabelWidth(c.label) / 2 + 3).toBeLessThanOrEqual(c.width);
+      const [x1, y1, dx, cy1, dx2, cy2, x2, y2] = c.d.replace(/[MC,]/g, "").split(" ").map(Number);
+      expect([x1, y1, cy1, cy2, x2, y2]).toEqual([0, c.a.y, c.a.y, c.b.y, 0, c.b.y]);
+      expect((dx + dx2) * 3 / 8).toBeCloseTo(c.apex);
+    }
+  });
+
+  it("fits full one-line captions in the gutter without overlapping neighbouring caption boxes including halos", () => {
     const label = "shares account and address (possible)";
-    const lines = wrapHostLabel(label, 80);
-    expect(lines.join(" ")).toBe(label);
-    expect(lines.every(line => hostLabelWidth(line) <= 80)).toBe(true);
-    const one = { id: "1", x: 48, y: 68, label, lines };
-    const near = { ...one, id: "2", y: 102 };
-    expect([...placeHostLabels([one, near], { w: 96, h: 204 })]).toEqual(["1"]);
+    expect(hostLabelWidth(label) + 12).toBeLessThanOrEqual(HOST_GUTTER);
+    const points = [68, 68, 87, 102, 136].map((y, i) => ({ id: String(i), x: HOST_GUTTER / 2, y, label }));
+    const ids = placeHostLabels(points, { w: HOST_GUTTER, h: 204 });
+    expect([...ids]).toEqual(["0", "3", "4"]);
+    const boxes = points.filter(p => ids.has(p.id)).map(p => ({ top: p.y - 11, bottom: p.y + 11 }));
+    boxes.forEach((box, i) => boxes.slice(i + 1).forEach(other => expect(other.top).toBeGreaterThan(box.bottom)));
+  });
+
+  it("rejects clipped endpoints or a clipped caption when scrolling in either direction", () => {
+    const view = { x0: 0, x1: 320, y0: 68, y1: 240 };
+    const a = { x: 4, y: 102 }, b = { x: 4, y: 170 };
+    const caption = { x: 150, y: 136, label: "shares account (log)" };
+    expect(hostPairFits(view, a, b, caption)).toBe(true);
+    expect(hostPairFits(view, { ...a, y: 34 }, b, caption)).toBe(false);
+    expect(hostPairFits(view, { ...b, y: 245 }, a, caption)).toBe(false);
+    expect(hostPairFits(view, a, b, { ...caption, y: 74 })).toBe(false);
+    expect(hostPairFits(view, a, b, { ...caption, x: 10 })).toBe(false);
   });
   it("puts every host with a link on the circle, inside the box, with its chords", () => {
     const rows = [row(0, { links: 2 }), row(1, { links: 1 }), row(2, { links: 1 }), row(3)];

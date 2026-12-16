@@ -81,8 +81,9 @@ function dense(count, supports) {
 const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true,
   args: ['--disable-component-update', '--disable-background-networking'] })
 
-// Observe actual native straight-line strokes separately from caption draws.
-// A two-point open path distinguishes an edge from node outlines and arrows.
+// Observe actual native strokes, filled arrowheads and caption backgrounds.
+// The fixture uses one CSS pixel per canvas pixel. Ignore the renderer's
+// separate Path2D node outlines and the hit regions used for interaction.
 function install() {
   const original = window.fetch
   window.fetch = (url, init) => {
@@ -92,29 +93,34 @@ function install() {
       window.invalidate = () => controller.enqueue(new TextEncoder().encode('id: ' + (++serial) + '\nevent: graph.changed\ndata: {}\n\n'))
     } }), { headers: { 'content-type': 'text/event-stream' } }))
   }
-  const counts = new WeakMap()
   const ctx = CanvasRenderingContext2D.prototype
-  for (const proto of [Path2D.prototype, ctx]) {
-    for (const name of ['moveTo', 'lineTo', 'closePath', 'arc', 'arcTo', 'quadraticCurveTo', 'bezierCurveTo']) {
-      const orig = proto[name]
-      proto[name] = function (...args) {
-        if (name === 'moveTo') counts.set(this, 0)
-        else counts.set(this, (counts.get(this) ?? 0) + (name === 'lineTo' ? 1 : 10))
-        return orig.apply(this, args)
+  const paths = new WeakMap()
+  for (const name of ['beginPath', 'moveTo', 'lineTo', 'roundRect', 'stroke', 'fill']) {
+    const orig = ctx[name]
+    ctx[name] = function (...args) {
+      if (this.canvas.matches('.graph-labels') && !(args[0] instanceof Path2D)) {
+        const [x, y, w, h] = args
+        const path = paths.get(this)
+        if (name === 'beginPath') paths.set(this, { points: [] })
+        if (name === 'moveTo' || name === 'lineTo') path?.points.push({ x, y })
+        if (name === 'roundRect') path.box = { left: x, top: y, right: x + w, bottom: y + h }
+        if (name === 'stroke' && path?.points.length >= 2) {
+          window.frame.lines.push(path.points)
+          window.frame.dashes.push(this.getLineDash())
+        }
+        if (name === 'fill' && path?.points.length === 3) window.frame.arrows.push(path.points)
+        if (name === 'fill' && path?.box) window.frame.background = path.box
       }
+      return orig.apply(this, args)
     }
   }
-  const clear = ctx.clearRect, stroke = ctx.stroke, text = ctx.fillText
+  const clear = ctx.clearRect, text = ctx.fillText
   ctx.clearRect = function (...args) {
     if (this.canvas.matches('.graph-labels')) {
-      window.frame = { lines: [], captions: [], time: document.timeline.currentTime }
+      window.frame = { lines: [], dashes: [], arrows: [], captions: [], boxes: [], time: document.timeline.currentTime }
       window.framesSeen?.push(window.frame)
     }
     return clear.apply(this, args)
-  }
-  ctx.stroke = function (p) {
-    if (this.canvas.matches('.graph-labels') && counts.get(p ?? this) === 1) window.frame.lines.push(this.getLineDash())
-    return stroke.apply(this, arguments)
   }
   ctx.fillText = function (word, ...args) {
     if (this.canvas.matches('.graph-labels') && /^(supports|holds|records|involves|logged on to|ran on|ran as|connected to|wrote)( \(\d+\))?$/.test(word)) {
@@ -124,6 +130,8 @@ function install() {
         window.frame.hover = [box.x + args[0] + 3, box.y + args[1]]
       }
       window.frame.captions.push(word)
+      window.frame.boxes.push({ ...window.frame.background, x: args[0], y: args[1], width: this.measureText(word).width })
+      window.frame.background = null
     }
     return text.call(this, word, ...args)
   }
@@ -133,7 +141,7 @@ function sample() {
   const hosts = document.querySelector('.graph.hosts')
   const all = selector => [...document.querySelectorAll(selector)]
   const names = all(hosts ? '.host-relationship' : '[aria-label="Relationships"] [role=listitem]').map(el => el.getAttribute('aria-label'))
-  const lines = hosts ? all('.host-relationship > path:first-of-type') : window.frame.lines
+  const lines = hosts ? all('.host-relationship > path:first-of-type').filter(el => getComputedStyle(el).visibility === 'visible') : window.frame.lines
   const captions = hosts ? all('.host-relationship-label').filter(el => getComputedStyle(el).visibility === 'visible' && el.textContent.trim()) : window.frame.captions
   const bare = hosts ? lines.filter(line => !captions.includes(line.parentElement.querySelector('text'))).length : lines.length - captions.length
   const positions = Object.fromEntries(all('.gcard,.hm-node').map(el => {
@@ -159,7 +167,184 @@ function stable(before, after) {
   for (const key of ['camera','selection','focus']) assert.equal(after[key], before[key], key)
 }
 
-let caught = 0, bundleCaught = 0
+function canvasGeometry() {
+  const { x, y, width, height } = document.querySelector('.graph-labels').getBoundingClientRect()
+  const cards = [...document.querySelectorAll('.gcard')].map(card => {
+    const r = card.getBoundingClientRect()
+    return { id: card.dataset.id, title: card.title, left: r.left - x, right: r.right - x, top: r.top - y, bottom: r.bottom - y }
+  })
+  const names = [...document.querySelectorAll('[aria-label="Relationships"] [role=listitem]')].map(el => el.getAttribute('aria-label'))
+  return { ...window.frame, cards, width, height, names }
+}
+
+const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+const midY = r => (r.top + r.bottom) / 2
+const near = (a, b) => Math.abs(a - b) <= 1
+function disjoint(boxes) {
+  for (let i = 0; i < boxes.length; i++) {
+    assert.ok(!boxes.slice(0, i).some(b => overlaps(b, boxes[i])), 'overlapping captions')
+  }
+}
+
+function checkCanvas({ cards, lines, arrows, captions, boxes, dashes, width, height, names }, doc, view, on) {
+  assert.equal(lines.length, arrows.length, 'missing arrow')
+  assert.equal(boxes.length, on ? lines.length : 0, 'missing caption box')
+  disjoint(boxes)
+  const kinds = new Set(), reached = new Set()
+  for (const [i, path] of lines.entries()) {
+    const start = path[0], end = path.at(-1)
+    const port = p => cards.find(c => near(midY(c), p.y) && (near(c.left, p.x) || near(c.right, p.x)))
+    const source = port(start), target = port(end)
+    assert.ok(source && target, 'unanchored route ' + JSON.stringify({ start, end }))
+    // Activity folds some uncited items into group cards. In that case
+    // check the fixture kind and the complete directed accessible name.
+    const matches = (card, id) => card.id === id ||
+      (card.id.startsWith('group:') && card.id.split(':')[1] === doc.nodes.find(n => n.id === id)?.entity_kind)
+    const edge = doc.edges.find(e => matches(source, e.sourceId) && matches(target, e.targetId) &&
+      names.includes(source.title + ' ' + e.label + ' ' + target.title + ' · ' + e.certainty[0].toUpperCase() + e.certainty.slice(1)))
+    const context = source.id.startsWith('case:')
+    const word = context && target.id.startsWith('evidence:') ? 'holds'
+      : context && target.id.startsWith('finding:') && !doc.edges.some(e => e.targetId === target.id && e.predicate === 'supports')
+        ? 'records' : edge?.label
+    assert.ok(word, 'unexpected directed pair ' + source.id + ' → ' + target.id)
+    kinds.add(word)
+    reached.add(target.id)
+    assert.deepEqual(dashes[i], { observed: [], inferred: [6, 4], possible: [1, 4] }[edge?.certainty ?? 'observed'],
+      'stroke certainty for ' + word)
+    // In Activity the source can be in a later column than its target.
+    const forward = source.left < target.left
+    const sign = forward ? 1 : -1
+    assert.ok(near(start.x, forward ? source.right : source.left) && near(end.x, forward ? target.left : target.right),
+      'wrong card edge')
+    const [tip, a, b] = arrows[i]
+    assert.ok(near(tip.x, end.x) && near(tip.y, end.y) && sign * (tip.x - a.x) > 0 && sign * (tip.x - b.x) > 0 &&
+      (a.y - tip.y) * (b.y - tip.y) < 0, 'arrow misses target')
+    for (let j = 1; j < path.length; j++) {
+      const p = path[j - 1], q = path[j]
+      assert.ok(p.x === q.x || p.y === q.y, 'diagonal route')
+      const segment = { left: Math.min(p.x, q.x), right: Math.max(p.x, q.x), top: Math.min(p.y, q.y), bottom: Math.max(p.y, q.y) }
+      assert.ok(!cards.some(c => c !== source && c !== target && overlaps(segment, c)), 'route crosses card')
+      assert.ok(!boxes.some((box, k) => i !== k && overlaps(segment, box)), 'route crosses unrelated caption')
+    }
+    if (!on) continue
+    assert.equal(captions[i], word, 'caption belongs to another route')
+    const box = boxes[i]
+    const gap = forward ? end.x - box.right : box.left - end.x
+    assert.ok(near(midY(box), midY(target)) && gap >= 0 && gap <= 18, 'caption detached from target')
+    const turn = path.at(-2)
+    assert.ok(turn.y === end.y && (forward ? turn.x <= box.left : turn.x >= box.right), 'caption outside final segment')
+    assert.ok(near(box.y, midY(box)) && box.x >= box.left && box.x + box.width <= box.right, 'text outside caption')
+    assert.ok(box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= height, 'clipped caption')
+    assert.ok(!cards.some(c => overlaps(box, c)), 'caption crosses card')
+  }
+  if (view === 'activity') {
+    for (const word of ['logged on to', 'connected to', 'involves']) assert.ok(kinds.has(word), 'suppressed ' + word)
+  } else {
+    const visible = cards.filter(c => c.id.startsWith('finding:') &&
+      c.top >= 34 && c.bottom <= height && c.left >= 0 && c.right <= width)
+    assert.ok(visible.length > 1, 'no visible fan')
+    for (const finding of visible) assert.ok(reached.has(finding.id), 'fan misses visible finding ' + finding.id)
+    console.log('Fan reaches all', visible.length, 'fully visible findings')
+  }
+}
+
+function hostGeometry() {
+  const body = document.querySelector('.hosts-body')
+  const viewport = body.getBoundingClientRect()
+  const visible = el => el && getComputedStyle(el).visibility === 'visible' && el.getClientRects().length
+  const links = []
+  for (const group of document.querySelectorAll('.host-relationship')) {
+    const path = group.querySelector('path:first-of-type')
+    const text = group.querySelector('.host-relationship-label')
+    const box = visible(text) ? text.getBoundingClientRect().toJSON() : null
+    if (!visible(path) && !box) continue
+    const arc = !!group.closest('.host-arcs')
+    const anchor = id => {
+      const node = document.querySelector((arc ? '.host-row' : '.hm-node') + '[data-host-id="' + id + '"]')
+      const r = (arc ? node : node.querySelector('circle')).getBoundingClientRect()
+      return { x: arc ? r.right : (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }
+    }
+    const point = length => {
+      const { x, y } = path.getPointAtLength(length).matrixTransform(path.getScreenCTM())
+      return { x, y }
+    }
+    links.push({ arc, box, single: text && text.querySelectorAll('tspan').length <= 1 && !!text.textContent.trim(),
+      anchors: [anchor(group.dataset.a), anchor(group.dataset.b)],
+      ends: visible(path) ? [point(0), point(path.getTotalLength())] : [] })
+  }
+  return { links, top: viewport.top, bottom: viewport.top + body.clientHeight,
+    left: viewport.left, right: viewport.left + body.clientWidth, scroll: body.scrollTop }
+}
+
+function checkHosts({ links, top, bottom, left, right }, on) {
+  disjoint(links.map(l => l.box).filter(Boolean))
+  for (const { ends, anchors, single, box } of links) {
+    assert.equal(ends.length, 2, 'orphan host caption')
+    assert.equal(!!box, on, 'bare host line')
+    if (on) {
+      assert.ok(single && box.height < 22, 'wrapped host caption')
+      assert.ok(box.top >= top && box.bottom <= bottom && box.left >= left && box.right <= right, 'clipped host caption')
+    }
+    for (const end of ends) {
+      assert.ok(end.y >= top && end.y <= bottom && end.x >= left && end.x <= right, 'host endpoint clipped on scroll')
+    }
+    for (const anchor of anchors) {
+      assert.ok(ends.some(p => near(p.x, anchor.x) && near(p.y, anchor.y)), 'line misses host')
+    }
+  }
+}
+
+async function scrollHosts(page, on, mutate) {
+  const body = page.locator('.hosts-body')
+  for (const position of ['top', 'rows', 'map']) {
+    await body.evaluate((el, position) => {
+      const map = el.querySelector('.hosts-linkmap').getBoundingClientRect()
+      const center = el.scrollTop + map.y - el.getBoundingClientRect().y + (map.height - el.clientHeight) / 2
+      el.scrollTop = position === 'top' ? 0 : position === 'rows' ? 153 : center
+    }, position)
+    await page.waitForTimeout(100)
+    const data = await page.evaluate(hostGeometry)
+    checkHosts(data, on)
+    if (position !== 'top') assert.ok(data.scroll > 0, 'Hosts did not scroll')
+    if (position === 'top') assert.ok(data.links.some(l => l.arc), 'no row links')
+    if (position === 'map') assert.ok(data.links.some(l => !l.arc), 'no ring links')
+    if (mutate && position === 'map') {
+      const [first, second] = data.links.filter(l => !l.arc)
+      assert.ok(second, 'need two ring captions')
+      second.box = first.box
+      assert.throws(() => checkHosts(data, on), /overlapping captions/)
+      geometryCaught++
+    }
+    if (mutate && position === 'top') {
+      const link = data.links.find(l => l.arc)
+      link.ends[0].x += 8
+      assert.throws(() => checkHosts(data, on), /line misses host/)
+      link.ends[0].y = data.top - 1
+      assert.throws(() => checkHosts(data, on), /endpoint clipped/)
+      geometryCaught += 2
+    }
+  }
+  await body.evaluate(el => { el.scrollTop = 0 })
+  await page.waitForTimeout(100)
+}
+
+// Mutate the measured geometry without changing the next frame or still.
+function mutateCanvas(data, doc, view) {
+  const check = () => checkCanvas(data, doc, view, true)
+  data.arrows[0][0].x += 12
+  assert.throws(check, /arrow misses target/)
+  data.arrows[0][0].x -= 12
+  data.boxes[0].top += 6
+  assert.throws(check, /caption detached/)
+  data.boxes[0].top -= 6
+  const p = data.lines[0][0], q = data.lines[0][1]
+  const x = (p.x + q.x) / 2, y = (p.y + q.y) / 2
+  data.cards.push({ left: x - 2, right: x + 2, top: y - 2, bottom: y + 2 })
+  assert.throws(check, /route crosses card/)
+  geometryCaught += 3
+}
+
+let caught = 0, bundleCaught = 0, geometryCaught = 0
 async function exercise(theme, view, doc, groupWord) {
   const host = view === 'hosts', mid = doc.nodes.length === 60
   const findings = doc.nodes.filter(n => n.kind === 'finding')
@@ -194,7 +379,7 @@ async function exercise(theme, view, doc, groupWord) {
   const shot = name => page.screenshot({ path: '/results/' + name + '.png' })
   const settle = () => page.waitForTimeout(450)
   const button = page.locator('.relationship-toggle')
-  const focus = page.locator(host ? '.host-relationship' : 'button.gcard').first()
+  const focus = page.locator(host ? '.host-relationship[tabindex="0"]' : 'button.gcard').first()
   const mutate = theme === 'light' && view === 'trail' && !mid
   const grow = async () => {
     append = true
@@ -206,7 +391,7 @@ async function exercise(theme, view, doc, groupWord) {
     await page.locator('a.row-link').first().waitFor()
     assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(e => e.name.includes('GraphView-'))), false)
     if (groupWord) {
-      await bundles(page, theme, findings, groupWord, grow, shot)
+      await bundles(page, theme, doc, findings, groupWord, grow, shot)
       return
     }
     await page.goto(origin + '/#/cases/' + CASE_ID)
@@ -222,7 +407,17 @@ async function exercise(theme, view, doc, groupWord) {
       console.log(doc.nodes.length, theme, view, on, row.lines, row.captions, row.names.length)
       if (!mid) await shot(view + '-' + (on ? 'on-' : 'off-') + theme)
       else if (on && (theme === 'light' || view === 'trail')) await shot((view === 'trail' ? 'case' : view) + '-60-' + theme)
+      else if (!on && view === 'trail' && theme === 'light') await shot('case-60-labels-off-light')
       verify(row, on)
+      if (mid) {
+        const mutateGeometry = on && theme === 'light'
+        if (host) await scrollHosts(page, on, mutateGeometry)
+        else {
+          const data = await page.evaluate(canvasGeometry)
+          checkCanvas(data, doc, view, on)
+          if (mutateGeometry) mutateCanvas(data, doc, view)
+        }
+      }
       if (view === 'trail') {
         assert.equal(row.names.filter(n => n.includes('Session-01.evtx supports Session signal 10')).length, 2)
         if (!mid) assert.equal(row.words.filter(t => t === 'supports').length, on ? 1 : 0)
@@ -244,6 +439,12 @@ async function exercise(theme, view, doc, groupWord) {
       await settle()
       verify(await page.evaluate(sample), on)
       await focus.press(']')
+      if (host) {
+        // The relationship list receives keyboard focus below both SVGs.
+        // Return to the rows before requiring visible lines again.
+        await page.locator('.inspect-link:focus').waitFor()
+        await page.locator('.hosts-body').evaluate(el => { el.scrollTop = 0 })
+      }
       await settle()
       verify(await page.evaluate(sample), on)
       if (!on) await traverse(page, host, row.names)
@@ -278,7 +479,11 @@ async function exercise(theme, view, doc, groupWord) {
       assert.equal(await button.getAttribute('aria-pressed'), 'false')
     }
     if (!host) await focus.press('ArrowRight')
-    else await focus.focus()
+    else {
+      await page.locator('.hosts-body').evaluate(el => { el.scrollTop = 0 })
+      await settle()
+      await focus.focus()
+    }
     await settle()
     const before = await page.evaluate(sample)
     if (!host) assert.ok(before.selection && before.focus)
@@ -365,7 +570,7 @@ function checkCount(row, n, word) {
   assert.ok(row.names.some(name => name.includes(word + ' (' + n + ')')), 'counted accessible name')
 }
 
-async function bundles(page, theme, findings, word, grow, shot) {
+async function bundles(page, theme, doc, findings, word, grow, shot) {
   const n = findings.length
   const card = page.locator('.gcard.bundle .gcard-main')
   // Time the case route from the already loaded case list. A stable draw has
@@ -450,6 +655,7 @@ async function bundles(page, theme, findings, word, grow, shot) {
   })
   assert.ok(visible && expanded.words.filter(c => c === word).length <= visible, 'expanded fan reaches offscreen findings')
   if (n === 500 && theme === 'light') await shot('case-500-expanded')
+  if (n === 500) checkCanvas(await page.evaluate(canvasGeometry), doc, 'trail', true)
   await page.getByRole('button', { name: 'Collapse group' }).click()
   await card.waitFor()
   await card.focus()
@@ -504,6 +710,10 @@ try {
   if (!only || only === '8') {
     assert.equal(caught, 4)
     console.log('Relationship mutations caught ' + caught + '/4')
+  }
+  if (!only || only === '60') {
+    assert.equal(geometryCaught, 9)
+    console.log('Geometry mutations caught ' + geometryCaught + '/9')
   }
   if (!only || only === '500') {
     for (const theme of ['light','dark']) await exercise(theme, 'trail', dense(500, false), 'records')

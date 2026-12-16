@@ -53,6 +53,19 @@ describe("visibleRect", () => {
 });
 
 describe("zoomAt", () => {
+  it("keeps the same anchor and drag distances when a compact trail uses spare horizontal space", () => {
+    const v: View = { cx: 140, cy: 60, s: 0.75, spread: 1.2 };
+    const p = { x: 240, y: 100 };
+    const anchor = worldToScreen(v, size, p);
+    near(anchor.x, 590);
+    near(anchor.y, 330);
+    const moved = worldToScreen(panBy(v, 87, -25), size, p);
+    near(moved.x, anchor.x + 87);
+    near(moved.y, anchor.y - 25);
+    const zoomed = worldToScreen(zoomAt(v, size, 1.4, anchor), size, p);
+    near(zoomed.x, anchor.x);
+    near(zoomed.y, anchor.y);
+  });
   it("keeps the world point under the pointer where it was", () => {
     const v: View = { cx: 100, cy: 50, s: 0.6 };
     const anchor = { x: 800, y: 100 };

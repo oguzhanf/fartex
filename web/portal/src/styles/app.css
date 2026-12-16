@@ -1694,16 +1694,16 @@ table.mini td {
   font-size: 12px;
 }
 
-/* A compact card: 132 x 26 px at every scale. The layer sets --s (its scale); the card divides by it. */
+/* Compact cards keep their pixel size as the camera moves their centres. */
 .gcard.compact {
   gap: 5px;
-  /* The width steps with the scale (132 to 168 px): the layer holds it in --cw. */
+  /* The router and layer agree on the width after reserving the caption lane. */
   width: var(--cw, 132px);
   height: 26px;
   padding: 0 5px 0 4px;
   border-radius: 5px;
   font-size: 12px;
-  transform: translate(var(--x), var(--y)) scale(calc(1 / var(--s, 1))) translate(-50%, -50%);
+  transform: translate(var(--x), var(--y)) scale(calc(1 / var(--sx, 1)), calc(1 / var(--s, 1))) translate(-50%, -50%);
   transform-origin: 0 0;
   /* Its own compositor layer: a zoom changes only the transform of each card, and nothing is painted again. */
   will-change: transform;
@@ -1712,6 +1712,14 @@ table.mini td {
   width: 18px;
   height: 18px;
   border-radius: 4px;
+}
+/* The Activity column already identifies the kind. Keep the compact
+   names readable alongside their relationship captions. */
+.glayer[data-view="activity"] .gcard.compact:not(.group) .gcard-tile {
+  display: none;
+}
+.glayer[data-view="activity"] .gcard.compact .gcard-name {
+  font-size: 11px;
 }
 .gcard.compact .gcard-name {
   display: block;
@@ -2534,7 +2542,6 @@ button.entity-row .entity-name {
   font-size: var(--fs-small);
 }
 
-/* In compact cards the gutter is a few pixels: the word of a line would lie over the cards on both sides. The inspector lists the connections. */
 /* --- Real-data pass: flags and claims --------------------------------------------------- */
 .flag {
   display: inline-block;
@@ -2590,7 +2597,6 @@ button.entity-row .entity-name {
 }
 .hosts-head {
   padding: 0 var(--s3) var(--s1) calc(var(--s3) + 4px);
-  margin-right: 96px;
   color: var(--text-2);
   font-size: var(--fs-small);
   font-weight: 600;
@@ -2603,18 +2609,31 @@ button.entity-row .entity-name {
 .hosts-rows {
   display: flex;
   align-items: flex-start;
+  min-width: 760px;
 }
 .hosts-list {
   flex: 1;
-  min-width: 0;
+  min-width: 464px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .host-arcs {
   flex: none;
-  margin-left: var(--s2);
   overflow: visible;
+}
+.host-arcs .host-relationship-label {
+  pointer-events: visiblePainted;
+  cursor: pointer;
+}
+.host-arcs .host-relationship:is(:hover, :focus, [data-selected="true"]) > line {
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+  opacity: 1;
+}
+.hosts-list > li {
+  display: flex;
+  align-items: center;
 }
 .host-row {
   position: relative;
@@ -2726,9 +2745,9 @@ button.entity-row .entity-name {
 }
 .host-arc {
   fill: none;
-  stroke: color-mix(in srgb, var(--edge) 70%, transparent);
-  stroke-width: 1px;
-  opacity: 0.35;
+  stroke: var(--text-2);
+  stroke-width: 1.5px;
+  opacity: 0.75;
 }
 .host-arc.inferred {
   stroke-dasharray: 3 4;
@@ -2739,7 +2758,7 @@ button.entity-row .entity-name {
   opacity: 1;
 }
 .host-arc.off {
-  opacity: 0.12;
+  opacity: 0.45;
 }
 .host-dot {
   fill: var(--edge);
@@ -2768,7 +2787,7 @@ button.entity-row .entity-name {
   margin: 0 0 var(--s2);
 }
 /* Narrow: the counts go under the worst finding, so that nothing is cut. */
-@container (max-width: 780px) {
+@container (max-width: 1220px) {
   .hosts-head {
     display: none;
   }

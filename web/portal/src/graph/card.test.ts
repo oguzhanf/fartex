@@ -126,6 +126,7 @@ describe("the name on a compact card", () => {
   it("has a budget that grows with the width of the card", () => {
     expect(nameBudget(0)).toBeLessThan(nameBudget(3));
     expect(nameBudget(3)).toBeGreaterThanOrEqual(18);
+    expect(nameBudget(5)).toBeGreaterThanOrEqual("Connection change 03".length);
     expect(nameBudget(0)).toBeGreaterThanOrEqual(12);
   });
   it("is the file name for a process and a file, cut in the middle, then made safe", () => {

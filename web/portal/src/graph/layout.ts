@@ -13,7 +13,7 @@ import type { IconName } from "../Icons";
 import type { GNode, GraphModel } from "./model";
 
 /** From the left edge of one column to the left edge of the next. */
-export const COL_W = 322;
+export const COL_W = 330;
 /**
  * From the middle of one row to the middle of the next. A card is 52 tall, so 8 units stay free between two:
  * an edge passes there, and a compact card (26 px) has a slot of 30 px at half scale.

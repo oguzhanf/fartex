@@ -6,6 +6,7 @@
  * the headers, the minimap) uses the same numbers in the same frame.
  */
 import { CARD_H, CARD_W, COL_W, GUTTER, slotToXY, type Slot } from "./layout";
+import { LOD } from "./lod";
 
 export interface View {
   /** The world point at the middle of the canvas. */
@@ -13,6 +14,8 @@ export interface View {
   cy: number;
   /** Pixels per world unit. */
   s: number;
+  /** Compact trails can fit more width than height. Stretch the spacing, never the text. */
+  spread?: number;
 }
 export interface Size {
   w: number;
@@ -56,12 +59,16 @@ const R = 2 * BBOX_HALF;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+export function horizontalScale(v: View) {
+  return Math.max(v.s, Math.min(LOD.cardsLeaveScale, v.s * (v.spread ?? 1)));
+}
+
 export function worldToScreen(v: View, size: Size, p: P): P {
-  return { x: size.w / 2 + v.s * (p.x - v.cx), y: size.h / 2 + v.s * (p.y - v.cy) };
+  return { x: size.w / 2 + horizontalScale(v) * (p.x - v.cx), y: size.h / 2 + v.s * (p.y - v.cy) };
 }
 
 export function screenToWorld(v: View, size: Size, p: P): P {
-  return { x: v.cx + (p.x - size.w / 2) / v.s, y: v.cy + (p.y - size.h / 2) / v.s };
+  return { x: v.cx + (p.x - size.w / 2) / horizontalScale(v), y: v.cy + (p.y - size.h / 2) / v.s };
 }
 
 /** The world area that is on screen, grown by `margin` world units on every side. */
@@ -75,16 +82,17 @@ export function visibleRect(v: View, size: Size, margin = 0): Rect {
 export function zoomAt(v: View, size: Size, factor: number, anchor: P): View {
   const s = clamp(v.s * factor, MIN_SCALE, MAX_SCALE);
   const w = screenToWorld(v, size, anchor);
-  return { cx: w.x - (anchor.x - size.w / 2) / s, cy: w.y - (anchor.y - size.h / 2) / s, s };
+  const next = { ...v, s };
+  return { ...next, cx: w.x - (anchor.x - size.w / 2) / horizontalScale(next), cy: w.y - (anchor.y - size.h / 2) / s };
 }
 
 /** Move the content by (dx, dy) screen pixels. */
 export function panBy(v: View, dx: number, dy: number): View {
-  return { cx: v.cx - dx / v.s, cy: v.cy - dy / v.s, s: v.s };
+  return { ...v, cx: v.cx - dx / horizontalScale(v), cy: v.cy - dy / v.s };
 }
 
 export function centerOn(v: View, p: P): View {
-  return { cx: p.x, cy: p.y, s: v.s };
+  return { ...v, cx: p.x, cy: p.y };
 }
 
 /** The box that holds every card of these slots. */
@@ -130,8 +138,8 @@ export function defaultView(bounds: Rect, size: Size, pad: Pad): View {
  * `floor` (a little above the scale at which compact cards begin), and what does not fit is reached by a pan: the view starts at the
  * first column (or the last, with `anchor: "right"`) and the first row, or, when a card is selected, with that card in the middle of the canvas.
  */
-export function openingView(o: { bounds: Rect; size: Size; pad: Pad; floor: number; cardable: boolean; selected: P | null; anchor?: "left" | "right" }): View {
-  const fit = defaultView(o.bounds, o.size, o.pad);
+export function openingView(o: { bounds: Rect; size: Size; pad: Pad; floor: number; cardable: boolean; selected: P | null; anchor?: "left" | "right"; maxScale?: number }): View {
+  const fit = fitView(o.bounds, o.size, o.pad, o.maxScale);
   if (!o.cardable || fit.s >= o.floor) return fit;
   const s = o.floor;
   const r = safeRect(o.size, o.pad);
