@@ -283,6 +283,16 @@ Generate the key once when establishing trust or during an approved rotation. Au
 
 **Shared fixture checks for Tasks 6, 8 and 9, 2026-12-16 — provisional, awaiting owner.** Container Go 1.26.12 and disposable PostgreSQL 17.12 with SCRAM on named volumes. Including subtests, Task 8 added 31 passes and Task 9 added 155. The executable Git index check ran and passed. Default first run **3,586/3/29** passed/failed/skipped. The existing lakequery deadline test observed cancellation instead of deadline expiry, also failing both parent tests. The full default repeat on a fresh database passed **3,589/0/29** without a code change. `fartex_fake` passed **3,604/0/29**. The cause of the first failure remains unresolved.
 
+**As-built, 2026-12-16 — provisional, awaiting owner.** Follow-up to the shared checks for Tasks 6, 8 and 9. The [scan broker](../../internal/lakequery/broker.go#L262) could call its local cancel function after the parent closed `Done` but before the engine received the deadline. The broker now lets an expired parent propagate `context.DeadlineExceeded` to the engine. It still cancels promptly on scope revocation while the parent is active. The caller receives an empty page and `ErrUnavailable` on timeout.
+
+| Focused check (passes/runs) | Before | After |
+| --- | --- | --- |
+| [Original deadline test](../../internal/lakequery/runner_test.go#L316), two CPUs | 199/200, one `context.Canceled` | 200/200 |
+| Original deadline test, pinned to one CPU with `taskset` | 200/200 | 200/200 |
+| [Deterministic regression](../../internal/lakequery/runner_test.go#L289) delaying child notification | 0/1 | 200/200 |
+
+These focused fixture runs exercise deadline propagation only. They do not establish S10 performance or deployment qualification. Tasks 6, 8 and 9 remain open.
+
 ## What can be verified without the lab or a live model
 
 - Signed fixture vectors, manifest/provenance/SBOM coverage, pin and rollback protection, package reproducibility and negative bootstrap paths can run in isolated containers. A signed fixture never qualifies the owner release root.

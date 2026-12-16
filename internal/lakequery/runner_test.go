@@ -226,6 +226,22 @@ func checkQueryManifestPaths(t *testing.T) {
 	}
 }
 
+// delayedDeadline separates notification of the parent deadline from its
+// propagation to children. A child must not be explicitly canceled in that gap.
+type delayedDeadline struct {
+	context.Context
+	release chan struct{}
+}
+
+func (d delayedDeadline) Value(any) any { return nil }
+func (d delayedDeadline) Err() error    { return context.Cause(d.Context) }
+func (d delayedDeadline) AfterFunc(f func()) func() bool {
+	return context.AfterFunc(d.Context, func() {
+		<-d.release
+		f()
+	})
+}
+
 func checkQueryLimits(t *testing.T) {
 	root := openQueryRoot(t)
 	seg, events := sealLocalQueryRows(t, root)
@@ -269,6 +285,33 @@ func checkQueryLimits(t *testing.T) {
 		}}
 		page, err := client.Search(t.Context(), snap, q)
 		assertClosedPage(t, page, err, ErrLimit)
+	})
+	t.Run("deadline_before_child_notification", func(t *testing.T) {
+		parent, expire := context.WithCancelCause(t.Context())
+		defer expire(nil)
+		ctx := delayedDeadline{parent, make(chan struct{})}
+		observed := make(chan error, 1)
+		b := Broker{Authority: testAuthority{}, Root: root,
+			Engine: testEngine(func(child context.Context, _ EngineRequest, _ []SegmentInput) ([]analysis.Event, error) {
+				expire(context.DeadlineExceeded)
+				<-child.Done()
+				observed <- child.Err()
+				return nil, child.Err()
+			}),
+		}
+		result := b.runScan(ctx, snap, EngineRequest{CaseID: snap.CaseID, Query: q}, Limits{}.bounded(), false)
+		close(ctx.release)
+		if !errors.Is(result.err, ErrUnavailable) {
+			t.Fatalf("scan error = %v", result.err)
+		}
+		select {
+		case err := <-observed:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("engine cancellation = %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("engine never observed the deadline")
+		}
 	})
 	t.Run("deadline_cancels_engine", func(t *testing.T) {
 		cancelled := make(chan error, 1)

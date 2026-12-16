@@ -260,7 +260,13 @@ func (b *Broker) runScan(ctx context.Context, snap analysis.Snapshot, req Engine
 		return scanResult{err: ErrUnavailable}
 	}
 	scanCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	defer func() {
+		// The parent can close Done before propagating its deadline to
+		// scanCtx. Only cancel locally on completion or live revocation.
+		if ctx.Err() == nil {
+			cancel()
+		}
+	}()
 	done := make(chan scanResult, 1)
 	go func() {
 		result := b.scan(scanCtx, snap, req, l)

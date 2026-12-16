@@ -3,11 +3,16 @@ package ledger_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +43,102 @@ func (p *projectionProvider) GenerateTurn(ctx context.Context, request gateway.T
 	p.frames = append(p.frames, frame)
 	p.mu.Unlock()
 	return p.Provider.GenerateTurn(ctx, request)
+}
+
+type projectionTransport struct {
+	http.RoundTripper
+	key   string
+	check func(string, []byte)
+	turns int
+}
+
+func (p *projectionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	keys := req.Header.Values(gateway.GatewayKeyHeader)
+	if len(keys) != 1 || keys[0] != p.key || req.Method != http.MethodPost || req.URL.Path != "/v1/turn" || req.GetBody == nil {
+		return nil, errors.New("unexpected projection gateway request")
+	}
+	// Inspect a copy without the one required authentication header.
+	copyReq := req.Clone(req.Context())
+	copyReq.Header.Del(gateway.GatewayKeyHeader)
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	copyReq.Body = body
+	request, err := httputil.DumpRequest(copyReq, true)
+	if err != nil {
+		return nil, err
+	}
+	p.check("gateway request", request)
+	resp, err := p.RoundTripper.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	response, err := httputil.DumpResponse(resp, true)
+	if err != nil {
+		resp.Body.Close()
+		return nil, err
+	}
+	p.check("gateway response", response)
+	if resp.StatusCode == http.StatusOK {
+		p.turns++
+	}
+	return resp, nil
+}
+
+// Mirror the offline M2 scanner for ASCII fixture markers. Include only
+// complete base64 sextets so prefixes and suffixes may share an encoding.
+func projectionCanaries(markers ...string) func([]byte) bool {
+	var patterns [][]byte
+	for _, marker := range markers {
+		raw := []byte(marker)
+		h := hex.EncodeToString(raw)
+		le, be := make([]byte, 2*len(raw)), make([]byte, 2*len(raw))
+		for i, c := range raw {
+			le[2*i], be[2*i+1] = c, c
+		}
+		patterns = append(patterns, raw, []byte(h), []byte(strings.ToUpper(h)), le, be)
+		for shift := range 3 {
+			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
+				s := enc.EncodeToString(append(make([]byte, shift), raw...))
+				patterns = append(patterns, []byte(s[(8*shift+5)/6:8*(len(raw)+shift)/6]))
+			}
+		}
+	}
+	escaped := regexp.MustCompile("(?:%|\\\\u00)[0-9a-fA-F]{2}")
+	return func(data []byte) bool {
+		decoded := escaped.ReplaceAllFunc(data, func(b []byte) []byte {
+			n, _ := strconv.ParseUint(string(b[len(b)-2:]), 16, 8)
+			return []byte{byte(n)}
+		})
+		for _, pattern := range patterns {
+			if bytes.Contains(data, pattern) || bytes.Contains(decoded, pattern) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func TestM2ProjectionCanaryEncodings(t *testing.T) {
+	const marker = "fixture-~?marker"
+	contains := projectionCanaries(marker)
+	if contains([]byte("ordinary fixture data")) {
+		t.Fatal("clean sample matched")
+	}
+	hexMarker := hex.EncodeToString([]byte(marker))
+	samples := []string{marker, hexMarker, strings.ToUpper(hexMarker), "fixture%2d~\\u003fmarker",
+		strings.Join(strings.Split(marker, ""), "\x00") + "\x00", "\x00" + strings.Join(strings.Split(marker, ""), "\x00")}
+	for _, prefix := range []string{"", "x", "xy"} {
+		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawURLEncoding} {
+			samples = append(samples, encoding.EncodeToString([]byte(prefix+marker+"tail")))
+		}
+	}
+	for i, sample := range samples {
+		if !contains([]byte(sample)) {
+			t.Errorf("canary encoding %d missed", i)
+		}
+	}
 }
 
 func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
@@ -201,23 +302,28 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	runner := agents.Runner{Store: investigator, Gateway: agents.NewGatewayClient(server.URL, key)}
+	containsCanary := projectionCanaries(key, credentials, evidenceSecret, derivedSecret, connectorSecret, "fixture-hostile", restricted.ID,
+		restrictedFinding, restrictedEntity, sealedID, sealedObject, grant.CollectionID, f.scope.Target.ID, f.scope.Target.ProfileID)
+	assertSafe := func(name string, data []byte) {
+		t.Helper()
+		if len(data) == 0 || containsCanary(data) {
+			t.Errorf("%s missing or contains a forbidden projection marker", name)
+		}
+	}
+	client := agents.NewGatewayClient(server.URL, key)
+	traffic := &projectionTransport{RoundTripper: client.HTTP.Transport, key: key, check: assertSafe}
+	client.HTTP.Transport = traffic
+	runner := agents.Runner{Store: investigator, Gateway: client}
 	if out, err := runner.Run(ctx, run.ID); err != nil || out.Status != ledger.AgentDone {
-		t.Fatalf("run = %+v (%v)", out, err)
+		t.Fatal("projection run did not finish successfully")
+	}
+	if traffic.turns != 3 {
+		t.Fatalf("got %d successful gateway exchanges, want 3", traffic.turns)
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
 	if len(provider.frames) != 3 {
 		t.Fatalf("got %d provider frames, want first, follow-up and replay", len(provider.frames))
-	}
-	assertSafe := func(name string, data []byte) {
-		t.Helper()
-		for _, marker := range []string{credentials, evidenceSecret, derivedSecret, connectorSecret, "fixture-hostile", restricted.ID,
-			restrictedFinding, restrictedEntity, sealedID, sealedObject, grant.CollectionID, f.scope.Target.ID, f.scope.Target.ProfileID} {
-			if bytes.Contains(data, []byte(marker)) {
-				t.Errorf("%s contains a forbidden projection marker: %q", name, marker)
-			}
-		}
 	}
 	for i, frame := range provider.frames {
 		assertSafe("provider frame "+strconv.Itoa(i+1), frame)
@@ -227,9 +333,9 @@ func TestM2AgentProjectionKeepsRestrictedDataOut(t *testing.T) {
 			t.Errorf("allowed link %s missing in follow-up or replay", id)
 		}
 	}
-	steps, _, err := f.roles.API.AgentSteps(ctx, run.ID, 0, 100)
-	if err != nil || len(steps) == 0 {
-		t.Fatalf("agent trace = %d steps (%v)", len(steps), err)
+	steps, more, err := f.roles.API.AgentSteps(ctx, run.ID, 0, 100)
+	if err != nil || len(steps) == 0 || more {
+		t.Fatalf("incomplete agent trace = %d steps, more=%t (%v)", len(steps), more, err)
 	}
 	trace, err := json.Marshal(steps)
 	if err != nil {
