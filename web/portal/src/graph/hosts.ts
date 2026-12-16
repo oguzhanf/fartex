@@ -78,15 +78,16 @@ export interface LinkVia {
   id: string;
   kind: "account" | "address";
   label: string;
-  certainty: "observed" | "inferred";
+  certainty: "observed" | "inferred" | "possible";
 }
 export interface HostLink {
+  evidence?: import("../graphApi").EvidenceLink[];
   /** Graph ids of the two hosts, in the order of the rows. */
   a: string;
   b: string;
   via: LinkVia[];
   /** `inferred` when any edge that makes the link is inferred. */
-  certainty: "observed" | "inferred";
+  certainty: "observed" | "inferred" | "possible";
 }
 /** Host links are undirected and are derived from shared entities in the log edges. */
 export function hostLinkLabel(link: HostLink): string {
@@ -94,7 +95,7 @@ export function hostLinkLabel(link: HostLink): string {
   const address = link.via.some((v) => v.kind === "address");
   if (!account && !address) return "unknown relation";
   const via = account && address ? "account and address" : account ? "account" : "address";
-  return `shares ${via} (${link.certainty === "inferred" ? "inferred" : "log"})`;
+  return `shares ${via} (${link.certainty === "observed" ? "log" : link.certainty})`;
 }
 
 export interface WideEntity {
@@ -159,22 +160,32 @@ export function buildHostOverview(doc: GraphDoc): HostOverview {
   }
 
   // --- links ---
-  const hostsOf = new Map<string, Map<string, boolean>>(); // entity id -> host id -> inferred
-  const touch = (entityId: string, hostId: string, inferred: boolean) => {
+  type Support = { certainty: HostLink["certainty"]; evidence: import("../graphApi").EvidenceLink[] };
+  function combine(a: Support, b: Support): Support {
+    const levels = [a.certainty, b.certainty];
+    return { certainty: levels.includes("possible") ? "possible" : levels.includes("inferred") ? "inferred" : "observed",
+      evidence: [...a.evidence, ...b.evidence] };
+  }
+  const support = (e: GraphDocEdge): Support => ({
+    certainty: e.certainty === "possible" || e.certainty === "inferred" ? e.certainty : "observed",
+    evidence: [...(e.presentation?.evidence ?? [])],
+  });
+  const hostsOf = new Map<string, Map<string, Support>>();
+  const touch = (entityId: string, hostId: string, value: Support) => {
     let m = hostsOf.get(entityId);
     if (!m) hostsOf.set(entityId, (m = new Map()));
-    m.set(hostId, (m.get(hostId) ?? false) || inferred);
+    const prior = m.get(hostId);
+    m.set(hostId, prior ? combine(prior, value) : value);
   };
-  const inferredEdge = (e: GraphDocEdge) => e.certainty === "inferred";
-  const procHost = new Map<string, { host: string; inferred: boolean }>();
-  for (const e of doc.edges) if (e.kind === "ran_on" && hostIds.has(e.target)) procHost.set(e.source, { host: e.target, inferred: inferredEdge(e) });
+  const procHost = new Map<string, { host: string; support: Support }>();
+  for (const e of doc.edges) if (e.kind === "ran_on" && hostIds.has(e.target)) procHost.set(e.source, { host: e.target, support: support(e) });
   for (const e of doc.edges) {
     const src = byId.get(e.source);
-    if (e.kind === "logged_on_to" && src?.entity_kind === "account" && hostIds.has(e.target)) touch(e.source, e.target, inferredEdge(e));
-    else if (e.kind === "connected_from" && src?.entity_kind === "address" && hostIds.has(e.target)) touch(e.source, e.target, inferredEdge(e));
+    if (e.kind === "logged_on_to" && src?.entity_kind === "account" && hostIds.has(e.target)) touch(e.source, e.target, support(e));
+    else if (e.kind === "connected_from" && src?.entity_kind === "address" && hostIds.has(e.target)) touch(e.source, e.target, support(e));
     else if (e.kind === "connected_to" && byId.get(e.target)?.entity_kind === "address") {
       const p = procHost.get(e.source);
-      if (p) touch(e.target, p.host, p.inferred || inferredEdge(e));
+      if (p) touch(e.target, p.host, combine(p.support, support(e)));
     }
   }
   const pairs = new Map<string, HostLink>();
@@ -195,13 +206,14 @@ export function buildHostOverview(doc: GraphDoc): HostOverview {
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
         const key = `${list[i]}|${list[j]}`;
-        const inferred = (hs.get(list[i]) ?? false) || (hs.get(list[j]) ?? false);
-        const via: LinkVia = { id, kind, label: n.label, certainty: inferred ? "inferred" : "observed" };
+        const { certainty, evidence } = combine(hs.get(list[i])!, hs.get(list[j])!);
+        const via: LinkVia = { id, kind, label: n.label, certainty };
         const cur = pairs.get(key);
         if (cur) {
           cur.via.push(via);
-          if (inferred) cur.certainty = "inferred";
-        } else pairs.set(key, { a: list[i], b: list[j], via: [via], certainty: inferred ? "inferred" : "observed" });
+          if (certainty === "possible" || cur.certainty === "observed") cur.certainty = certainty;
+          if (evidence.length) (cur.evidence ??= []).push(...evidence);
+        } else pairs.set(key, { a: list[i], b: list[j], via: [via], certainty, ...(evidence.length ? { evidence } : {}) });
       }
     }
   }

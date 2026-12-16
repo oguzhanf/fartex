@@ -26,7 +26,9 @@ const certainty = {
   possible: { style: "dotted", certaintyText: "Possible" },
 } as const;
 
-function caption({ predicate, label }: GraphAssertion) {
+type DisplayAssertion = Pick<GraphAssertion, "predicate" | "label" | "certainty" | "evidence" | "reason">;
+
+function caption({ predicate, label }: DisplayAssertion) {
   const text = captions.get(predicate);
   if (!text) {
     // Bound the expanded text too, without clipping an escape token.
@@ -56,7 +58,7 @@ function usable(link: EvidenceLink) {
     ["collection", "finding", "brokered_object"].includes(link.kind));
 }
 
-export function presentAssertion(edge: GraphAssertion): RelationshipPresentation {
+export function presentAssertion(edge: DisplayAssertion): RelationshipPresentation {
   let { evidence, reason } = edge;
   if (!evidence.length || !evidence.every(usable) || reason?.premises.some(p => !usable(p))) {
     evidence = [];

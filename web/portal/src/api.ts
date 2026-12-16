@@ -197,6 +197,7 @@ export interface GraphDocNode {
   attrs?: Record<string, unknown> | null;
 }
 export interface GraphDocEdge {
+  presentation?: import("./graph/assertionPresentation").RelationshipPresentation;
   id: string;
   kind: string;
   source: string;

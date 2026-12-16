@@ -26,7 +26,7 @@ export interface MapNode {
 export interface MapChord {
   a: string;
   b: string;
-  certainty: "observed" | "inferred";
+  certainty: HostLink["certainty"];
   /** How many accounts and addresses make the link. */
   n: number;
   label: string;
@@ -43,19 +43,36 @@ export interface LinkMap {
   centre: { x: number; y: number; rx: number; ry: number };
 }
 
-export function linkMap(rows: readonly HostRow[], links: readonly HostLink[], size: { w: number; h: number }): LinkMap {
+// Reserve angles in fractions of a turn. Each newcomer bisects the largest
+// free arc. Reordering the severity table never rotates an existing host.
+export function hostTurns(rows: readonly HostRow[], prior: ReadonlyMap<string, number>) {
+  const turns = new Map(prior);
+  for (const row of rows) {
+    if (!row.links || turns.has(row.id) || turns.size >= MAP_MAX_HOSTS) continue;
+    const occupied = [...turns.values()].sort((a, b) => a - b);
+    let gap = 0, next = 0;
+    occupied.forEach((start, i) => {
+      const length = (occupied[i + 1] ?? 1) - start;
+      if (length > gap) { gap = length; next = start + gap / 2; }
+    });
+    turns.set(row.id, next);
+  }
+  return turns;
+}
+
+export function linkMap(rows: readonly HostRow[], links: readonly HostLink[], size: { w: number; h: number }, turns?: ReadonlyMap<string, number>): LinkMap {
   const linked = rows.filter((r) => r.links > 0);
   const kept = new Set(
     (linked.length > MAP_MAX_HOSTS ? [...linked].sort((a, b) => b.links - a.links || rows.indexOf(a) - rows.indexOf(b)).slice(0, MAP_MAX_HOSTS) : linked).map((r) => r.id),
   );
-  const shown = linked.filter((r) => kept.has(r.id));
+  const shown = linked.filter((r) => turns ? turns.has(r.id) : kept.has(r.id));
   const cx = size.w / 2;
   const cy = size.h / 2;
   // A ring wider than it is high: the hosts at the top and bottom are far enough apart for their names to stand side by side.
   const ry = Math.max(20, size.h / 2 - 34);
   const rx = Math.max(20, Math.min(size.w / 2 - 150, ry * 2.6));
   const nodes: MapNode[] = shown.map((h, i) => {
-    const angle = -Math.PI / 2 + (2 * Math.PI * i) / shown.length;
+    const angle = -Math.PI / 2 + 2 * Math.PI * (turns?.get(h.id) ?? i / shown.length);
     const x = cx + rx * Math.cos(angle);
     const y = cy + ry * Math.sin(angle);
     const side: MapNode["side"] = Math.abs(Math.cos(angle)) < 0.35 ? (Math.sin(angle) < 0 ? "top" : "bottom") : Math.cos(angle) < 0 ? "left" : "right";

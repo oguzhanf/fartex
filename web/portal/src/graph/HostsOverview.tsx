@@ -8,7 +8,7 @@ import { Safe } from "../ui";
 import { formatSpan, hostLinkLabel, MAX_PAIR_HOSTS, SEV_ORDER, SEV_TONE, type HostLink, type HostOverview, type HostRow, type NoHostRow, type SevKey } from "./hosts";
 import type { WorkView } from "./model";
 import { HostsMap } from "./HostsMap";
-import { HostRelationship, hostLabelWidth, hostRelationshipId, placeHostLabels, RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
+import { hostDetail, HostRelationship, hostLabelWidth, hostRelationshipId, placeHostLabels, RelationshipToggle, type RelationshipControls } from "./RelationshipTools";
 import { ViewSwitch } from "./ViewSwitch";
 
 /** The height of a row, in pixels. The arcs are placed by it, so a row never grows: a long title is cut at two lines (the full text is in its title). */
@@ -19,6 +19,7 @@ const SEV_WORD: Record<SevKey, string> = { critical: "Critical", high: "High", m
 const countPill = (k: SevKey, n: number): ToneInfo => ({ ...severityTone(k === "unrated" ? null : k), label: `${n} ${SEV_WORD[k]}` });
 
 interface Props extends RelationshipControls {
+  turns?: ReadonlyMap<string, number>;
   overview: HostOverview;
   loading: boolean;
   /** The plain id of the host that is selected, when one is. */
@@ -102,7 +103,7 @@ export function HostsOverviewView(p: Props) {
     return s;
   }, [arcs, active]);
   const hostLabel = (id: string) => o.rows[index.get(id) ?? 0]?.label ?? "";
-  const viaWords = (l: HostLink) => l.via.map((v) => `${v.kind} ${v.label}${v.certainty === "inferred" ? " (inferred)" : ""}`).join(", ");
+  const viaWords = (l: HostLink) => l.via.map((v) => `${v.kind} ${v.label}${v.certainty === "observed" ? "" : ` (${v.certainty})`}`).join(", ");
 
   const onKey = (e: ReactKeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -117,7 +118,23 @@ export function HostsOverviewView(p: Props) {
   const withFindings = o.totals.hostsWithFindings;
 
   return (
-    <div className="graph hosts" data-mode="hosts">
+    <div className="graph hosts" data-mode="hosts" onKeyDown={e => {
+      if (e.key !== "[" && e.key !== "]") return;
+      if (!o.links.length) return;
+      e.preventDefault();
+      const root = e.currentTarget;
+      const step = e.key === "]" ? 1 : -1;
+      const inspect = () => {
+        const items = Array.from(root.querySelectorAll<HTMLButtonElement>(".inspect-link"));
+        const at = items.indexOf(document.activeElement as HTMLButtonElement);
+        items[((at < 0 && step < 0 ? 0 : at) + step + items.length) % items.length]?.focus();
+      };
+      if (shownLinks.length === o.links.length) inspect();
+      else {
+        setAllLinks(true);
+        requestAnimationFrame(inspect);
+      }
+    }}>
       <div className="graph-tools" role="toolbar" aria-label="Hosts overview tools">
         <ViewSwitch view={p.view} onView={p.onView} />
         <RelationshipToggle labelsOn={p.labelsOn} toggleLabels={p.toggleLabels} />
@@ -211,7 +228,7 @@ export function HostsOverviewView(p: Props) {
         </div>
         {o.noHost && <NoHost row={o.noHost} onOpen={p.onOpenNoHost} />}
 
-        {o.rows.length > 0 && <HostsMap rows={o.rows} links={o.links} selectedHostId={p.selectedHostId} onOpenHost={p.onOpenHost}
+        {o.rows.length > 0 && <HostsMap turns={p.turns} rows={o.rows} links={o.links} selectedHostId={p.selectedHostId} onOpenHost={p.onOpenHost}
           labelsOn={p.labelsOn} toggleLabels={p.toggleLabels} onInspectRelationship={p.onInspectRelationship} selectedRelationshipId={p.selectedRelationshipId} />}
 
         <section className="hosts-links" aria-label="Links between hosts">
@@ -232,7 +249,10 @@ export function HostsOverviewView(p: Props) {
                 </button>
                 <span className="muted small">
                   {" "}
-                  {hostLinkLabel(l)} · <Safe text={viaWords(l)} max={200} />
+                  <button type="button" className="linkish inspect-link"
+                    onClick={() => p.onInspectRelationship(hostDetail(l, hostLabel(l.a), hostLabel(l.b)))}>
+                    {hostLinkLabel(l)}
+                  </button> · <Safe text={viaWords(l)} max={200} />
                 </span>
               </li>
             ))}

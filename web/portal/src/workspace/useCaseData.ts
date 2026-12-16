@@ -1,3 +1,5 @@
+import { createGraphClient } from "../graphApi";
+import { adaptProjection } from "../graph/liveGraph";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type CaseItem, type Collection, type EndpointList, type EvidenceItem, type Finding, type GraphDoc, type GraphReply } from "../api";
 import { openEventStream, type EventStreamHandle, type LiveState } from "../events";
@@ -126,7 +128,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
   useEffect(() => {
     // Everything that arrives after the case has changed is dropped.
     let dead = false;
-    let etag: string | null = null;
+
     let haveFindings = false;
     let evidenceScope = 0;
     setGraph(null);
@@ -178,25 +180,22 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
         if (!dead) setFindingsLoading(false);
       }
     };
+    const denied = "Viewing the graph requires the investigator role and access to this case.";
+    const client = createGraphClient(page => {
+      if (dead) return;
+      setGraph(page ? adaptProjection(page) : null);
+      setGraphNotice(null);
+      setGraphError(null);
+    }, error => {
+      if (dead) return;
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        setGraphNotice(error.status === 404 ? "The graph is unavailable for this case." : denied);
+      } else setGraphError("Could not load the graph.");
+    });
+    let binding = investigator === false ? null : client.select(caseId);
     const runGraph = async () => {
-      try {
-        const r = await loadCaseGraph(caseId, etag, investigator);
-        if (dead) return;
-        if ("notice" in r) {
-          etag = null;
-          setGraph(null);
-          setGraphNotice(r.notice);
-        } else if (!r.notModified) {
-          setGraphNotice(null);
-          etag = r.etag;
-          setGraph(r.doc);
-        }
-        setGraphError(null);
-      } catch (e) {
-        if (dead) return;
-        setGraphNotice(null);
-        setGraphError(message(e, "Could not load the graph."));
-      }
+      if (!binding) setGraphNotice(denied);
+      else await binding.refresh();
     };
 
     const r: Refetchers = {
@@ -259,10 +258,16 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
         url: api.eventsUrl(caseId),
         lastEventId,
         onEvent: (ev) => {
+          binding?.onEvent(ev);
+          if (ev.type === "session.ended") setGraphNotice(denied);
           const plan = planFor(ev.type);
-          apply(plan, plan.reach ? (reachNotice(ev.type, ev.data) ?? undefined) : undefined);
+          // The binding already handles graph revisions and access invalidation.
+          const refreshGraph = plan.graph && ev.type !== "graph.changed" && ev.type !== "reach.access_changed";
+          apply({ ...plan, graph: refreshGraph }, plan.reach ? (reachNotice(ev.type, ev.data) ?? undefined) : undefined);
         },
         onState: (s) => {
+          if (streamDenied && s.kind === "live" && investigator !== false) binding = client.select(caseId);
+          binding?.onState(s);
           if (s.kind === "live") connected = true;
           else disconnect();
           setLive(s);
@@ -272,23 +277,27 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
             setCaseAccessDenied(false);
           }
           if (firstLive) {
-            // The first load is under way. The cheap lists and the graph (a 304 when nothing changed) are asked again, so an event that came before the stream opened is not missed.
             firstLive = false;
             r.evidence.request();
             r.collections.request();
-            r.graph.request();
             return;
           }
           // After a reconnect, load everything once so nothing is missed.
-          apply(ALL_REFRESH);
+          apply({ ...ALL_REFRESH, graph: false });
         },
         onAccessDenied: () => {
           if (streamDenied) return;
           streamDenied = true;
-          apply(ALL_REFRESH, { type: "access" });
+          binding?.onAccessDenied();
+          setGraphNotice(denied);
+          apply({ ...ALL_REFRESH, graph: false }, { type: "access" });
           setCaseAccessDenied(true);
         },
-        onUnauthorized: () => window.dispatchEvent(new Event("fartex:unauthorized")),
+        onUnauthorized: () => {
+          binding?.onUnauthorized();
+          setGraphNotice(denied);
+          window.dispatchEvent(new Event("fartex:unauthorized"));
+        },
       });
     };
     const shut = () => {
@@ -313,6 +322,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
     });
     return () => {
       dead = true;
+      binding?.close();
       unwatch();
       shut();
       r.evidence.cancel();
@@ -342,7 +352,7 @@ export function useCaseData(caseId: string, investigator?: boolean): CaseData {
     collError,
     endpoints,
     endpointsError,
-    graph,
+    graph: investigator === false || caseAccessDenied ? null : graph,
     graphNotice,
     graphError,
     timelineStamp,

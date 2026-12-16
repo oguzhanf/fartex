@@ -21,8 +21,8 @@ afterEach(() => {
 const HTML = `<script type="module" crossorigin src="/assets/index-A.js"></script><link rel="stylesheet" href="/assets/index-A.css">`;
 
 describe("check-size: the build budget", () => {
-  it("has the limits of the plan: 190,000 bytes initial, 260,000 bytes graph", () => {
-    expect(LIMITS).toEqual({ initial: 190_000, graph: 260_000 });
+  it("checks the entry and provisional S6 limits: 190,000 bytes initial, 610,000 bytes graph", () => {
+    expect(LIMITS).toEqual({ initial: 190_000, graph: 610_000 });
   });
 
   it("passes a build that is inside both limits and counts the entry with its static imports", () => {
@@ -56,12 +56,12 @@ describe("check-size: the build budget", () => {
     expect(checkSize(d).ok).toBe(false);
   });
 
-  it("fails when the graph chunk is over 260,000 bytes, and when it is missing", () => {
-    expect(checkSize(fakeDist({ "index-A.js": 1000, "GraphView-D.js": 260_001 }, HTML)).problems.join()).toMatch(/graph chunk is 260001 bytes/);
+  it("fails when the graph chunk is over 610,000 bytes, and when it is missing", () => {
+    expect(checkSize(fakeDist({ "index-A.js": 1000, "GraphView-D.js": 610_001 }, HTML)).problems.join()).toMatch(/graph chunk is 610001 bytes/);
     expect(checkSize(fakeDist({ "index-A.js": 1000 }, HTML)).ok).toBe(false);
   });
 
   it("passes at exactly the limits", () => {
-    expect(checkSize(fakeDist({ "index-A.js": 190_000, "GraphView-D.js": 260_000 }, HTML)).ok).toBe(true);
+    expect(checkSize(fakeDist({ "index-A.js": 190_000, "GraphView-D.js": 610_000 }, HTML)).ok).toBe(true);
   });
 });

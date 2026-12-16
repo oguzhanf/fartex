@@ -48,11 +48,15 @@ class Band {
 /** Retain hidden slots. The caller owns one map per authorized case and view
  * and discards it on access loss. A full read can reuse the same reservations. */
 export function placeStableNodes(
-  nodes: readonly GraphDocNode[], edges: readonly GraphAssertion[], prior: SlotMap,
+  nodes: readonly (GraphDocNode | { id: string; column: number })[], edges: readonly Pick<GraphAssertion, "sourceId" | "targetId">[], prior: SlotMap,
 ): SlotMap {
   const slots = new Map(prior);
-  const bands = Object.values(columns).map(() => new Band());
-  for (const { col, row } of prior.values()) bands[col]?.reserve(row);
+  const bands = new Map<number, Band>();
+  function band(col: number) {
+    if (!bands.has(col)) bands.set(col, new Band());
+    return bands.get(col)!;
+  }
+  for (const { col, row } of prior.values()) band(col).reserve(row);
 
   const neighbours = new Map<string, string[]>();
   function connect(id: string, other: string) {
@@ -68,9 +72,10 @@ export function placeStableNodes(
   const byId = new Map(nodes.map(n => [n.id, n]));
   for (const id of [...byId.keys()].sort()) {
     if (slots.has(id)) continue;
-    const col = columns[byId.get(id)!.kind];
+    const node = byId.get(id)!;
+    const col = "column" in node ? node.column : columns[node.kind];
     const anchor = neighbours.get(id)?.sort().find(other => slots.has(other));
-    const row = bands[col].take(anchor === undefined ? 0 : slots.get(anchor)!.row);
+    const row = band(col).take(anchor === undefined ? 0 : slots.get(anchor)!.row);
     slots.set(id, { col, row });
   }
   return slots;

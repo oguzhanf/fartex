@@ -1340,6 +1340,7 @@ table.mini td {
 .graph-stage.panning {
   cursor: grabbing;
 }
+.__________cytoscape_container { position: relative; }
 /* The camera and the input are ours: the renderer only draws, under everything. */
 .graph-host {
   position: absolute;
@@ -1363,7 +1364,6 @@ table.mini td {
   inset: 0;
   width: 100%;
   height: 100%;
-  z-index: 1;
   pointer-events: none;
 }
 .relationship-hit {
@@ -1411,13 +1411,8 @@ table.mini td {
   font-size: 12px;
   font-weight: 500;
 }
-.host-relationship[data-label-shown="true"] .host-relationship-label,
-.host-relationship:hover .host-relationship-label,
-.host-relationship:focus .host-relationship-label {
+.host-relationship[data-label-shown="true"] .host-relationship-label {
   visibility: visible;
-}
-svg:has(.host-relationship:is(:hover, :focus)) .host-relationship:not(:hover, :focus) .host-relationship-label {
-  visibility: hidden;
 }
 .host-relationship:hover > path:first-of-type,
 .host-relationship:focus > path:first-of-type,

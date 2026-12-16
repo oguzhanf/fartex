@@ -32,6 +32,7 @@ const utc = (t: number) => {
 };
 
 interface Props extends RelationshipControls {
+  turns?: ReadonlyMap<string, number>;
   rows: readonly HostRow[];
   links: readonly HostLink[];
   selectedHostId: string | null;
@@ -59,7 +60,7 @@ export function HostsMap(p: Props) {
 function LinkMap(p: Props & { w: number }) {
   const { rows, links, w, selectedHostId, onOpenHost } = p;
   const h = Math.max(300, Math.min(440, Math.round(w * 0.28)));
-  const m = useMemo(() => linkMap(rows, links, { w, h }), [rows, links, w, h]);
+  const m = useMemo(() => linkMap(rows, links, { w, h }, p.turns), [rows, links, w, h, p.turns]);
   const linkById = useMemo(() => new Map(links.map((l) => [hostRelationshipId(l), l])), [links]);
   const nameById = useMemo(() => new Map(rows.map((r) => [r.id, r.label])), [rows]);
   const labels = useMemo(() => p.labelsOn ? placeHostLabels(m.chords.map((c) => ({ ...c, id: hostRelationshipId(c) })), { w, h }) : null, [p.labelsOn, m, w, h]);
@@ -109,9 +110,9 @@ function LinkMap(p: Props & { w: number }) {
         })}
       </svg>
       <p className="muted small">
-        A line joins two hosts that share an account or an address, as in the list above; a line of dashes is inferred. A dot has the colour of the worst finding on the host.
+        A line joins two hosts that share an account or an address, as in the list above; dashes mean inferred and dots mean possible. A dot has the colour of the worst finding on the host.
         {m.hidden > 0 ? ` The ${m.nodes.length} most linked hosts are drawn; ${m.hidden} more are in the rows.` : ""}
-        {labels && labels.size < m.chords.length ? " Hover or focus a line to see its relationship label." : ""}
+        {labels && labels.size < m.chords.length ? " Overlapping links are listed below." : ""}
       </p>
     </>
   );

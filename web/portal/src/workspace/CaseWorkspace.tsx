@@ -1,14 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { buildActivity, type ActivityRow, type Selection } from "../activity";
 import { api, type Endpoint, type Finding, type ReachEvidence } from "../api";
 import { canCancel, unreachableLine } from "../collections";
 import { isModalOpen, runCommand, useCommand } from "../commands";
 import { buildDocModel, nodeId, type GraphView as ViewName, type WorkView } from "../graph/model";
-import { RelationshipInspector, useRelationshipLabels, type RelationshipDetail } from "../graph/RelationshipTools";
+import { hostDetail, hostRelationshipId, RelationshipInspector, useRelationshipLabels, type RelationshipDetail } from "../graph/RelationshipTools";
+import { hostTurns } from "../graph/hostsMapLayout";
 import { buildHostOverview, defaultViewFor } from "../graph/hosts";
-import { layoutSlots, type Slot } from "../graph/layout";
+import { projectModel, viewSlots } from "../graph/liveGraph";
+import type { SlotMap } from "../graph/stableLayout";
 import { buildActivityModel } from "../graph/activityModel";
-import { layoutActivity } from "../graph/activityLayout";
 import { FOLD_PAGE, indexActivity, revealFor, searchAll, selectActivity, type Focus } from "../graph/activityView";
 import { allFilters, type Filters } from "../graph/filter";
 import { pointsFromDoc } from "../graph/timebrush";
@@ -91,7 +92,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   const up = useUploads(caseId, data.refreshSoon);
   const [sel, setSel] = useState<Selection | null>(null);
   const [inspOpen, setInspOpen] = useState(false);
-  const [relationship, setRelationship] = useState<RelationshipDetail | null>(null);
+  const [relationshipId, setRelationship] = useState<string | null>(null);
   const [reachView, setReachView] = useState<RequestView>({ rows: null, fetchedAt: null, error: null });
   const receiptId = useRef<string | null>(null);
   const relationshipLabels = useRelationshipLabels();
@@ -128,14 +129,20 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   // The graph document is the other half: a layout made before it arrived is not kept.
   const graphReady = loaded && data.graph !== null;
   useEffect(() => {
-    if (data.graphNotice) {
+    if (!data.graph) {
       setRelationship(null);
       setMaximised(false);
     }
-  }, [data.graphNotice]);
+  }, [data.graph]);
   // The Hosts overview, and the view that the case opens on (see `defaultViewFor`). A choice of the person always wins.
   const overview = useMemo(() => (data.graph ? buildHostOverview(data.graph) : null), [data.graph]);
-  const decided: WorkView | null = data.graphNotice ? null : chosen ?? (overview ? defaultViewFor(overview) : null);
+  const hostSlots = useMemo(() => ({ turns: new Map<string, number>() }), [caseId, operatorId, data.graph === null]);
+  const turns = useMemo(() => hostTurns(overview?.rows ?? [], hostSlots.turns), [overview, hostSlots]);
+  useLayoutEffect(() => { hostSlots.turns = turns; }, [turns, hostSlots]);
+  useEffect(() => {
+    if (overview && !chosen) setChosen(defaultViewFor(overview));
+  }, [overview, chosen]);
+  const decided: WorkView | null = !data.graph ? null : chosen ?? (overview ? defaultViewFor(overview) : null);
   const workView: WorkView = decided ?? "trail";
   // The graph views build their model from `view`; the Hosts overview has no graph model, so it leaves the trail's.
   const view: ViewName = workView === "hosts" ? "trail" : workView;
@@ -149,31 +156,40 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     () => (view === "activity" && ix ? selectActivity(ix, { focus, severities: filters.severities, expanded: pages, reveal: revealed }) : null),
     [view, ix, focus, filters.severities, pages, revealed],
   );
-  const model = useMemo(
+  const baseModel = useMemo(
     () =>
       view === "activity" && ix && activityView
         ? buildActivityModel({ kase, doc: data.graph }, ix, activityView)
         : buildDocModel({ kase, doc: data.graph, collections: collections ?? [], endpoints: endpoints?.items ?? [] }, { view, expanded }),
     [kase, data.graph, collections, endpoints, view, expanded, ix, activityView],
   );
-  // Each view keeps its own layout, so switching back finds everything where it was.
-  const prevSlots = useRef<Record<ViewName, Map<string, Slot>>>({ trail: new Map(), activity: new Map() });
-  // A new focus or new severity chips lay the Activity view out from the start; opening a group keeps what is there.
-  const layoutKey = useRef("");
-  const slots = useMemo(() => {
-    if (view === "activity") {
-      const key = JSON.stringify([focus, [...filters.severities].sort()]);
-      if (key !== layoutKey.current) {
-        layoutKey.current = key;
-        prevSlots.current.activity = new Map();
-      }
+  const model = useMemo(() => data.graph ? projectModel(baseModel, data.graph) : baseModel, [baseModel, data.graph]);
+  // Resolve against the current scope every time. Never retain prior evidence
+  // or reasoning when an upsert replaces an assertion or a removal hides it.
+  const relationship = useMemo<RelationshipDetail | null>(() => {
+    if (!relationshipId || !data.graph) return null;
+    if (workView === "hosts" && overview) {
+      const link = overview.links.find(l => hostRelationshipId(l) === relationshipId);
+      const name = (id: string) => overview.rows.find(row => row.id === id)?.label ?? "";
+      return link ? hostDetail(link, name(link.a), name(link.b)) : null;
     }
-    const s = view === "activity" ? layoutActivity(model, prevSlots.current.activity) : layoutSlots(model, prevSlots.current[view]);
-    // A half-loaded case is laid out from scratch each time: only the settled layout is kept.
-    if (graphReady) prevSlots.current[view] = s;
-    return s;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model]);
+    const e = model.edges.find(edge => edge.id === relationshipId);
+    if (!e) return null;
+    const original = data.graph.edges.find(edge => edge.id === e.id);
+    const name = (id: string) => showText(data.graph?.nodes.find(n => n.id === id)?.label ?? model.byId.get(id)?.raw ?? "");
+    return { id: e.id, label: e.label, source: name(original?.source ?? e.source),
+      target: name(original?.target ?? e.target), presentation: e.presentation };
+  }, [relationshipId, data.graph, workView, model, overview]);
+  useEffect(() => {
+    if (!relationship) setRelationship(null);
+  }, [relationship]);
+  const reservations = useMemo<Record<ViewName, SlotMap>>(
+    () => ({ trail: new Map(), activity: new Map() }), [caseId, operatorId, data.graph === null],
+  );
+  const slots = useMemo(() => viewSlots(model, reservations[view]), [model, reservations, view]);
+  useLayoutEffect(() => {
+    if (data.graph) reservations[view] = slots;
+  }, [reservations, view, slots, data.graph]);
 
   // --- what is new since the case was opened -----------------------------------
   useEffect(() => {
@@ -777,7 +793,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     ...relationshipLabels,
     selectedRelationshipId: relationship?.id,
     onInspectRelationship: (detail: RelationshipDetail) => {
-      setRelationship(detail);
+      setRelationship(detail.id);
       setInspOpen(false);
     },
   };
@@ -813,6 +829,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
           <HostsOverviewView
             {...relationshipControls}
             overview={overview}
+            turns={turns}
             loading={!graphReady}
             selectedHostId={sel?.kind === "host" ? sel.id : null}
             onOpenHost={openHost}
@@ -924,7 +941,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
         <>
           <Resizer orientation="vertical" label="Resize the inspector" value={prefs.inspectorWidth} min={INSPECTOR_MIN} max={INSPECTOR_MAX} onChange={(v) => update({ inspectorWidth: v })} />
           <div className="ws-insp" style={{ width: prefs.inspectorWidth }}>
-            {relationship ? <RelationshipInspector detail={relationship} onClose={() => setRelationship(null)} /> : sel && <Inspector
+            {relationship ? <RelationshipInspector detail={relationship} onEvidence={id => selectItem({ kind: "evidence", id }, true)} onClose={() => setRelationship(null)} /> : sel && <Inspector
               selection={sel}
               data={data}
               guided={guided}

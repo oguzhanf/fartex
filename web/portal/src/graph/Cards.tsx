@@ -8,7 +8,7 @@
  * (`--s`), and the card divides by it, so a move of the camera is one write to the layer and no
  * write to any card. A card is drawn again only when what it shows changes.
  */
-import { Fragment, forwardRef, memo, useLayoutEffect, useRef, type CSSProperties, type MutableRefObject } from "react";
+import { forwardRef, memo, useLayoutEffect, useRef, type CSSProperties, type MutableRefObject } from "react";
 import { Icon } from "../Icons";
 import { StatusPill } from "../StatusPill";
 import { Parts } from "../Shown";
@@ -18,8 +18,6 @@ import type { GraphGeometry } from "./geometry";
 import { inRange } from "./lod";
 import { CARD_H, CARD_W } from "./layout";
 import type { GNode } from "./model";
-import { UNKNOWN_RELATION } from "../detect";
-import type { Attach } from "./route";
 
 export type CardMode = "cards" | "compact";
 
@@ -149,14 +147,10 @@ export interface LayerProps {
   model: { byId: Map<string, GNode> };
   geo: GraphGeometry;
   mode: CardMode;
-  /** Compact cards only: how far from the middle of a gutter an edge may bend, in world units (`compactLevel(scale).bend`). */
-  bend?: number;
   /** The width level of the compact cards: 0 to 3. */
   level?: number;
   /** Node indexes to draw as cards. */
   nodes: readonly number[];
-  /** Edge indexes to draw. */
-  edges: readonly number[];
   selectedId: string | null;
   related: ReadonlySet<string> | null;
   matches: ReadonlySet<string> | null;
@@ -164,63 +158,20 @@ export interface LayerProps {
   focusReq: MutableRefObject<string | null>;
   onPick: (id: string) => void;
   onCollapse?: (id: string) => void;
-  /** The Activity view: the lines on the path of the selection. When given, a line is on the path only if it is in this set. */
-  relatedEdges?: ReadonlySet<string> | null;
   /** The Activity view: what the time range does not meet. Dimmed, not removed. */
   dimNodes?: ReadonlySet<string> | null;
-  dimEdges?: ReadonlySet<string> | null;
   view?: "trail" | "activity";
 }
-
-const ARROWS = (
-  <defs>
-    {/* auto-start-reverse: at the start of a path the same arrow points backwards, along the edge that was drawn from its target. */}
-    <marker id="garrow" className="garrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-      <path d="M1 1 7 4 1 7" />
-    </marker>
-    <marker id="garrow-hi" className="garrow hi" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-      <path d="M1 1 7 4 1 7" />
-    </marker>
-  </defs>
-);
 
 /** The layer that holds the routes, their labels and the cards. The caller moves it with the camera. */
 export const CardLayer = forwardRef<HTMLDivElement, LayerProps>(function CardLayer(p, ref) {
   const { geo, model, selectedId, related, matches, fresh, mode } = p;
-  const attach: Attach = mode === "compact" ? "centre" : "edge";
-  // The lists of cards and edges in view come from the layout of the moment before: drop what the new layout does not have.
   const nodeList = inRange(p.nodes, geo.ids.length);
-  const edgeList = inRange(p.edges, geo.edges.length);
   const first = nodeList.length > 0 ? nodeList[0] : -1;
   // One card is a tab stop: the selected one, or else the first. Arrow keys move along the graph.
   const selectedShown = selectedId !== null && nodeList.some((i) => geo.ids[i] === selectedId);
-  const onPath = (i: number) =>
-    related !== null && (p.relatedEdges ? p.relatedEdges.has(geo.edges[i].id) : related.has(geo.ids[geo.edges[i].src]) && related.has(geo.ids[geo.edges[i].dst]));
-  const base: number[] = [];
-  const hi: number[] = [];
-  for (const i of edgeList) (onPath(i) ? hi : base).push(i);
-  const bend = p.bend ?? 3;
-  const edgePath = (i: number, hot: boolean) => {
-    const e = geo.edges[i];
-    // The collection that is running is the one that the edge leads to, whichever end the route starts at.
-    const running = model.byId.get(geo.ids[e.reversed ? e.src : e.dst])?.pulse === true;
-    const timed = p.dimEdges?.has(e.id) === true;
-    const cls = ["gedge", e.inferred ? "inferred" : "", e.label === UNKNOWN_RELATION ? "unknown" : "", hot ? "hi" : "", (related !== null && !hot) || timed ? "dim" : "", running ? "run" : ""].filter(Boolean).join(" ");
-    const mark = mode === "cards" ? (hot ? "url(#garrow-hi)" : "url(#garrow)") : undefined;
-    const d = geo.pathD(i, attach, bend);
-    return (
-      <Fragment key={e.id}>
-        <path className={cls} d={d} markerEnd={e.reversed ? undefined : mark} markerStart={e.reversed ? mark : undefined} />
-        <path className="relationship-hit" data-relationship-id={e.id} d={d} />
-      </Fragment>
-    );
-  };
   return (
     <div ref={ref} className="glayer" data-card-mode={mode} data-view={p.view ?? "trail"}>
-      <svg className="gedges" width="1" height="1" aria-hidden="true" focusable="false">
-        {ARROWS}
-        {base.map((i) => edgePath(i, false))}
-      </svg>
       {nodeList.map((i) => {
         const id = geo.ids[i];
         const n = model.byId.get(id);
@@ -244,10 +195,6 @@ export const CardLayer = forwardRef<HTMLDivElement, LayerProps>(function CardLay
           />
         );
       })}
-      {/* The path of the selected node: above the dimmed cards, below the cards that it joins. */}
-      <svg className="gedges hot" width="1" height="1" aria-hidden="true" focusable="false">
-        {hi.map((i) => edgePath(i, true))}
-      </svg>
     </div>
   );
 });

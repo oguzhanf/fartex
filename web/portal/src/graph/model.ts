@@ -111,6 +111,7 @@ export interface GNode {
 }
 
 export interface GEdge {
+  presentation?: import("./assertionPresentation").RelationshipPresentation;
   id: string;
   /** The meaning of the edge: what the source did to the target. The arrow points at the target. */
   source: string;

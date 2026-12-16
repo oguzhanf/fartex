@@ -265,6 +265,14 @@ export function answer(fx, method, pathname, search) {
       case 'collections': return json({ items: fx.collections })
       case 'findings': return json({ items: fx.findings, next_cursor: null, search_capped: false })
       case 'timeline': return json({ items: fx.timeline, next_cursor: null })
+      case 'graph/projection': {
+        const { nodes, edges } = fx.useBig ? fx.graphBig : fx.graph
+        return json({ revision: '1', scope: 'fixture', nextCursor: null, caseStatus: 'open', coverage: [], nodes,
+          edges: edges.map(e => ({ id: e.id, sourceId: e.source, targetId: e.target, predicate: e.kind, label: e.kind,
+            certainty: 'observed', evidence: [], reason: null, time: { bestUtc: T } })) })
+      }
+      case 'graph/changes': return json({ after: '1', through: '1', scope: 'fixture', reset: false, coverage: [],
+        caseStatus: 'open', upsertNodes: [], upsertEdges: [], removeNodeIds: [], removeEdgeIds: [] })
       case 'graph': return json(fx.useBig ? fx.graphBig : fx.graph, 200, { etag: fx.useBig ? '"g2"' : '"g1"' })
       case 'detection': return json(fx.detection)
       case 'investigations': case 'notes': case 'collection-targets': case 'reach-requests': return json(empty)
