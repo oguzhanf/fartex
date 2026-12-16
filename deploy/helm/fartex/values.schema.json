@@ -1,0 +1,147 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "installID",
+    "maxWorkers",
+    "offline",
+    "resources",
+    "roles",
+    "stores"
+  ],
+  "properties": {
+    "installID": {
+      "type": "string",
+      "enum": ["synthetic"]
+    },
+    "offline": {
+      "type": "boolean",
+      "enum": [true]
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "api",
+        "worker"
+      ],
+      "properties": {
+        "api": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image",
+            "secretRef"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "enum": ["fixture.invalid/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+            },
+            "secretRef": {
+              "type": "string",
+              "enum": ["synthetic-api"]
+            }
+          }
+        },
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image",
+            "secretRef"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "enum": ["fixture.invalid/worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+            },
+            "secretRef": {
+              "type": "string",
+              "enum": ["synthetic-worker"]
+            }
+          }
+        }
+      }
+    },
+    "stores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "analytics",
+        "evidence",
+        "ledger",
+        "search"
+      ],
+      "properties": {
+        "ledger": {
+          "type": "string",
+          "enum": ["synthetic-ledger-ha"]
+        },
+        "evidence": {
+          "type": "string",
+          "enum": ["synthetic-evidence"]
+        },
+        "search": {
+          "type": "string",
+          "enum": ["synthetic-search"]
+        },
+        "analytics": {
+          "type": "string",
+          "enum": ["synthetic-analytics"]
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limits",
+        "requests"
+      ],
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu",
+            "memory"
+          ],
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "enum": ["100m"]
+            },
+            "memory": {
+              "type": "string",
+              "enum": ["128Mi"]
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu",
+            "memory"
+          ],
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "enum": ["500m"]
+            },
+            "memory": {
+              "type": "string",
+              "enum": ["256Mi"]
+            }
+          }
+        }
+      }
+    },
+    "maxWorkers": {
+      "type": "integer",
+      "enum": [4]
+    }
+  }
+}

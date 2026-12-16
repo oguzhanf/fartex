@@ -1,0 +1,8 @@
+# The HA provider is externally administered.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-ledger
+{{ template "fartex.metadata" . }}
+data:
+  provider: {{ .Values.stores.ledger }}

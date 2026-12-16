@@ -1,0 +1,25 @@
+{{ range $role, $_ := .Values.roles }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+{{ template "fartex.metadata" $ }}
+automountServiceAccountToken: false
+{{ end }}
+---
+# Deliberately disconnected. Site-specific policies for TLS clients, DNS and
+# approved providers require owner review before any connectivity testing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-isolate
+{{ template "fartex.metadata" . }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      fartex.io/install: {{ .Values.installID }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []

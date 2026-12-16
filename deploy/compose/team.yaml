@@ -1,0 +1,66 @@
+# Team topology fixture only, provisional, awaiting owner.
+# Synthetic image digests cannot identify approved release artifacts.
+# S3 and OIDC connection profiles are external references only.
+services:
+  api:
+    image: fixture.invalid/team/api@sha256:1111111111111111111111111111111111111111111111111111111111111111
+    pull_policy: never
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 256
+    ports: ["127.0.0.1:7780:7780"]
+    networks: [ledger_net, search_net]
+    secrets: [db_api, s3_api, search_api, oidc_client]
+  worker:
+    image: fixture.invalid/team/worker@sha256:2222222222222222222222222222222222222222222222222222222222222222
+    pull_policy: never
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 256
+    networks: [ledger_net, search_net]
+    secrets: [db_worker, s3_worker, search_worker]
+  ledger:
+    image: fixture.invalid/team/ledger@sha256:3333333333333333333333333333333333333333333333333333333333333333
+    pull_policy: never
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    cpus: 2
+    mem_limit: 4g
+    pids_limit: 256
+    networks: [ledger_net]
+    secrets: [db_owner]
+  opensearch:
+    image: fixture.invalid/team/opensearch@sha256:4444444444444444444444444444444444444444444444444444444444444444
+    pull_policy: never
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    cpus: 4
+    mem_limit: 8g
+    pids_limit: 256
+    networks: [search_net]
+    secrets: [search_owner]
+networks:
+  ledger_net: {internal: true}
+  search_net: {internal: true}
+secrets:
+  db_api: {external: true}
+  db_worker: {external: true}
+  db_owner: {external: true}
+  s3_api: {external: true}
+  s3_worker: {external: true}
+  search_api: {external: true}
+  search_worker: {external: true}
+  search_owner: {external: true}
+  oidc_client: {external: true}

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: fartex
+version: 0.0.0-fixture
+type: application
+description: Synthetic offline Cluster fixture only (provisional, awaiting owner)

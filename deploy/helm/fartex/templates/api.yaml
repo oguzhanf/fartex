@@ -1,0 +1,57 @@
+{{ range $role, $config := .Values.roles }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+{{ template "fartex.metadata" $ }}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: &selector
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      fartex.io/install: {{ $.Values.installID }}
+      app.kubernetes.io/component: {{ $role }}
+  template:
+    metadata:
+      labels: *selector
+    spec:
+      serviceAccountName: {{ $.Release.Name }}-{{ $role }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: {{ $role }}
+          image: {{ $config.image }}
+          imagePullPolicy: Never
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            limits: {cpu: {{ $.Values.resources.limits.cpu }}, memory: {{ $.Values.resources.limits.memory }}}
+            requests: {cpu: {{ $.Values.resources.requests.cpu }}, memory: {{ $.Values.resources.requests.memory }}}
+          {{- if eq $role "api" }}
+          ports: [{containerPort: 8443, protocol: TCP}]
+          {{- end }}
+          env:
+            - name: ROLE_CREDENTIAL
+              valueFrom:
+                secretKeyRef: {name: {{ $config.secretRef }}, key: credential}
+            - name: LEDGER_REF
+              valueFrom:
+                configMapKeyRef: {name: {{ $.Release.Name }}-ledger, key: provider}
+            - name: EVIDENCE_REF
+              valueFrom:
+                configMapKeyRef: {name: {{ $.Release.Name }}-storage, key: evidence}
+            - name: SEARCH_REF
+              valueFrom:
+                configMapKeyRef: {name: {{ $.Release.Name }}-storage, key: search}
+            - name: ANALYTICS_REF
+              valueFrom:
+                configMapKeyRef: {name: {{ $.Release.Name }}-storage, key: analytics}
+{{ end }}

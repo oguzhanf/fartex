@@ -1,0 +1,23 @@
+# Synthetic imports and pre-existing references only. Provisional, awaiting owner.
+installID: synthetic
+offline: true
+roles:
+  api:
+    image: fixture.invalid/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    secretRef: synthetic-api
+  worker:
+    image: fixture.invalid/worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    secretRef: synthetic-worker
+stores:
+  ledger: synthetic-ledger-ha
+  evidence: synthetic-evidence
+  search: synthetic-search
+  analytics: synthetic-analytics
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+maxWorkers: 4
