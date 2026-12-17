@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1090" viewBox="0 0 1200 1090" role="img" aria-labelledby="title desc">
+  <title id="title">fartex Kit architecture and trust boundaries</title>
+  <desc id="desc">The analyst portal uses the API. A PostgreSQL ledger coordinates the investigator, detection workers and collectors. Only the model gateway can call a configured provider. The credential broker controls connector sessions. The launcher backs up the ledger and original evidence. Live containment is disabled. Its design separates policy, execution and independent observation.</desc>
+  <defs>
+    <marker id="tip" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse">
+      <path d="M0 0 8 4 0 8Z" fill="#41647c"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #142e42 }
+      .heading { font-size: 32px; font-weight: bold }
+      .zone { font-size: 17px; font-weight: bold; letter-spacing: 1.6px; fill: #176b70 }
+      .node { fill: #fff; stroke: #88a9bb; stroke-width: 2 }
+      .name { font-size: 24px; font-weight: bold }
+      .detail { font-size: 19px; fill: #354f64 }
+      .link { fill: none; stroke: #41647c; stroke-width: 2.5; marker-end: url(#tip) }
+      .both { marker-start: url(#tip) }
+      .label { font-size: 18px; font-weight: bold; fill: #35556d }
+      .inactive { fill: #fff9ef; stroke: #a7580c; stroke-width: 2.5; stroke-dasharray: 9 6 }
+      .amber { fill: #8c470b }
+    </style>
+  </defs>
+  <rect width="1200" height="1090" fill="#f4f8fa"/>
+  <text class="heading" x="36" y="49">fartex / Kit architecture</text>
+  <rect class="inactive" x="775" y="27" width="41" height="22" rx="5"/>
+  <text class="detail amber" x="830" y="45">Disabled by default or not live</text>
+
+  <text class="zone" x="36" y="96">ANALYST BROWSER</text>
+  <text class="zone" x="430" y="96">PRIVATE MODEL GATEWAY</text>
+  <text class="zone" x="824" y="96">PROVIDER BOUNDARY</text>
+  <g text-anchor="middle">
+    <rect class="node" x="36" y="112" width="340" height="94" rx="12"/>
+    <text class="name" x="206" y="152">Portal</text>
+    <text class="detail" x="206" y="182">Cases, graph and approvals</text>
+    <rect class="node" x="430" y="112" width="314" height="94" rx="12"/>
+    <text class="name" x="587" y="152">Model gateway</text>
+    <text class="detail" x="587" y="182">Holds the provider credential</text>
+    <rect class="inactive" x="868" y="112" width="296" height="94" rx="12"/>
+    <text class="name" x="1016" y="152">Model provider</text>
+    <text class="detail amber" x="1016" y="182">Off until configured</text>
+    <path class="link both" d="M747 163H865"/>
+    <text class="label" x="806" y="149">HTTPS</text>
+  </g>
+
+  <rect x="18" y="256" width="1164" height="598" rx="17" fill="#e3eff3"/>
+  <path class="link both" d="M206 209V282"/>
+  <text class="label" x="220" y="242">API calls / events</text>
+  <path class="link both" d="M587 209V282"/>
+  <text class="label" x="601" y="242">Model turns</text>
+  <text class="zone" x="836" y="246">PRIVATE KIT SERVICES</text>
+  <g text-anchor="middle">
+    <rect class="node" x="36" y="285" width="340" height="95" rx="12"/>
+    <text class="name" x="206" y="325">Case API</text>
+    <text class="detail" x="206" y="355">Sessions and case access</text>
+    <rect class="node" x="430" y="285" width="314" height="95" rx="12"/>
+    <text class="name" x="587" y="325">Lead investigator</text>
+    <text class="detail" x="587" y="355">Reads case views, cites notes</text>
+    <rect class="node" x="798" y="285" width="366" height="95" rx="12"/>
+    <text class="name" x="981" y="325">Detection worker</text>
+    <text class="detail" x="981" y="355">Chainsaw reads evidence copies</text>
+  </g>
+  <path class="link both" d="M115 383V446"/>
+  <text class="label" x="130" y="420">Cases / approvals</text>
+  <path class="link both" d="M490 383V446"/>
+  <text class="label" x="505" y="420">Tasks / notes</text>
+  <path class="link both" d="M878 383V446"/>
+  <text class="label" x="893" y="420">Jobs / findings</text>
+
+  <rect x="36" y="449" width="1128" height="92" rx="12" fill="#12374d"/>
+  <g fill="none" stroke="#8ce6da" stroke-width="3">
+    <ellipse cx="88" cy="477" rx="24" ry="8"/>
+    <path d="M64 477V512C64 523 112 523 112 512V477M64 494C64 505 112 505 112 494"/>
+  </g>
+  <text class="name" x="137" y="490" style="fill:#fff">PostgreSQL case ledger</text>
+  <text class="detail" x="137" y="518" style="fill:#d6ecf5">Separate database roles for services</text>
+  <text class="detail" x="1130" y="501" text-anchor="end" style="fill:#fff">Job queue, graph, audit trail and custody records</text>
+
+  <path class="link both" d="M115 544V607"/>
+  <text class="label" x="130" y="581">Jobs / hashes</text>
+  <path class="link both" d="M490 544V607"/>
+  <text class="label" x="505" y="581">Leases / receipts</text>
+  <path class="link" d="M981 541V607"/>
+  <text class="label" x="996" y="581">Database dump</text>
+  <g text-anchor="middle">
+    <rect class="node" x="36" y="610" width="340" height="108" rx="12"/>
+    <text class="name" x="206" y="653">Endpoint collector</text>
+    <text class="detail" x="206" y="687">Headless Velociraptor</text>
+    <rect class="node" x="406" y="610" width="362" height="108" rx="12"/>
+    <text class="name" x="587" y="648">Connectors + broker</text>
+    <text class="detail" x="587" y="674">Broker holds source credentials</text>
+    <rect class="inactive" x="427" y="683" width="320" height="28" rx="6"/>
+    <text class="label amber" x="587" y="703">SSH / Kubernetes routes off</text>
+    <rect class="node" x="936" y="610" width="228" height="223" rx="12"/>
+    <text class="name" x="1050" y="678">Launcher</text>
+    <text class="name" x="1050" y="708">backup</text>
+    <text class="detail" x="1050" y="752">.fxbak archive</text>
+    <text class="detail" x="1050" y="781">Secrets opt-in</text>
+  </g>
+  <path class="link" d="M115 718V766"/>
+  <text class="label" x="130" y="749">Endpoint files</text>
+  <path class="link" d="M490 718V766"/>
+  <text class="label" x="505" y="749">Collected files</text>
+  <rect class="node" x="36" y="769" width="732" height="64" rx="12"/>
+  <text class="name" x="55" y="809">Evidence stores</text>
+  <text class="detail" x="300" y="808">Originals, including restricted custody files</text>
+  <path class="link" d="M768 806H933"/>
+  <text class="label" x="852" y="792" text-anchor="middle">Originals</text>
+
+  <text class="zone amber" x="36" y="903">CONTAINMENT FIXTURES</text>
+  <text class="detail amber" x="1164" y="903" text-anchor="end">No live action profile enabled</text>
+  <g text-anchor="middle">
+    <rect class="inactive" x="36" y="927" width="228" height="126" rx="12"/>
+    <text class="name" x="150" y="978">Policy</text>
+    <text class="detail" x="150" y="1012">Human approval</text>
+    <path class="link" d="M266 998H374"/>
+    <text class="label" x="320" y="962">Signed</text>
+    <text class="label" x="320" y="983">grant</text>
+    <rect class="inactive" x="377" y="927" width="211" height="126" rx="12"/>
+    <text class="name" x="482" y="978">Executor</text>
+    <text class="detail" x="482" y="1012">Rechecks identity</text>
+    <path class="link" d="M590 998H698"/>
+    <text class="label" x="644" y="983">Action</text>
+    <rect class="inactive" x="701" y="927" width="156" height="126" rx="12"/>
+    <text class="name" x="779" y="978">Target</text>
+    <text class="detail" x="779" y="1012">In scope</text>
+    <path class="link" d="M970 998H860"/>
+    <text class="label" x="915" y="962">Verifies</text>
+    <text class="label" x="915" y="983">effect</text>
+    <rect class="inactive" x="972" y="927" width="192" height="126" rx="12"/>
+    <text class="name" x="1068" y="978">Observer</text>
+    <text class="detail" x="1068" y="1012">Independent key</text>
+  </g>
+</svg>
