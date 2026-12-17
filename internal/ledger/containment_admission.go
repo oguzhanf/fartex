@@ -61,6 +61,11 @@ func (a *containmentAdmission) load() error {
 	if err != nil {
 		return err
 	}
+	return a.verify(digest)
+}
+
+func (a *containmentAdmission) verify(digest []byte) error {
+	i, g, e := &a.policy, &a.grant, a.exec
 	if len(digest) != sha256.Size || g.JobID != e.JobID || g.OperationID != e.OperationID ||
 		g.StopGeneration != e.StopGeneration || g.Incarnation != e.Incarnation ||
 		c.VerifyGrant(ed25519.PublicKey(a.public), *g) != nil {
@@ -73,7 +78,7 @@ func (a *containmentAdmission) load() error {
 	if i.Approver.Actor != g.Approver || e.OperationID != containmentOperationID(i.ExpectedDigest) {
 		return reach.ErrContainmentDenied
 	}
-	if err = a.clock(); err != nil {
+	if err := a.clock(); err != nil {
 		return err
 	}
 	return a.validate(*i)
@@ -169,15 +174,7 @@ func (db *DB) redeemContainment(ctx context.Context, intent c.Intent, state c.Ob
 }
 
 func containmentIntentDigests(preview c.Preview, digest [32]byte) ([32]byte, [32]byte) {
-	// Bind the target to the instance, independently of its display ID.
-	// The signed preview digest commits the complete effect and preconditions.
-	o := preview.Input.Observed
-	target := mustJSON(struct {
-		Target   c.TargetRef
-		Identity c.Identity
-	}{o.Target, o.Identity})
-	return sha256.Sum256(append([]byte("containment/target/v1\x00"), target...)),
-		sha256.Sum256(append([]byte("containment/effect/v1\x00"), digest[:]...))
+	return c.IntentDigests(preview, digest)
 }
 
 func (db *DB) containmentIntent(ctx context.Context, exec c.Execution, invite *c.Intent, state c.ObservedState, eval containmentEvaluator) (c.Intent, error) {

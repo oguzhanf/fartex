@@ -196,10 +196,14 @@ type Intent struct {
 }
 type ReceiptStatus string
 type DispatchReceipt struct {
-	ProviderRef, OperationID string
-	SourceTime               time.Time
-	Status                   ReceiptStatus
-	EvidenceRef              string
+	ProviderRef, OperationID   string
+	SourceTime                 time.Time
+	Status                     ReceiptStatus
+	EvidenceRef                string
+	PeerID                     string
+	AdmissionEpoch             int64
+	TargetDigest, EffectDigest [32]byte
+	Binding                    DispatchBinding
 }
 type CheckResult string
 type ControlCheck struct {

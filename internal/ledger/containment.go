@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -727,8 +726,7 @@ func signContainment(ctx context.Context, sign ContainmentSigner, unsigned c.Gra
 
 // The canonical digest covers tenant, exact request, direction and target.
 func containmentOperationID(digest [32]byte) string {
-	op := sha256.Sum256(append([]byte("containment/operation/v1\x00"), digest[:]...))
-	return hex.EncodeToString(op[:])
+	return c.OperationID(digest)
 }
 
 func (x *containmentTx) issue(sign ContainmentSigner, eval containmentEvaluator, rules c.PolicyRules) (c.Grant, error) {

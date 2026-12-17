@@ -23,9 +23,10 @@ import (
 
 type observationFixture struct {
 	*m6Admission
-	observer *ledger.DB
-	intent   c.Intent
-	key      ed25519.PrivateKey
+	observer   *ledger.DB
+	intent     c.Intent
+	key        ed25519.PrivateKey
+	dispatched time.Time
 }
 
 func newObservationFixture(t *testing.T, direction c.Direction) *observationFixture {
@@ -35,7 +36,11 @@ func newObservationFixture(t *testing.T, direction c.Direction) *observationFixt
 	i := a.admit(t, a.claim(t))
 	f := &observationFixture{m6Admission: a, observer: m6Login(t, a.m6Fixture, ledger.RoleContainmentObserver), intent: i}
 	f.provision(t, "1 hour")
-	if err := a.db.QueryRow(t.Context(), "SELECT admitted_at FROM containment_admissions WHERE operation_id=$1", i.OperationID).Scan(&f.intent.AdmittedAt); err != nil {
+	broker := m6Login(t, a.m6Fixture, ledger.RoleContainmentBroker)
+	if err := ledger.FixtureBeginDispatch(broker, t.Context(), i, dispatchBinding(i), ledger.FixtureFacts); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.db.QueryRow(t.Context(), "SELECT admitted_at,started_at FROM containment_admissions JOIN containment_dispatches USING(operation_id) WHERE operation_id=$1", i.OperationID).Scan(&f.intent.AdmittedAt, &f.dispatched); err != nil {
 		t.Fatal(err)
 	}
 	f.intent.AdmittedAt = f.intent.AdmittedAt.UTC()
@@ -102,6 +107,11 @@ func (f *observationFixture) signed(t *testing.T, o c.Observation) c.Observation
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The owner connection models the independent custody feed. Deliberate
+	// invalid inputs receive no proof and must still fail at ingestion.
+	if err := f.db.StageContainmentReleaseProof(t.Context(), signed); err != nil && !errors.Is(err, reach.ErrContainmentDenied) {
+		t.Fatal(err)
+	}
 	return signed
 }
 
@@ -117,7 +127,8 @@ func TestM6ObservationRoleAndCustody(t *testing.T) {
 	ctx := t.Context()
 	var unexpected string
 	err := f.observer.QueryRow(ctx, `WITH allowed(oid) AS (VALUES
-		('containment_observation_facts(text)'::regprocedure), ('containment_attest(jsonb,jsonb)'::regprocedure))
+		('containment_observation_facts(text)'::regprocedure), ('containment_attest(jsonb,jsonb)'::regprocedure),
+		('containment_intent(jsonb)'::regprocedure), ('containment_release_verified(text,bytea,text)'::regprocedure))
 		SELECT coalesce(string_agg(p.oid::regprocedure::text,', '),'') FROM pg_proc p
 		WHERE p.pronamespace=current_schema()::regnamespace AND (
 			has_function_privilege(p.oid,'EXECUTE')<>(p.oid IN (SELECT oid FROM allowed))
@@ -127,7 +138,7 @@ func TestM6ObservationRoleAndCustody(t *testing.T) {
 	if err != nil || unexpected != "" {
 		t.Fatalf("observer EXECUTE mismatch %s (%v)", unexpected, err)
 	}
-	for _, role := range []string{ledger.RoleExecutor, ledger.RoleContainmentObserver, ledger.RoleAPI, ledger.RoleAgents, ledger.RoleCollector, ledger.RoleDetect} {
+	for _, role := range []string{ledger.RoleExecutor, ledger.RoleContainmentObserver, ledger.RoleContainmentBroker, ledger.RoleAPI, ledger.RoleAgents, ledger.RoleCollector, ledger.RoleDetect} {
 		if count(t, f.db, `SELECT count(*) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace
 			AND proname IN ('containment_observation_facts','containment_attest','containment_observation_view')
 			AND has_function_privilege($1::name,oid,'EXECUTE')=
@@ -248,7 +259,7 @@ func TestM6ObservationTrustAndAtomicity(t *testing.T) {
 
 func TestM6ObservationSourceOrdering(t *testing.T) {
 	f := newObservationFixture(t, c.Apply)
-	base := f.intent.AdmittedAt.Add(10 * time.Microsecond)
+	base := f.dispatched.UTC().Add(10 * time.Microsecond)
 	record := func(o c.Observation) c.Verdict {
 		t.Helper()
 		s := f.signed(t, o)
@@ -514,7 +525,28 @@ func TestM6ObservationWorkerIdentity(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("claim: %v %v", ok, err)
 			}
-			f := &observationFixture{m6Admission: a, observer: m6Login(t, a.m6Fixture, ledger.RoleContainmentObserver), intent: a.admit(t, x)}
+			i := a.admit(t, x)
+			f := &observationFixture{m6Admission: a, observer: m6Login(t, a.m6Fixture, ledger.RoleContainmentObserver), intent: i}
+			broker := m6Login(t, a.m6Fixture, ledger.RoleContainmentBroker)
+			f.provisionKey(t, f.scope.TenantID, "1 hour", key)
+			if ledger.FixtureBeginDispatch(broker, t.Context(), i, dispatchBinding(i), ledger.FixtureFacts) == nil {
+				t.Fatal("worker impersonating observer consumed dispatch")
+			}
+			_, err = broker.Exec(t.Context(), "SELECT containment_dispatch_begin($1,$2)", i, dispatchBinding(i))
+			requireObservationRefusal(t, err)
+			if name == "ID" {
+				// The observer ID is pinned in the immutable approval. A
+				// valid dispatch can never be produced for this lease.
+				return
+			}
+			// First deliver with an independent key. Reprovision the
+			// colliding key and require denial for the existing dispatch.
+			mustExec(t, f.db, "UPDATE containment_observers SET incarnation=''")
+			f.provision(t, "1 hour")
+			if err = ledger.FixtureBeginDispatch(broker, t.Context(), i, dispatchBinding(i), ledger.FixtureFacts); err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, f.db, "UPDATE containment_observers SET incarnation=''")
 			f.provisionKey(t, f.scope.TenantID, "1 hour", key)
 			o := f.signed(t, f.evidence(t))
 			_, err = f.observer.Exec(t.Context(), rawAttest, o)
@@ -561,8 +593,11 @@ func TestM6ObservationRestoreReconciliation(t *testing.T) {
 
 func testObservationRestore(t *testing.T, changed bool) {
 	f := newObservationFixture(t, c.Apply)
-	old := f.signed(t, f.evidence(t))
+	before := f.evidence(t)
+	before.Controls = nil
+	old := f.signed(t, before)
 	f.record(t, old)
+	f.jobStatus(t, "admitted")
 	if changed {
 		mustExec(t, f.db, `CREATE OR REPLACE FUNCTION credential_broker_incarnation() RETURNS text
 			LANGUAGE sql SET search_path=pg_catalog AS $$ SELECT 'fixture-restored'::text $$`)
@@ -579,11 +614,11 @@ func testObservationRestore(t *testing.T, changed bool) {
 	}
 	mustExec(t, f.db, "UPDATE containment_stop_operators SET incarnation=credential_broker_incarnation()")
 	m6Review(t, f.m6Admission, 2)
-	if _, err := f.stop(f.first, 2, c.ProposeRearm, ""); !errors.Is(err, reach.ErrContainmentDenied) ||
+	if _, err := f.stop(f.first, 2, c.ProposeRearm, ""); err != nil ||
 		count(t, f.db, "SELECT count(*) FROM containment_stop_state WHERE active AND generation=2") != 1 ||
-		count(t, f.db, "SELECT count(*) FROM containment_jobs WHERE status='admitted'") != 1 ||
+		count(t, f.db, "SELECT count(*) FROM containment_jobs WHERE status='done'") != 1 ||
 		count(t, f.db, "SELECT count(*) FROM containment_observations") != 2 {
-		t.Fatal("reconciliation lost history or released admission")
+		t.Fatalf("fresh reconciliation must preserve history, complete the job and leave the deployment stopped: %v", err)
 	}
 }
 
@@ -658,7 +693,7 @@ func TestM6ObservationAttestDuringStop(t *testing.T) {
 	} else if recordErr != nil {
 		t.Fatal(recordErr)
 	}
-	if v, err := f.view(); err != nil || !v.Contained || count(t, f.db, "SELECT count(*) FROM containment_jobs WHERE status='admitted'") != 1 ||
+	if v, err := f.view(); err != nil || !v.Contained || count(t, f.db, "SELECT count(*) FROM containment_jobs WHERE status='done'") != 1 ||
 		count(t, f.db, "SELECT count(*) FROM containment_observations") != 1 {
 		t.Fatalf("attest vs stop %+v %v", v, err)
 	}

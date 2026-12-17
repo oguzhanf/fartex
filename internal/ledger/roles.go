@@ -35,9 +35,10 @@ const (
 	// RoleBriefs is a fixture-only NOLOGIN role. Never provision a password.
 	RoleBriefs      = "fartex_briefs"
 	RoleBriefWorker = "fartex_brief_worker"
-	// Task 12 provisions these independently. Neither is a default service.
+	// Task 12 provisions these independently. None is a default service.
 	RoleExecutor            = "fartex_executor"
 	RoleContainmentObserver = "fartex_containment_observer"
+	RoleContainmentBroker   = "fartex_containment_broker"
 )
 
 // ServiceRoles lists the roles of the services.
@@ -75,7 +76,7 @@ func ScramVerifier(password string, salt []byte, iterations int) string {
 // roles and empty or multi-line passwords are refused.
 func SetRolePasswords(ctx context.Context, pool *pgxpool.Pool, passwords map[string]string) error {
 	roles := slices.Concat(ServiceRoles, []string{RoleConnectors, RoleCustody, RoleNormalizer, RoleScanner,
-		RoleExecutor, RoleContainmentObserver})
+		RoleExecutor, RoleContainmentObserver, RoleContainmentBroker})
 	for role, password := range passwords {
 		if !slices.Contains(roles, role) {
 			return fmt.Errorf("%q is not a Fartex service role", role)

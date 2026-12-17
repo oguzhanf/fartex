@@ -6,6 +6,18 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	// Definition tags from pg_restore --list name input types, without the SQL
 	// parameter names. The types include PostgreSQL's expanded spellings.
 	for _, object := range []string{
+		"FUNCTION public containment_locked_facts(jsonb, text) fartex",
+		"FUNCTION public containment_locked_dispatch(jsonb) fartex",
+		"FUNCTION public containment_snapshot_participant(uuid, text) fartex",
+		"FUNCTION public containment_snapshot_facts(jsonb, text) fartex",
+		"FUNCTION public containment_release_unresolved(uuid, bytea, timestamp with time zone, text, bigint, uuid) fartex",
+		"FUNCTION public containment_release_verified(text, bytea, text) fartex",
+		"FUNCTION public containment_release_audit() fartex",
+		"FUNCTION public containment_intent(jsonb) fartex",
+		"FUNCTION public containment_dispatch_facts(jsonb) fartex",
+		"FUNCTION public containment_dispatch_begin(jsonb, jsonb) fartex",
+		"FUNCTION public containment_dispatch_record(jsonb, jsonb) fartex",
+		"FUNCTION public containment_dispatch_fence() fartex",
 		"FUNCTION public containment_observation_facts(text) fartex",
 		"FUNCTION public containment_observation_snapshot(text, uuid) fartex",
 		"FUNCTION public containment_observer_guard() fartex",
@@ -207,6 +219,19 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	}
 
 	for _, object := range []string{
+		"FUNCTION public containment_locked_facts(jsonb, jsonb) fartex",
+		"FUNCTION public containment_locked_dispatch(text) fartex",
+		"FUNCTION public containment_snapshot_participant(text, text) fartex",
+		"FUNCTION public containment_snapshot_facts(jsonb, jsonb) fartex",
+		"FUNCTION public containment_release_unresolved(uuid, bytea, timestamp without time zone, text, bigint, uuid) fartex",
+		"FUNCTION public containment_release_verified(text, text, text) fartex",
+		"FUNCTION public containment_release_audit(jsonb) fartex",
+		"FUNCTION public containment_intent(text) fartex",
+		"FUNCTION public containment_dispatch_facts(text) fartex",
+		"FUNCTION public containment_dispatch_begin(jsonb, json) fartex",
+		"FUNCTION public containment_dispatch_begin(jsonb, jsonb) fartex_containment_broker",
+		"FUNCTION public containment_dispatch_record(json, jsonb) fartex",
+		"FUNCTION public containment_dispatch_fence(jsonb) fartex",
 		"FUNCTION public containment_observation_facts(uuid) fartex",
 		"FUNCTION public containment_observation_snapshot(text, text) fartex",
 		"FUNCTION public containment_observer_guard(uuid) fartex",

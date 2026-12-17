@@ -68,7 +68,9 @@ func TestM6AdmissionExecutorExecute(t *testing.T) {
 	err := a.executor.QueryRow(t.Context(), `WITH allowed(oid) AS (VALUES
 		('containment_claim(text)'::regprocedure), ('containment_facts(jsonb)'::regprocedure),
 		('containment_admit(jsonb,jsonb,jsonb,jsonb,jsonb)'::regprocedure),
-		('containment_deny(jsonb,boolean)'::regprocedure))
+		('containment_deny(jsonb,boolean)'::regprocedure),
+		('containment_dispatch_facts(jsonb)'::regprocedure),
+		('containment_intent(jsonb)'::regprocedure))
 		SELECT coalesce(string_agg(p.oid::regprocedure::text,', '),'') FROM pg_proc p
 		WHERE p.pronamespace=current_schema()::regnamespace AND (
 			has_function_privilege(p.oid,'EXECUTE')<>(p.oid IN (SELECT oid FROM allowed))

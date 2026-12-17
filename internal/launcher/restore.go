@@ -591,6 +591,14 @@ func allowedDumpObject(object string) bool {
 	switch fields[0] {
 	case "FUNCTION":
 		switch name {
+		case "containment_locked_facts(jsonb, text)", "containment_intent(jsonb)",
+			"containment_locked_dispatch(jsonb)", "containment_snapshot_participant(uuid, text)",
+			"containment_snapshot_facts(jsonb, text)",
+			"containment_release_unresolved(uuid, bytea, timestamp with time zone, text, bigint, uuid)",
+			"containment_release_verified(text, bytea, text)", "containment_release_audit()",
+			"containment_dispatch_facts(jsonb)", "containment_dispatch_begin(jsonb, jsonb)",
+			"containment_dispatch_record(jsonb, jsonb)", "containment_dispatch_fence()":
+			return true
 		case "containment_observation_facts(text)", "containment_attest(jsonb, jsonb)",
 			"containment_observation_snapshot(text, uuid)", "containment_observer_guard()",
 			"containment_observation_view(uuid, text, uuid, bytea)":

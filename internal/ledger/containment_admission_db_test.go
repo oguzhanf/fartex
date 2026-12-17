@@ -52,6 +52,11 @@ func m6AdmissionNew(t *testing.T) *m6Admission {
 
 func (a *m6Admission) approve(t *testing.T) {
 	t.Helper()
+	a.approveWithParent(t, [32]byte{9})
+}
+
+func (a *m6Admission) approveWithParent(t *testing.T, parentEffect [32]byte) {
+	t.Helper()
 	a.register(t)
 	if a.in.Definition.Direction == c.Recover {
 		owner := a.right
@@ -62,7 +67,7 @@ func (a *m6Admission) approve(t *testing.T) {
 		apply := a.in.Definition
 		apply.Direction = c.Apply
 		parent := c.ParentOperation{TenantID: a.scope.TenantID, CaseID: a.caseID, OperationID: a.in.ParentOperationID,
-			Definition: apply, Target: a.state.Target, Identity: a.state.Identity, EffectDigest: [32]byte{9}, Applied: true}
+			Definition: apply, Target: a.state.Target, Identity: a.state.Identity, EffectDigest: parentEffect, Applied: true}
 		clearance := c.RecoveryClearance{OwnerID: owner.OperatorID, ParentOperationID: parent.OperationID, ParentIdentity: parent.Identity,
 			ParentEffectDigest: parent.EffectDigest, IssuedAt: a.state.ObservedAt, ExpiresAt: a.scope.IdentityExpiresAt}
 		mustExec(t, a.db, "INSERT INTO containment_parents VALUES($1,$2,$3)", a.caseID, parent.OperationID, parent)
@@ -377,6 +382,11 @@ func TestM6AdmissionRollingLimits(t *testing.T) {
 // to check the actual authority fact, independent of the Task 3 triggers.
 func (a *m6Admission) changeFact(t *testing.T, fact, right string) {
 	t.Helper()
+	a.changeJobFact(t, fact, right, "queued")
+}
+
+func (a *m6Admission) changeJobFact(t *testing.T, fact, right, status string) {
+	t.Helper()
 	withoutTrigger := func(table, trigger, query string, args ...any) {
 		t.Helper()
 		mustExec(t, a.db, "ALTER TABLE "+table+" DISABLE TRIGGER "+trigger)
@@ -441,7 +451,7 @@ func (a *m6Admission) changeFact(t *testing.T, fact, right string) {
 		withoutTrigger("containment_delegations", "containment_delegation_changed",
 			"UPDATE containment_delegations SET "+change+" WHERE operator_id=$1 AND permission=$2", operator, right)
 	}
-	if count(t, a.db, "SELECT count(*) FROM containment_jobs WHERE status='queued'") != 1 ||
+	if count(t, a.db, "SELECT count(*) FROM containment_jobs WHERE status=$1", status) != 1 ||
 		count(t, a.db, "SELECT count(*) FROM containment_requests WHERE status='approved'") != 1 {
 		t.Fatal("fixture cancelled early, final admission was not exercised")
 	}

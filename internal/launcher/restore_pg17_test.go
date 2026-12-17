@@ -200,6 +200,29 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 			VALUES ('fixture','fixture-observer','fixture-writer',sha256('observer'::bytea),
 				sha256('writer'::bytea),sha256('executor'::bytea),clock_timestamp()+interval '1 hour','fixture-destination-incarnation');
 		INSERT INTO reach_cases SELECT id,'fixture',1 FROM cases;
+		INSERT INTO containment_requests(id,case_id,proposal,requester_id,session_id,status,preview,requester_revision,stop_generation)
+			SELECT gen_random_uuid(),id,'{}',created_by,gen_random_uuid(),'approved','{}',1,9 FROM cases;
+		INSERT INTO containment_decisions(request_id,kind,actor_id,at,revision,digest)
+			SELECT q.id,'approve',o.id,now(),1,sha256('fixture'::bytea)
+			FROM containment_requests q, operators o WHERE o.name='approver';
+		INSERT INTO containment_grants(request_id,operation_id,job_id,binding,expires_at)
+			SELECT id,'fixture-operation',gen_random_uuid(),
+				'{"Preview":{"Input":{"TenantID":"fixture","Proposal":{"target":{"id":"fixture-target"}}}}}',
+				now()+interval '5 minutes' FROM containment_requests;
+		INSERT INTO containment_jobs(job_id,worker_id,lease_generation,lease_until,epoch)
+			SELECT job_id,'fixture-worker',1,now()+interval '30 seconds',1 FROM containment_grants;
+		UPDATE containment_jobs SET status='admitted';
+		INSERT INTO containment_admissions(job_id,operation_id,tenant_id,case_id,target_id,direction,admitted_at,epoch,
+			deadline,execution,target_digest,effect_digest)
+			SELECT j.job_id,g.operation_id,j.tenant_id,q.case_id,j.target_id,'apply',now(),j.epoch,now()+interval '1 minute',
+				jsonb_build_object('JobID',j.job_id,'OperationID',g.operation_id,'WorkerID',j.worker_id,
+					'LeaseGeneration',j.lease_generation,'Incarnation',q.incarnation,'StopGeneration',q.stop_generation),
+				'[]','[]' FROM containment_jobs j JOIN containment_grants g USING(job_id)
+				JOIN containment_requests q ON q.id=g.request_id;
+		INSERT INTO containment_dispatches(operation_id,started_at,binding)
+			VALUES ('fixture-operation',now(),'{"WriterID":"fixture-writer","ExecutorID":"fixture-worker"}');
+		INSERT INTO containment_dispatch_receipts(operation_id,recorded_at,receipt)
+			VALUES ('fixture-operation',now(),'{"Status":"acknowledged","ProviderRef":"fixture-provider"}');
 		INSERT INTO reach_requests(id,case_id,requester_id,requester_revision,authority_record,authority_digest,
 			source_owner,scope,expires_at,at,reason)
 		SELECT gen_random_uuid(),id,created_by,1,'fixture',repeat('a',64),'fixture','{}',now()+interval '1 day',now(),state
@@ -212,6 +235,32 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 		t.Fatal("fixture must have two current requests")
 	}
 	return item
+}
+
+func checkRestoredDispatchPG17(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	// The archive tests preservation of structural rows. The ledger fixture
+	// separately exercises replay with a fully signed, previously live grant.
+	if valuePG17(t, db, `SELECT count(*)::text FROM containment_dispatches s
+		JOIN containment_dispatch_receipts r USING(operation_id)
+		JOIN containment_admissions a USING(operation_id)
+		JOIN containment_jobs j USING(job_id)
+		JOIN containment_grants g USING(job_id,operation_id)
+		JOIN containment_requests q ON q.id=g.request_id
+		WHERE s.operation_id='fixture-operation' AND s.binding->>'WriterID'='fixture-writer'
+		AND r.receipt->>'ProviderRef'='fixture-provider' AND j.status='admitted' AND q.status='cancelled'`) != "1" {
+		t.Fatal("restore lost dispatch history, released its reservation or kept its approval")
+	}
+	broker, err := ledger.Open(t.Context(), "dbname=fartex user=fartex_containment_broker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close()
+	execution := valuePG17(t, db, "SELECT execution::text FROM containment_admissions WHERE operation_id='fixture-operation'")
+	var n int
+	if err := broker.QueryRow(t.Context(), "SELECT count(*) FROM containment_dispatch_facts($1)", execution).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("restored dispatch returned live authority: %d, %v", n, err)
+	}
 }
 
 // Run with -tags restorepg17 inside a disposable PG17 cluster initialized with
@@ -362,8 +411,9 @@ func TestRestorePG17(t *testing.T) {
 				t.Error("restore must preserve the observer record and invalidate imported trust")
 			}
 			counts["case_events"] += 2
-			counts["audit_log"] += 2
+			counts["audit_log"] += 3
 			counts["reach_restore_cancellations"] += 2
+			checkRestoredDispatchPG17(t, got)
 			for table, n := range countsPG17(t, got) {
 				if counts[table] != n {
 					t.Errorf("restored %s has %d rows, want %d", table, n, counts[table])

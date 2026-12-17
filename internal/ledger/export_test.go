@@ -11,5 +11,7 @@ var FixturePrepare = (*DB).prepareContainment
 var FixtureDecide = (*DB).decideContainment
 var FixtureAdmit = (*DB).admitContainment
 var FixtureRedeem = (*DB).redeemContainment
+var FixtureDispatchFacts = (*DB).containmentDispatchFacts
+var FixtureBeginDispatch = (*DB).beginContainmentDispatch
 var FixtureFacts = reach.ValidateContainmentFacts
 var FixtureDeadline = containmentDeadline
