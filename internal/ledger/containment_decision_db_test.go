@@ -475,38 +475,13 @@ func TestM6DecisionExpiresWhileSigning(t *testing.T) {
 	f.rows(t, 0, 0, 0)
 }
 
-func m6Recovery(t *testing.T, requesterOwns bool) (*m6Fixture, c.ParentOperation, c.RecoveryClearance) {
-	t.Helper()
-	f := m6New(t)
-	apply := f.in.Definition
-	parent := c.ParentOperation{TenantID: f.scope.TenantID, CaseID: f.caseID, OperationID: "example-parent",
-		Definition: apply, Target: f.state.Target, Identity: f.state.Identity, EffectDigest: [32]byte{9}, Applied: true}
-	f.in.Definition.Direction = c.Recover
-	f.in.Reason, f.in.ParentOperationID = c.OwnerClearance, parent.OperationID
-	f.scope.Definition, f.right.Definition, f.reg.Definition = f.in.Definition, f.in.Definition, f.in.Definition
-	d, _ := c.Lookup(f.in.Definition)
-	f.state.Control = d.Before
-	receipt := c.QualificationReceipt{Definition: d.Ref, Profile: d.QualificationProfile, Digest: [32]byte{5}}
-	mustExec(t, f.db, "UPDATE containment_inventory SET scope=$1,observed=$2,receipt=$3", f.scope, f.state, receipt)
-	f.register(t)
-	owner := f.right
-	owner.Right, owner.OperatorID = "clear", f.second.OperatorID
-	if requesterOwns {
-		owner.OperatorID = f.requester.OperatorID
-	}
-	if err := f.db.SetContainmentDelegation(f.admin.Context, f.caseID, f.admin.Actor, owner); err != nil {
+func TestM6DecisionRecoveryReloadsIndependentFacts(t *testing.T) {
+	f := newRecoveryFixture(t)
+	clearance := f.clearance.RecoveryClearance
+	var parent c.ParentOperation
+	if err := f.db.QueryRow(t.Context(), "SELECT applied_effect FROM containment_parents").Scan(&parent); err != nil {
 		t.Fatal(err)
 	}
-	clearance := c.RecoveryClearance{OwnerID: owner.OperatorID, ParentOperationID: parent.OperationID, ParentIdentity: parent.Identity,
-		ParentEffectDigest: parent.EffectDigest, IssuedAt: f.state.ObservedAt, ExpiresAt: f.scope.IdentityExpiresAt}
-	mustExec(t, f.db, "INSERT INTO containment_parents VALUES($1,$2,$3)", f.caseID, parent.OperationID, parent)
-	mustExec(t, f.db, "INSERT INTO containment_clearances SELECT $1,$2,$3,id FROM sessions WHERE operator_id=$4",
-		f.caseID, parent.OperationID, clearance, owner.OperatorID)
-	return f, parent, clearance
-}
-
-func TestM6DecisionRecoveryReloadsIndependentFacts(t *testing.T) {
-	f, parent, clearance := m6Recovery(t, false)
 	in := f.preview(t)
 	if f.decide(f.second, in, f.sign) == nil {
 		t.Fatal("owner approved own clearance")
@@ -517,7 +492,9 @@ func TestM6DecisionRecoveryReloadsIndependentFacts(t *testing.T) {
 	}
 	mustExec(t, f.db, "UPDATE containment_parents SET applied_effect=$1", parent)
 	in = f.refresh(t, in.RequestID)
-	mustExec(t, f.db, "UPDATE containment_clearances SET clearance=jsonb_set(clearance,'{ParentEffectDigest,0}','1')")
+	changed := clearance
+	changed.ParentEffectDigest[0] ^= 1
+	mustExec(t, f.db, "UPDATE containment_clearances SET clearance=$1", changed)
 	if f.decide(f.first, in, f.sign) == nil {
 		t.Fatal("accepted changed clearance")
 	}
@@ -527,13 +504,13 @@ func TestM6DecisionRecoveryReloadsIndependentFacts(t *testing.T) {
 	if f.decide(f.first, in, f.sign) == nil {
 		t.Fatal("accepted changed owner delegation")
 	}
-	f.rows(t, 0, 0, 0)
-	if err := f.decide(f.first, f.preview(t), f.sign); err != nil {
+	f.rows(t, 1, 1, 1)
+	if err := f.decide(f.first, f.refresh(t, in.RequestID), f.sign); err != nil {
 		t.Fatal(err)
 	}
-	f.rows(t, 1, 1, 1)
+	f.rows(t, 2, 2, 2)
 	var signed c.Grant
-	if err := f.db.QueryRow(t.Context(), "SELECT binding FROM containment_grants").Scan(&signed); err != nil || signed.OwnerDelegationRevision != 2 || c.VerifyGrant(f.pub, signed) != nil {
+	if err := f.db.QueryRow(t.Context(), "SELECT binding FROM containment_grants WHERE request_id=$1", in.RequestID).Scan(&signed); err != nil || signed.OwnerDelegationRevision != 2 || c.VerifyGrant(f.pub, signed) != nil {
 		t.Fatalf("owner delegation missing from recovery signature: %v", err)
 	}
 	mustExec(t, f.roles.API, `SELECT kit_disable_operator($1,clock_timestamp())`, clearance.OwnerID)
@@ -613,16 +590,18 @@ func TestM6DecisionDualRights(t *testing.T) {
 }
 
 func TestM6DecisionRecoverySeparation(t *testing.T) {
-	f, _, _ := m6Recovery(t, true)
-	q := f.requester
-	v, err := f.db.ProposeContainment(q.Context, f.caseID, q.Actor, f.in)
-	if err != nil {
+	f := newRecoveryFixture(t)
+	owner := f.right
+	owner.Right, owner.OperatorID = "clear", f.requester.OperatorID
+	if err := f.db.SetContainmentDelegation(f.admin.Context, f.caseID, f.admin.Actor, owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ledger.FixturePrepare(f.db, q.Context, f.caseID, v.Preview.Input.RequestID, q.Actor, f.state, ledger.FixtureFacts); !errors.Is(err, reach.ErrContainmentDenied) {
+	f.clearance.OwnerID = owner.OperatorID
+	f.replaceReceipt(t)
+	if _, err := f.request(); !errors.Is(err, reach.ErrContainmentDenied) {
 		t.Fatalf("owner cleared own recovery request: %v", err)
 	}
-	f.rows(t, 0, 0, 0)
+	f.rows(t, 1, 1, 1)
 }
 
 func TestM6DecisionSignerDeadline(t *testing.T) {

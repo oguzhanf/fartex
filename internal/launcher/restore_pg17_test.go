@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/oguzhanf/fartex/internal/evidence"
 	"github.com/oguzhanf/fartex/internal/ledger"
 )
@@ -202,6 +204,11 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 			VALUES ('fixture','fixture-observer','fixture-writer',sha256('observer'::bytea),
 				sha256('writer'::bytea),sha256('executor'::bytea),clock_timestamp()+interval '1 hour','fixture-destination-incarnation');
 		INSERT INTO reach_cases SELECT id,'fixture',1 FROM cases;
+		INSERT INTO containment_parents SELECT case_id,'fixture-operation','{}' FROM reach_cases;
+		INSERT INTO containment_recovery_receipts(id,case_id,operation_id,receipt)
+			SELECT gen_random_uuid(),case_id,operation_id,'{"OwnerRole":"asset"}' FROM containment_parents;
+		INSERT INTO containment_clearances(case_id,operation_id,clearance,session_id,recovery_receipt_id)
+			SELECT case_id,operation_id,'{}',gen_random_uuid(),id FROM containment_recovery_receipts;
 		INSERT INTO containment_requests(id,case_id,proposal,requester_id,session_id,status,preview,requester_revision,stop_generation)
 			SELECT gen_random_uuid(),id,'{}',created_by,gen_random_uuid(),'approved','{}',1,9 FROM cases;
 		INSERT INTO containment_decisions(request_id,kind,actor_id,at,revision,digest)
@@ -237,6 +244,35 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 		t.Fatal("fixture must have two current requests")
 	}
 	return item
+}
+
+func checkRestoredClearancePG17(t *testing.T, db *ledger.DB) {
+	t.Helper()
+	if valuePG17(t, db, `SELECT count(*)::text FROM containment_clearance_audit a
+		JOIN containment_recovery_receipts r USING(case_id,operation_id)
+		JOIN containment_clearances c USING(case_id,operation_id)
+		WHERE a.operation_id='fixture-operation' AND a.old_receipt_id IS NULL
+			AND a.new_receipt_id=r.id AND c.recovery_receipt_id=r.id AND r.receipt->>'OwnerRole'='asset'`) != "1" {
+		t.Fatal("restore lost or duplicated the owner receipt selection")
+	}
+	for _, stmt := range []string{
+		"UPDATE containment_recovery_receipts SET receipt='{}'",
+		"DELETE FROM containment_recovery_receipts",
+		"UPDATE containment_clearance_audit SET recorded_at=now()",
+		"DELETE FROM containment_clearance_audit",
+		"TRUNCATE containment_clearance_audit",
+	} {
+		var pgErr *pgconn.PgError
+		if _, err := db.Exec(t.Context(), stmt); !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatalf("restored immutable guard failed for %s: %v", stmt, err)
+		}
+	}
+	execPG17(t, db, "UPDATE containment_clearances SET recovery_receipt_id=NULL")
+	if valuePG17(t, db, `SELECT count(*)::text FROM containment_clearance_audit a
+		JOIN containment_recovery_receipts r ON r.id=a.old_receipt_id
+		WHERE a.new_receipt_id IS NULL AND a.id>(SELECT min(id) FROM containment_clearance_audit)`) != "1" {
+		t.Fatal("restored clearance withdrawal was not recorded")
+	}
 }
 
 func checkRestoredDispatchPG17(t *testing.T, db *ledger.DB) {
@@ -441,6 +477,7 @@ func TestRestorePG17(t *testing.T) {
 					t.Errorf("sequence did not resume after the last %s ID", table)
 				}
 			}
+			checkRestoredClearancePG17(t, got)
 			after, valid, err := got.Custody(ctx, item.ID)
 			if err != nil || !valid || !evidence.Verify(item.SHA256, item.CaseID, after) || !reflect.DeepEqual(before, after) {
 				t.Error("restored custody chain changed or failed verification")

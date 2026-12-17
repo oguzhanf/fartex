@@ -31,11 +31,41 @@ type observationFixture struct {
 
 func newObservationFixture(t *testing.T, direction c.Direction) *observationFixture {
 	t.Helper()
-	a := m6AdmissionNew(t).target(t, true, direction, false, "")
+	if direction == c.Recover {
+		r := newRecoveryFixture(t)
+		r.approve(t)
+		return startObservation(t, r.m6Admission, r.admit(t, r.claim(t)), r.parent)
+	}
+	return startApplication(t, m6AdmissionNew(t).target(t, true, direction, false, ""))
+}
+
+func startApplication(t *testing.T, a *m6Admission) *observationFixture {
+	t.Helper()
 	a.approve(t)
 	i := a.admit(t, a.claim(t))
-	f := &observationFixture{m6Admission: a, observer: m6Login(t, a.m6Fixture, ledger.RoleContainmentObserver), intent: i}
-	f.provision(t, "1 hour")
+	if a.in.Target.Kind != c.Directory {
+		var err error
+		i, err = a.redeem(t.Context(), i, a.state)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return startObservation(t, a, i, nil)
+}
+
+// Reuse the provisioned observer generation when exercising multiple operations
+// in the same tenant. The signed observation and custody proof are per operation.
+func startObservation(t *testing.T, a *m6Admission, i c.Intent, previous *observationFixture) *observationFixture {
+	t.Helper()
+	f := &observationFixture{m6Admission: a, intent: i}
+	if previous == nil {
+		f.observer = m6Login(t, a.m6Fixture, ledger.RoleContainmentObserver)
+		f.provision(t, "1 hour")
+	} else {
+		f.observer, f.key = previous.observer, previous.key
+		f.intent.ObserverID, f.intent.WriterID = previous.intent.ObserverID, previous.intent.WriterID
+		f.intent.ObserverKey, f.intent.ObserverGeneration = previous.intent.ObserverKey, previous.intent.ObserverGeneration
+	}
 	broker := m6Login(t, a.m6Fixture, ledger.RoleContainmentBroker)
 	if err := ledger.FixtureBeginDispatch(broker, t.Context(), i, dispatchBinding(i), ledger.FixtureFacts); err != nil {
 		t.Fatal(err)
@@ -84,7 +114,8 @@ func (f *observationFixture) evidenceAt(t *testing.T, now time.Time) c.Observati
 	mustExec(t, f.db, `INSERT INTO containment_observation_evidence(id,operation_id,generation,source_time,original)
 		VALUES($1,$2,$3,$4,$5)`, id, i.OperationID, i.ObserverGeneration, now, original)
 	o := c.Observation{OperationID: i.OperationID, CaseID: f.caseID, TenantID: f.scope.TenantID, Identity: f.state.Identity,
-		PathID: f.state.PathID, AdmissionEpoch: i.AdmissionEpoch, TargetDigest: i.TargetDigest, EffectDigest: i.EffectDigest,
+		PostStateDigest: [32]byte{8},
+		PathID:          f.state.PathID, AdmissionEpoch: i.AdmissionEpoch, TargetDigest: i.TargetDigest, EffectDigest: i.EffectDigest,
 		ObserverID: i.ObserverID, ObserverGeneration: i.ObserverGeneration, ArtifactRevision: 1, ProfileRevision: 1,
 		SourceTime: now.UTC(), ObservedAt: now.UTC(), EvidenceIDs: []string{id}, EvidenceDigests: [][32]byte{sha256.Sum256(original)}}
 	var err error
@@ -236,7 +267,7 @@ func TestM6ObservationRawSQLCannotVerify(t *testing.T) {
 	if got, err := f.roles.API.ContainmentVerdict(f.first.Context, f.caseID, o.OperationID, f.first.OperatorID); err == nil || got.VerifiedRecovery {
 		t.Fatal("raw SQL established a verdict")
 	}
-	f.effects(t, 1)
+	f.effects(t, 2)
 }
 
 func TestM6ObservationTrustAndAtomicity(t *testing.T) {

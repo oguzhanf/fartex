@@ -108,6 +108,8 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 			if err := tx.QueryRow(ctx, "SELECT proposal FROM containment_requests WHERE case_id=$1 AND id=$2", caseID, request).Scan(&proposal); err != nil {
 				return err
 			}
+		}
+		if request != "" || proposal.Definition.Direction == c.Recover && capability == "request" {
 			// Never hold the global switch while waiting on an executor's
 			// tenant, operator or case. Fence the decision after those locks.
 			if capability != "cancel" {
@@ -196,7 +198,10 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 	// The caller must never see SQL text, constraint names, or row details.
 	var sqlErr *pgconn.PgError
 	if errors.As(err, &sqlErr) {
-		if sqlErr.Code == "40P01" || sqlErr.Code == "40001" {
+		// Recovery may retry a busy parent. Ordinary apply decisions retain
+		// their denial on contention with an operator disable.
+		if sqlErr.Code == "40P01" || sqlErr.Code == "40001" ||
+			(sqlErr.Code == "55P03" && proposal.Definition.Direction == c.Recover) {
 			return ErrContainmentConflict
 		}
 		return reach.ErrContainmentDenied
@@ -299,7 +304,7 @@ func (db *DB) SetContainmentDelegation(ctx context.Context, caseID string, actor
 func (db *DB) ProposeContainment(ctx context.Context, caseID string, actor c.Actor, in c.ProposalInput) (c.View, error) {
 	id := NewID()
 	p := c.PreviewInput{CaseID: caseID, RequestID: id, ProposalID: id, Revision: 1, ProposalRevision: 1}
-	if ctx == nil || !ValidID(caseID) || json.Unmarshal(mustJSON(in), &p.Proposal) != nil {
+	if ctx == nil || !ValidID(caseID) || in.Definition.Direction != c.Apply || json.Unmarshal(mustJSON(in), &p.Proposal) != nil {
 		return c.View{}, reach.ErrContainmentDenied
 	}
 	slices.Sort(p.Proposal.EvidenceIDs)
@@ -352,7 +357,7 @@ func (db *DB) AdoptContainment(ctx context.Context, caseID string, actor c.Actor
 	err := db.containmentTx(ctx, caseID, actor, "request", in.RequestID, c.ProposalInput{}, func(x *containmentTx) error {
 		p := x.input
 		digest, err := c.ProposalDigest(p)
-		if err != nil || digest != in.Digest || in.Revision != p.Revision || x.status != "proposed" || p.RequesterID != "" {
+		if err != nil || digest != in.Digest || in.Revision != p.Revision || x.status != "proposed" || p.RequesterID != "" || p.Proposal.Definition.Direction != c.Apply {
 			return reach.ErrContainmentDenied
 		}
 		_, err = x.Exec(ctx, `UPDATE containment_requests SET requester_id=$2,session_id=$3,revision=revision+1 WHERE id=$1`, in.RequestID, actor.OperatorID, x.session)
@@ -481,6 +486,10 @@ func (x *containmentTx) facts(approval bool) error {
 		if owner.samePerson(requester) || (approval && owner.samePerson(approver)) {
 			return reach.ErrContainmentDenied
 		}
+		if err = x.verifyRecovery(); err != nil {
+			x.retirePreview = approval
+			return err
+		}
 	}
 	if !approval {
 		i.RequesterRevision, i.OwnerRevision, i.StopGeneration = i.Requester.Revision, i.Owner.Revision, generation
@@ -531,38 +540,12 @@ func (db *DB) prepareContainment(ctx context.Context, caseID, requestID string, 
 		if !reflect.DeepEqual(i.Current, state) {
 			return reach.ErrContainmentDenied
 		}
-		s, p := i.Scope, x.input
-		p.Revision++
-		p.Observed, p.CreatedAt, p.Clearance = i.Current, i.Now, i.CurrentClearance
-		p.AuthorityRevision, p.CredentialRevision = s.AuthorityRevision, s.CredentialRevision
-		p.CaseExpiresAt, p.AuthorityExpiresAt, p.CredentialExpiresAt, p.IdentityExpiresAt = s.CaseExpiresAt, s.AuthorityExpiresAt, s.CredentialExpiresAt, s.IdentityExpiresAt
-		p.PolicyDigest, p.CatalogueDigest, p.QualificationDigest = rules.Digest, c.CatalogueDigest(), i.Receipt.Digest
-		end := i.Now.Add(5 * time.Minute) // D3, independent of the provisional login interval.
-		limits := []time.Time{s.CaseExpiresAt, s.AuthorityExpiresAt, s.CredentialExpiresAt, s.IdentityExpiresAt, i.Inventory.ValidUntil, i.Requester.ExpiresAt}
-		if p.Proposal.Definition.Direction == c.Recover {
-			limits = append(limits, i.Owner.ExpiresAt, p.Clearance.ExpiresAt)
-		}
-		for _, limit := range limits {
-			if limit.Before(end) {
-				end = limit
-			}
-		}
-		p.ApprovalExpiresAt, p.DispatchExpiresAt = end, end
-		var err error
-		i.Preview, err = c.BuildPreview(p)
-		if err != nil {
-			return reach.ErrContainmentDenied
-		}
-		i.ExpectedDigest, err = i.Preview.Digest()
-		if err != nil {
-			return reach.ErrContainmentDenied
-		}
-		if err = x.evaluate(rules, eval); err != nil {
+		if err := x.buildContainmentPreview(rules, eval); err != nil {
 			return err
 		}
 		preview = i.Preview
-		_, err = x.Exec(ctx, `UPDATE containment_requests SET status='awaiting_approval',revision=$2,preview=$3,
-			requester_revision=$4,owner_revision=$5,stop_generation=$6 WHERE id=$1`, requestID, p.Revision, preview, i.RequesterRevision, i.OwnerRevision, i.StopGeneration)
+		_, err := x.Exec(ctx, `UPDATE containment_requests SET status='awaiting_approval',revision=$2,preview=$3,
+			requester_revision=$4,owner_revision=$5,stop_generation=$6 WHERE id=$1`, requestID, preview.Input.Revision, preview, i.RequesterRevision, i.OwnerRevision, i.StopGeneration)
 		if err != nil {
 			return err
 		}
@@ -572,6 +555,37 @@ func (db *DB) prepareContainment(ctx context.Context, caseID, requestID string, 
 		return c.Preview{}, err
 	}
 	return preview, nil
+}
+
+func (x *containmentTx) buildContainmentPreview(rules c.PolicyRules, eval containmentEvaluator) error {
+	i := &x.policy
+	s, p := i.Scope, x.input
+	p.Revision++
+	p.Observed, p.CreatedAt, p.Clearance = i.Current, i.Now, i.CurrentClearance
+	p.AuthorityRevision, p.CredentialRevision = s.AuthorityRevision, s.CredentialRevision
+	p.CaseExpiresAt, p.AuthorityExpiresAt, p.CredentialExpiresAt, p.IdentityExpiresAt = s.CaseExpiresAt, s.AuthorityExpiresAt, s.CredentialExpiresAt, s.IdentityExpiresAt
+	p.PolicyDigest, p.CatalogueDigest, p.QualificationDigest = rules.Digest, c.CatalogueDigest(), i.Receipt.Digest
+	end := i.Now.Add(5 * time.Minute) // D3, independent of the provisional login interval.
+	limits := []time.Time{s.CaseExpiresAt, s.AuthorityExpiresAt, s.CredentialExpiresAt, s.IdentityExpiresAt, i.Inventory.ValidUntil, i.Requester.ExpiresAt}
+	if p.Proposal.Definition.Direction == c.Recover {
+		limits = append(limits, i.Owner.ExpiresAt, p.Clearance.ExpiresAt)
+	}
+	for _, limit := range limits {
+		if limit.Before(end) {
+			end = limit
+		}
+	}
+	p.ApprovalExpiresAt, p.DispatchExpiresAt = end, end
+	var err error
+	i.Preview, err = c.BuildPreview(p)
+	if err != nil {
+		return reach.ErrContainmentDenied
+	}
+	i.ExpectedDigest, err = i.Preview.Digest()
+	if err != nil {
+		return reach.ErrContainmentDenied
+	}
+	return x.evaluate(rules, eval)
 }
 
 func (db *DB) DecideContainment(ctx context.Context, caseID string, actor c.Actor, in c.DecisionInput, sign ContainmentSigner) (c.View, error) {

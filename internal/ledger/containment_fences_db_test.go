@@ -141,6 +141,7 @@ func TestM6AdmissionStopAuditOutage(t *testing.T) {
 
 func TestM6AdmissionRecoveryFirst(t *testing.T) {
 	a := m6AdmissionNew(t)
+	recovery := verifiedRecoveryFixture(t, startApplication(t, a.target(t, true, c.Apply, true, "")))
 	a.approve(t)
 	x := a.claim(t)
 	for range 2 {
@@ -151,7 +152,6 @@ func TestM6AdmissionRecoveryFirst(t *testing.T) {
 		}
 		x = a.claim(t)
 	}
-	recovery := a.target(t, true, c.Recover, true, "")
 	recovery.scope.CredentialExpiresAt = a.scope.CredentialExpiresAt.Add(time.Minute)
 	mustExec(t, a.db, "UPDATE containment_inventory SET scope=$1 WHERE id=$2", recovery.scope, recovery.reg.ReceiptID)
 	recovery.approve(t)
@@ -162,7 +162,7 @@ func TestM6AdmissionRecoveryFirst(t *testing.T) {
 		t.Fatal("repeated application refusal starved a waiting recovery")
 	}
 	recovery.admit(t, next)
-	recovery.effects(t, 1)
+	recovery.effects(t, 2)
 }
 
 func TestM6AdmissionClaimReleasesSkippedLocks(t *testing.T) {
@@ -186,22 +186,23 @@ func TestM6AdmissionClaimReleasesSkippedLocks(t *testing.T) {
 
 func TestM6AdmissionRecoveryAcrossTenants(t *testing.T) {
 	a := m6AdmissionNew(t)
-	a.approve(t)
-	recovery := a.target(t, true, c.Recover, true, "")
+	parent := a.target(t, true, c.Apply, true, "")
 	const tenant = "later-tenant"
-	recovery.scope.TenantID, recovery.protection.TenantID = tenant, tenant
-	recovery.state.ProtectionDigest, _ = recovery.protection.Digest()
+	parent.scope.TenantID, parent.protection.TenantID = tenant, tenant
+	parent.state.ProtectionDigest, _ = parent.protection.Digest()
 	mustExec(t, a.db, "INSERT INTO containment_control(tenant_id,armed,generation,verification_key) VALUES ($1,true,1,$2)", tenant, []byte(a.pub))
-	mustExec(t, a.db, "UPDATE reach_cases SET tenant_id=$1 WHERE case_id=$2", tenant, recovery.caseID)
+	mustExec(t, a.db, "UPDATE reach_cases SET tenant_id=$1 WHERE case_id=$2", tenant, parent.caseID)
 	mustExec(t, a.db, "UPDATE containment_inventory SET scope=$1,protection=$2,observed=$3 WHERE id=$4",
-		recovery.scope, recovery.protection, recovery.state, recovery.reg.ReceiptID)
+		parent.scope, parent.protection, parent.state, parent.reg.ReceiptID)
+	recovery := verifiedRecoveryFixture(t, startApplication(t, parent))
+	a.approve(t)
 	recovery.approve(t)
 	next := recovery.claim(t)
 	if count(t, a.db, "SELECT count(*) FROM containment_jobs WHERE job_id=$1 AND tenant_id=$2", next.JobID, tenant) != 1 {
 		t.Fatal("earlier tenant application displaced a waiting recovery")
 	}
 	recovery.admit(t, next)
-	recovery.effects(t, 1)
+	recovery.effects(t, 2)
 }
 
 func TestM6AdmissionDirectSQL(t *testing.T) {

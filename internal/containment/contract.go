@@ -232,6 +232,9 @@ type Observation struct {
 	Controls                                     []ControlCheck
 	Effects                                      []EffectCheck
 	EvidenceIDs                                  []string
+	// Signed independent read in the same format as ObservedState.StateDigest.
+	// Earlier reports without this field cannot authorize recovery.
+	PostStateDigest [32]byte `json:",omitzero"`
 }
 
 // ServiceResult names only reviewed relying services. AccessToken remains

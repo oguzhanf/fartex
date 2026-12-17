@@ -546,6 +546,7 @@ func TestM6DispatchFunctionSettings(t *testing.T) {
 		"containment_facts(jsonb)":                                                true,
 		"containment_endpoint_facts(jsonb)":                                       true,
 		"containment_endpoint_guard()":                                            false,
+		"containment_recovery_check(uuid)":                                        false,
 		"containment_job_guard()":                                                 false,
 		"containment_locked_facts(jsonb,text)":                                    false,
 		"containment_locked_dispatch(jsonb)":                                      true,

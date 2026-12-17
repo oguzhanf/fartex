@@ -93,9 +93,8 @@ func TestM6DispatchReleaseRequiresVerifiedObservation(t *testing.T) {
 	}
 	// No predicate exception for pending recovery. Completion releases
 	// both live indexes, while the original admission still debits apply.
-	recovery := f.target(t, true, c.Recover, false, f.in.Target.ID)
-	recovery.in.ParentOperationID = f.i.OperationID
-	recovery.approveWithParent(t, f.i.EffectDigest)
+	recovery := stageRecovery(t, f.observationFixture)
+	recovery.approve(t)
 	i := recovery.admit(t, recovery.claim(t))
 	if i.Grant.Preview.Input.Proposal.ParentOperationID != f.i.OperationID ||
 		i.Grant.Preview.Input.Clearance.ParentEffectDigest != f.i.EffectDigest || i.OperationID == f.i.OperationID {

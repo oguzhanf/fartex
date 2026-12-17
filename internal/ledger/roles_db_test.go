@@ -223,6 +223,8 @@ var matrix = map[string]decision{
 	"containment_release_proofs":    {},
 	"containment_release_proposals": {},
 	"containment_endpoints":         {},
+	"containment_recovery_receipts": {},
+	"containment_clearance_audit":   {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
@@ -247,12 +249,13 @@ var briefsMatrix = map[string]spec{
 
 // sequences: which role may call nextval. Nothing may call setval.
 var sequences = map[string][]string{
-	"case_ref_seq":                {ledger.RoleAPI},
-	"custody_events_id_seq":       {},
-	"case_events_id_seq":          {ledger.RoleBriefs, ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},
-	"audit_log_id_seq":            {},
-	"finding_occurrences_id_seq":  {ledger.RoleDetect},
-	"brokered_checkpoints_id_seq": {},
+	"containment_clearance_audit_id_seq": {},
+	"case_ref_seq":                       {ledger.RoleAPI},
+	"custody_events_id_seq":              {},
+	"case_events_id_seq":                 {ledger.RoleBriefs, ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},
+	"audit_log_id_seq":                   {},
+	"finding_occurrences_id_seq":         {ledger.RoleDetect},
+	"brokered_checkpoints_id_seq":        {},
 }
 
 func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {

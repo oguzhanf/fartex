@@ -179,8 +179,8 @@ func TestM6DecisionExpiredQueue(t *testing.T) {
 }
 
 func TestM6DecisionClearanceSingleUse(t *testing.T) {
-	f, _, clearance := m6Recovery(t, false)
-	a, b := f.preview(t), f.preview(t)
+	f := newRecoveryFixture(t)
+	a := f.preview(t)
 	if err := f.decide(f.first, a, f.sign); err != nil {
 		t.Fatal(err)
 	}
@@ -188,16 +188,16 @@ func TestM6DecisionClearanceSingleUse(t *testing.T) {
 	if err := f.decide(f.requester, a, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.decide(f.first, b, f.sign); !errors.Is(err, reach.ErrContainmentDenied) {
+	if _, err := f.request(); !errors.Is(err, reach.ErrContainmentDenied) {
 		t.Fatalf("used one clearance twice: %v", err)
 	}
-	f.rows(t, 2, 1, 1)
-	clearance.IssuedAt = clearance.IssuedAt.Add(time.Microsecond)
-	mustExec(t, f.db, "UPDATE containment_clearances SET clearance=$1", clearance)
+	f.rows(t, 3, 2, 2)
+	f.clearance.IssuedAt = f.clearance.IssuedAt.Add(time.Microsecond)
+	f.replaceReceipt(t)
 	if err := f.decide(f.first, f.preview(t), f.sign); err != nil {
 		t.Fatal("fresh owner clearance failed", err)
 	}
-	f.rows(t, 3, 2, 2)
+	f.rows(t, 4, 3, 3)
 }
 
 func TestM6DecisionWithdrawQueued(t *testing.T) {

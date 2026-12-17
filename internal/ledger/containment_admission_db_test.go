@@ -54,30 +54,9 @@ func m6AdmissionNew(t *testing.T) *m6Admission {
 
 func (a *m6Admission) approve(t *testing.T) {
 	t.Helper()
-	a.approveWithParent(t, [32]byte{9})
-}
-
-func (a *m6Admission) approveWithParent(t *testing.T, parentEffect [32]byte) {
-	t.Helper()
 	a.register(t)
 	if a.state.Target.Kind != c.Directory && a.endpointKey == nil {
 		a.enroll(t)
-	}
-	if a.in.Definition.Direction == c.Recover {
-		owner := a.right
-		owner.Right, owner.OperatorID = "clear", a.second.OperatorID
-		if err := a.db.SetContainmentDelegation(a.admin.Context, a.caseID, a.admin.Actor, owner); err != nil {
-			t.Fatal(err)
-		}
-		apply := a.in.Definition
-		apply.Direction = c.Apply
-		parent := c.ParentOperation{TenantID: a.scope.TenantID, CaseID: a.caseID, OperationID: a.in.ParentOperationID,
-			Definition: apply, Target: a.state.Target, Identity: a.state.Identity, EffectDigest: parentEffect, Applied: true}
-		clearance := c.RecoveryClearance{OwnerID: owner.OperatorID, ParentOperationID: parent.OperationID, ParentIdentity: parent.Identity,
-			ParentEffectDigest: parent.EffectDigest, IssuedAt: a.state.ObservedAt, ExpiresAt: a.scope.IdentityExpiresAt}
-		mustExec(t, a.db, "INSERT INTO containment_parents VALUES($1,$2,$3)", a.caseID, parent.OperationID, parent)
-		mustExec(t, a.db, "INSERT INTO containment_clearances SELECT $1,$2,$3,id FROM sessions WHERE operator_id=$4",
-			a.caseID, parent.OperationID, clearance, owner.OperatorID)
 	}
 	mustExec(t, a.db, "INSERT INTO containment_admission_profiles(receipt) SELECT DISTINCT receipt FROM containment_inventory ON CONFLICT DO NOTHING")
 	if err := a.decide(a.first, a.preview(t), a.sign); err != nil {
@@ -312,6 +291,12 @@ func (a *m6Admission) target(t *testing.T, direct bool, direction c.Direction, o
 		// The canonical preview normalizes an unused empty list to null.
 		f.state.ExceptionIDs = []string{}
 		f.state.ReplicaIDs, f.state.RelyingServiceIDs = []string{"example-replica"}, []string{"example-service"}
+		if a.in.Definition.Kind == c.RevokeSessions {
+			f.in.Definition.Kind, f.in.Definition.Platform = c.RevokeSessions, c.Entra
+			f.state.Identity.Directory = c.DirectoryIdentity{ObjectID: id, ScopeID: "example-scope",
+				IssuerID: "33333333-3333-4333-8333-333333333333"}
+			f.state.ReplicaIDs = nil
+		}
 		f.protection.Class, f.protection.HostClass = "ordinary_user", ""
 	}
 	if direction == c.Recover {
@@ -335,11 +320,15 @@ func (a *m6Admission) target(t *testing.T, direct bool, direction c.Direction, o
 
 func TestM6AdmissionRollingLimits(t *testing.T) {
 	a := m6AdmissionNew(t)
-	// The owner simulates independent reconciliation between attempts. Each
-	// attempt still requires an actual signed approval and a fresh lease.
+	// Every recovery has a different verified parent. Keep their actual
+	// application debits in the same window as the recovery reserve.
+	var observer *observationFixture
+	var recoveries []*recoveryFixture
 	dispatch := func(f *m6Admission, allow bool) {
 		t.Helper()
-		f.approve(t)
+		if f.in.Definition.Direction == c.Apply {
+			f.approve(t)
+		}
 		x := f.claim(t)
 		before := count(t, f.db, "SELECT count(*) FROM containment_admissions")
 		i, err := ledger.FixtureAdmit(f.executor, t.Context(), x, f.state, ledger.FixtureFacts)
@@ -358,7 +347,18 @@ func TestM6AdmissionRollingLimits(t *testing.T) {
 			t.Fatalf("direct dispatch %d: %v", before+1, err)
 		}
 		f.effects(t, before+1)
-		mustExec(t, f.db, "UPDATE containment_jobs SET status='done' WHERE job_id=$1", x.JobID)
+		if f.in.Definition.Direction == c.Apply {
+			observer = startObservation(t, f, i, observer)
+			recoveries = append(recoveries, verifiedRecoveryFixture(t, observer))
+		} else {
+			mustExec(t, f.db, "UPDATE containment_jobs SET status='done' WHERE job_id=$1", x.JobID)
+		}
+	}
+	recoverTarget := func(index int, allow bool) {
+		t.Helper()
+		r := recoveries[index]
+		r.approve(t)
+		dispatch(r.m6Admission, allow)
 	}
 	first := a.target(t, true, c.Apply, false, "")
 	dispatch(first, true)
@@ -369,16 +369,16 @@ func TestM6AdmissionRollingLimits(t *testing.T) {
 		dispatch(a.target(t, true, c.Apply, true, ""), true)
 	}
 	dispatch(a.target(t, true, c.Apply, true, ""), false) // sixth apply in the tenant
-	dispatch(a.target(t, true, c.Recover, false, first.in.Target.ID), true)
-	dispatch(a.target(t, true, c.Recover, false, ""), false) // second recovery in the case
-	dispatch(a.target(t, true, c.Recover, true, ""), true)
-	dispatch(a.target(t, true, c.Recover, true, ""), false) // third recovery in the tenant
+	recoverTarget(0, true)
+	recoverTarget(1, false) // second recovery in the case
+	recoverTarget(2, true)
+	recoverTarget(3, false) // third recovery in the tenant
 	a.effects(t, 7)
 	mustExec(t, a.db, "ALTER TABLE containment_admissions DISABLE TRIGGER containment_admissions_immutable")
 	mustExec(t, a.db, "UPDATE containment_admissions SET admitted_at=clock_timestamp()-interval '15 minutes'")
 	mustExec(t, a.db, "ALTER TABLE containment_admissions ENABLE TRIGGER containment_admissions_immutable")
 	dispatch(a.target(t, true, c.Apply, true, first.in.Target.ID), true)
-	dispatch(a.target(t, true, c.Recover, false, ""), true)
+	recoverTarget(5, true)
 	a.effects(t, 9)
 }
 
@@ -411,11 +411,11 @@ func (a *m6Admission) changeJobFact(t *testing.T, fact, right, status string) {
 		withoutTrigger("cases", "containment_case_closed", "UPDATE cases SET status='closed' WHERE id=$1", a.caseID)
 	case "signature":
 		var g c.Grant
-		if err := a.db.QueryRow(t.Context(), "SELECT binding FROM containment_grants").Scan(&g); err != nil || c.VerifyGrant(a.pub, g) != nil {
+		if err := a.db.QueryRow(t.Context(), "SELECT binding FROM containment_grants JOIN containment_jobs USING(job_id) WHERE status=$1", status).Scan(&g); err != nil || c.VerifyGrant(a.pub, g) != nil {
 			t.Fatalf("invalid signature fixture: %v", err)
 		}
 		g.SignedBinding[0] ^= 1
-		withoutTrigger("containment_grants", "containment_grants_immutable", "UPDATE containment_grants SET binding=$1", g)
+		withoutTrigger("containment_grants", "containment_grants_immutable", "UPDATE containment_grants SET binding=$1 WHERE job_id=$2", g, g.JobID)
 		// Keep the SQL digest consistent so only signature verification can
 		// distinguish this corrupted binding from the approved one.
 		withoutTrigger("containment_decisions", "containment_decisions_immutable", `UPDATE containment_decisions d
@@ -432,7 +432,7 @@ func (a *m6Admission) changeJobFact(t *testing.T, fact, right, status string) {
 	case "disconnected":
 		mustExec(t, a.db, "UPDATE containment_inventory SET scope=jsonb_set(scope,'{Connected}','false') WHERE id=$1", a.reg.ReceiptID)
 	case "expired-invitation":
-		mustExec(t, a.db, "UPDATE containment_jobs SET invite_until=clock_timestamp()")
+		mustExec(t, a.db, "UPDATE containment_jobs SET invite_until=clock_timestamp() WHERE status='queued' AND invite_until IS NOT NULL")
 	case "audit":
 		mustExec(t, a.db, "ALTER TABLE audit_log ADD CONSTRAINT fixture_no_new_audit CHECK(false) NOT VALID")
 	case "database":
@@ -440,12 +440,12 @@ func (a *m6Admission) changeJobFact(t *testing.T, fact, right, status string) {
 		a.verifier.Close()
 	default:
 		operator := map[string]string{"request": a.requester.OperatorID, "approve": a.first.OperatorID, "clear": a.second.OperatorID}[right]
-		if count(t, a.db, "SELECT count(*) FROM containment_delegations WHERE operator_id=$1 AND permission=$2", operator, right) != 1 {
+		if count(t, a.db, "SELECT count(*) FROM containment_delegations WHERE operator_id=$1 AND permission=$2 AND definition=$3", operator, right, a.in.Definition) != 1 {
 			t.Fatal("wrong delegation fixture")
 		}
 		if fact == "missing" {
 			withoutTrigger("containment_delegations", "containment_delegation_removed",
-				"DELETE FROM containment_delegations WHERE operator_id=$1 AND permission=$2", operator, right)
+				"DELETE FROM containment_delegations WHERE operator_id=$1 AND permission=$2 AND definition=$3", operator, right, a.in.Definition)
 			break
 		}
 		change := map[string]string{
@@ -455,10 +455,10 @@ func (a *m6Admission) changeJobFact(t *testing.T, fact, right, status string) {
 			"revoked":   "expires_at=clock_timestamp(),revision=revision+1",
 		}[fact]
 		withoutTrigger("containment_delegations", "containment_delegation_changed",
-			"UPDATE containment_delegations SET "+change+" WHERE operator_id=$1 AND permission=$2", operator, right)
+			"UPDATE containment_delegations SET "+change+" WHERE operator_id=$1 AND permission=$2 AND definition=$3", operator, right, a.in.Definition)
 	}
 	if count(t, a.db, "SELECT count(*) FROM containment_jobs WHERE status=$1", status) != 1 ||
-		count(t, a.db, "SELECT count(*) FROM containment_requests WHERE status='approved'") != 1 {
+		count(t, a.db, "SELECT count(*) FROM containment_requests WHERE status='approved' AND proposal->'definition'=$1", a.in.Definition) != 1 {
 		t.Fatal("fixture cancelled early, final admission was not exercised")
 	}
 }
@@ -467,7 +467,7 @@ func TestM6AdmissionFinalAuthority(t *testing.T) {
 	for _, phase := range []string{"direct", "deferred"} {
 		check := func(fact, right string) {
 			t.Run(phase+"/"+fact+"/"+right, func(t *testing.T) {
-				a := m6AdmissionNew(t).target(t, phase == "direct", c.Recover, false, "")
+				a := verifiedRecoveryFixture(t, startApplication(t, m6AdmissionNew(t).target(t, phase == "direct", c.Apply, false, "")))
 				a.approve(t)
 				x := a.claim(t)
 				var invitation c.Intent
@@ -494,11 +494,11 @@ func TestM6AdmissionFinalAuthority(t *testing.T) {
 					if err != nil || got.OperationID != x.OperationID {
 						t.Fatalf("control with all recovery facts current: %v", err)
 					}
-					a.effects(t, 1)
+					a.effects(t, 2)
 					return
 				}
 				m6Denied(t, got, err)
-				a.effects(t, 0)
+				a.effects(t, 1)
 				if fact == "expired-invitation" && count(t, a.db, "SELECT count(*) FROM containment_jobs WHERE status='queued' AND worker_id IS NULL AND invite_until IS NULL") != 1 {
 					t.Fatal("expired invitation retained the tenant lease")
 				}
@@ -709,7 +709,7 @@ func TestM6AdmissionDisableRace(t *testing.T) {
 	for n := range 20 {
 		t.Run(fmt.Sprintf("round-%02d", n), func(t *testing.T) {
 			a := m6AdmissionNew(t)
-			b := a.target(t, false, c.Recover, true, "")
+			b := verifiedRecoveryFixture(t, startApplication(t, a.target(t, false, c.Apply, true, "")))
 			direct := n%2 == 0
 			a = a.target(t, direct, c.Apply, false, "")
 			a.approve(t)
@@ -781,11 +781,11 @@ func TestM6AdmissionDisableRace(t *testing.T) {
 				count(t, a.db, "SELECT count(*) FROM containment_jobs WHERE status='queued'") != 0 {
 				t.Fatal("stop or disable did not finish fencing both cases")
 			}
-			a.effects(t, dispatched)
+			a.effects(t, 1+dispatched)
 			if !direct {
 				got, err := a.redeem(t.Context(), i, a.state)
 				m6Denied(t, got, err)
-				a.effects(t, dispatched)
+				a.effects(t, 1+dispatched)
 			}
 		})
 	}

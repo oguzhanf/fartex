@@ -111,6 +111,11 @@ func (b DispatchBinding) ValidFor(i Intent) bool {
 // ValidateDispatchReceipt only validates a narrow acknowledgement. It has
 // no authority to assert an effect, unlock the target or authorize a retry.
 func ValidateDispatchReceipt(i Intent, r DispatchReceipt) error {
+	proposal := i.Grant.Preview.Input.Proposal
+	if proposal.Definition.Kind == RevokeSessions && proposal.Definition.Direction == Recover &&
+		r.EvidenceRef != proposal.ParentOperationID {
+		return errDispatch
+	}
 	start := i.AdmittedAt
 	if start.IsZero() {
 		start = i.Grant.Preview.Input.CreatedAt

@@ -591,6 +591,8 @@ func allowedDumpObject(object string) bool {
 	switch fields[0] {
 	case "FUNCTION":
 		switch name {
+		case "containment_recovery_check(uuid)", "containment_record_clearance()", "containment_release_recovery_reservation()":
+			return true
 		case "containment_endpoint_guard()", "containment_endpoint_facts(jsonb)":
 			return true
 		case "containment_locked_facts(jsonb, text)", "containment_intent(jsonb)",
