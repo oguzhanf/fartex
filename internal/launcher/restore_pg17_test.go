@@ -63,7 +63,7 @@ func (e *pg17Engine) RunStream(ctx context.Context, in io.Reader, out io.Writer,
 				}
 				live, _, code, err := (ExecRunner{}).Run(ctx, "psql", "-XAt", "-d", "fartex", "-c", "SELECT credential_broker_incarnation()")
 				marker := []byte("fixture-destination-incarnation")
-				if err != nil || code != 0 || strings.TrimSpace(live) == "" || bytes.Count(data, marker) != 3 {
+				if err != nil || code != 0 || strings.TrimSpace(live) == "" || bytes.Count(data, marker) != 4 {
 					return "", 1, errors.New("cannot simulate matching archive identity")
 				}
 				in = bytes.NewReader(bytes.ReplaceAll(data, marker, []byte(strings.TrimSpace(live))))
@@ -196,6 +196,9 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 		INSERT INTO containment_control(tenant_id,armed,generation,verification_key)
 			VALUES ('fixture',true,9,decode(repeat('00',32),'hex'));
 		INSERT INTO containment_admission_profiles(receipt) VALUES ('{}');
+		INSERT INTO containment_observers(tenant_id,observer_id,writer_id,verification_key,writer_key,executor_key,expires_at,incarnation)
+			VALUES ('fixture','fixture-observer','fixture-writer',sha256('observer'::bytea),
+				sha256('writer'::bytea),sha256('executor'::bytea),clock_timestamp()+interval '1 hour','fixture-destination-incarnation');
 		INSERT INTO reach_cases SELECT id,'fixture',1 FROM cases;
 		INSERT INTO reach_requests(id,case_id,requester_id,requester_revision,authority_record,authority_digest,
 			source_owner,scope,expires_at,at,reason)
@@ -349,9 +352,14 @@ func TestRestorePG17(t *testing.T) {
 				t.Error("restore did not fence the global containment generation")
 			}
 			if valuePG17(t, got, `SELECT (EXISTS(SELECT FROM containment_control
-				WHERE NOT armed AND generation=10 AND incarnation=credential_broker_incarnation())
+				WHERE NOT armed AND generation=10 AND restored_through_generation=9 AND incarnation=credential_broker_incarnation())
 				AND NOT EXISTS(SELECT FROM containment_admission_profiles WHERE incarnation=credential_broker_incarnation()))::text`) != "true" {
 				t.Error("restore retained tenant authority or qualification")
+			}
+			if valuePG17(t, got, `SELECT EXISTS(SELECT FROM containment_observers
+				WHERE tenant_id='fixture' AND observer_id='fixture-observer' AND incarnation=''
+				AND verification_key=sha256('observer'::bytea))::text`) != "true" {
+				t.Error("restore must preserve the observer record and invalidate imported trust")
 			}
 			counts["case_events"] += 2
 			counts["audit_log"] += 2

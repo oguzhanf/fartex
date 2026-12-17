@@ -2,7 +2,10 @@
 // previews. Neither lookup nor a valid preview confers execution authority.
 package containment
 
-import "time"
+import (
+	"crypto/ed25519"
+	"time"
+)
 
 type Kind string
 type Direction string
@@ -185,6 +188,11 @@ type Intent struct {
 	AdmissionEpoch             int64
 	TargetDigest, EffectDigest [32]byte
 	SourceDeadline             time.Time
+	// Reconstructed by the ledger from final admission and observer trust.
+	// Never accept these facts from an invitation or observation payload.
+	AdmittedAt                               time.Time         `json:"-"`
+	WriterID, ObserverID, ObserverGeneration string            `json:"-"`
+	ObserverKey                              ed25519.PublicKey `json:"-"`
 }
 type ReceiptStatus string
 type DispatchReceipt struct {
@@ -203,16 +211,38 @@ type EffectCheck struct {
 	Result   CheckResult
 }
 type Observation struct {
-	OperationID                       string
-	Identity                          Identity
-	ObserverID                        string
-	SourceTime, ObservedAt            time.Time
-	ArtifactRevision, ProfileRevision int64
-	Controls                          []ControlCheck
-	Effects                           []EffectCheck
-	EvidenceIDs                       []string
+	TenantID, CaseID, PathID, ObserverGeneration string
+	TargetDigest, EffectDigest                   [32]byte
+	AdmissionEpoch                               int64
+	ClockUncertainty                             time.Duration
+	EvidenceDigests                              [][32]byte
+	Signature                                    []byte
+	OperationID                                  string
+	Identity                                     Identity
+	ObserverID                                   string
+	SourceTime, ObservedAt                       time.Time
+	ArtifactRevision, ProfileRevision            int64
+	Controls                                     []ControlCheck
+	Effects                                      []EffectCheck
+	EvidenceIDs                                  []string
+}
+
+// ServiceResult names only reviewed relying services. AccessToken remains
+// unknown for profiles that do not independently test issued tokens.
+type ServiceResult struct {
+	ServiceID           string
+	Access, AccessToken CheckResult
 }
 type Verdict struct {
+	// Only the ledger can identify reconciliation of a restored admission.
+	Reconciliation                                          bool `json:"Reconciliation,omitempty"`
+	State                                                   WorkflowState
+	Contained                                               bool
+	Issuer, RelyingServices                                 CheckResult
+	Services                                                []ServiceResult
+	Gaps                                                    []string
+	PathID                                                  string
+	SourceTime, ObservedAt, FreshUntil                      time.Time
 	Effect, Coverage, Freshness, Provenance, ResidualAccess CheckResult
 	VerifiedRecovery                                        bool
 	EvidenceIDs                                             []string

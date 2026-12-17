@@ -31,8 +31,13 @@ type containmentAdmission struct {
 
 func containmentFailure(err error) error {
 	var sqlErr *pgconn.PgError
-	if errors.As(err, &sqlErr) && (sqlErr.Code == "40001" || sqlErr.Code == "40P01") {
-		return ErrContainmentConflict
+	if errors.As(err, &sqlErr) {
+		switch sqlErr.Code {
+		case "55P03":
+			return ErrContainmentBusy
+		case "40001", "40P01":
+			return ErrContainmentConflict
+		}
 	}
 	return reach.ErrContainmentDenied
 }

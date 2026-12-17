@@ -6,6 +6,11 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	// Definition tags from pg_restore --list name input types, without the SQL
 	// parameter names. The types include PostgreSQL's expanded spellings.
 	for _, object := range []string{
+		"FUNCTION public containment_observation_facts(text) fartex",
+		"FUNCTION public containment_observation_snapshot(text, uuid) fartex",
+		"FUNCTION public containment_observer_guard() fartex",
+		"FUNCTION public containment_attest(jsonb, jsonb) fartex",
+		"FUNCTION public containment_observation_view(uuid, text, uuid, bytea) fartex",
 		"FUNCTION public containment_claim(text) fartex",
 		"FUNCTION public containment_facts(jsonb) fartex",
 		"FUNCTION public containment_admit(jsonb, jsonb, jsonb, jsonb, jsonb) fartex",
@@ -202,6 +207,12 @@ func TestM2BackupDumpObjects(t *testing.T) {
 	}
 
 	for _, object := range []string{
+		"FUNCTION public containment_observation_facts(uuid) fartex",
+		"FUNCTION public containment_observation_snapshot(text, text) fartex",
+		"FUNCTION public containment_observer_guard(uuid) fartex",
+		"FUNCTION public containment_attest(jsonb, json) fartex",
+		"FUNCTION public containment_attest(jsonb, jsonb) fartex_containment_observer",
+		"FUNCTION public containment_observation_view(uuid, text, uuid, text) fartex",
 		"FUNCTION public containment_claim(uuid) fartex",
 		"FUNCTION public containment_facts(jsonb) fartex_executor",
 		"FUNCTION public containment_admit(jsonb, jsonb, jsonb, bytea, bytea) fartex",

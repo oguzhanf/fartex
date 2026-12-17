@@ -212,6 +212,11 @@ var matrix = map[string]decision{
 	"containment_stop_events":        {},
 	"containment_stop_operators":     {},
 	"containment_stop_state":         {},
+
+	// Migration 0049 keeps observer trust, originals and reports behind guarded functions.
+	"containment_observers":            {},
+	"containment_observation_evidence": {},
+	"containment_observations":         {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
