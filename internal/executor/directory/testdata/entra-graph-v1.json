@@ -1,0 +1,19 @@
+{
+  "provenance": "Synthetic Graph v1.0 contract only. No service capture, user data or credentials.",
+  "tenant": "33333333-3333-4333-8333-333333333333",
+  "issuer": "https://login.microsoftonline.com/33333333-3333-4333-8333-333333333333/v2.0",
+  "object": "11111111-1111-4111-8111-111111111111",
+  "userURL": "https://graph.example.invalid/v1.0/users/11111111-1111-4111-8111-111111111111",
+  "disableBody": "{\"accountEnabled\":false}",
+  "ack": "{\"value\":true}",
+  "throttle": "{\"error\":{\"code\":\"TooManyRequests\"}}",
+  "before": "2026-01-01T00:00:00Z",
+  "baseline": {"apply":"prior_sessions_valid","recover":"prior_sessions_revoked"},
+  "readbacks": {
+    "stale cutoff": {"cutoff":"2026-01-01T00:00:00Z","oldRejected":false,"cookieRejected":true,"tokenRejected":true,"freshSignIn":true},
+    "pre-existing app cookie": {"cutoff":"2026-01-01T00:00:02Z","oldRejected":true,"cookieRejected":false,"tokenRejected":true,"freshSignIn":true},
+    "surviving access token": {"cutoff":"2026-01-01T00:00:02Z","oldRejected":true,"cookieRejected":true,"tokenRejected":false,"freshSignIn":true},
+    "failed reauthentication": {"cutoff":"2026-01-01T00:00:00Z","oldRejected":true,"cookieRejected":true,"tokenRejected":true,"freshSignIn":false},
+    "verified clean sign-in": {"cutoff":"2026-01-01T00:00:00Z","oldRejected":true,"cookieRejected":true,"tokenRejected":true,"freshSignIn":true}
+  }
+}
