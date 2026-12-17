@@ -27,3 +27,7 @@ Only the items explicitly decided below have owner approval. All other choices r
 - **M6 actions that may enter qualification.** “A1 Isolate Windows host (Recommended)”, “A2 Disable AD account”, “A3 Revoke Entra sessions”, “A4 Stop Windows process”. All start disabled. A3 stays fixture-only until Entra is qualified. Each live trial needs separate owner approval.
 - **M6 rules.** “Accept as proposed (Recommended)”. Adopt [B1–B5, D1–D6 and V1–V4](M6-containment-rules-proposal.md). The M6 build may start. Fresh authentication for A3 and a clean restart for A4 are acceptable recovery paths. Every live trial still needs owner approval.
 - **Lab.** On 2026-12-16 the owner said “do not isolate the lab or anything like that for now”. Until the owner says otherwise, no lab isolation work, lab network change or live ARTEX run. All lab-dependent work, including M6 live trials, live exit tests and M9 live exercises, is blocked. No failure or exit pass is recorded.
+
+2026-12-17 — owner approved go-ldap (github.com/go-ldap/ldap/v3, MIT) for the AD account-disable adapter, fixtures only.
+
+> Add github.com/go-ldap/ldap/v3 (MIT) and its licence notice; build the AD account-disable adapter on fixtures only.

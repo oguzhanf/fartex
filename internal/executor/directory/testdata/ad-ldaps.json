@@ -1,0 +1,14 @@
+{
+  "provenance": "Synthetic LDAPS request and response contract. No directory capture or credentials.",
+  "replica": "625b4a7053929e94dd29a29a4086c2e86747978d9296657cc4b90008144ad3ac",
+  "domainGUID": "23456789-0123-4567-889a-bcdef0123456",
+  "domainSID": "S-1-5-21-111111111-222222222-333333333",
+  "baseGUID": "0b06da55-36ea-41fd-9ca7-69154263b6fe",
+  "dn": "CN=Example User,OU=Enrolled,DC=example,DC=invalid",
+  "objectGUID": "01234567-89ab-4cde-8fed-cba987654321",
+  "sid": "S-1-5-21-111111111-222222222-333333333-1001",
+  "address": "<GUID=67452301ab89de4c8fedcba987654321>",
+  "enabled": 1114624,
+  "disabled": 1114626,
+  "concurrent": 66048
+}

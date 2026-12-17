@@ -27,7 +27,7 @@ type dispatchFixture struct {
 	borrowed                               crypto.Signer
 	challenge, signature                   []byte
 	nonce                                  [32]byte
-	callerErr, recordErr                   error
+	callerErr, dispatchErr, recordErr      error
 	recorded                               c.DispatchReceipt
 	records                                atomic.Int32
 	blockDelivery                          bool
@@ -132,7 +132,7 @@ func (f *dispatchFixture) Dispatch(ctx context.Context, intent c.Intent) (c.Disp
 	if !reflect.DeepEqual(intent, f.facts.Intent) || f.auths.Load() != 1 {
 		return c.DispatchReceipt{}, errPrivateSource
 	}
-	return f.receipt, nil
+	return f.receipt, f.dispatchErr
 }
 
 func (f *dispatchFixture) Close() error {
@@ -495,6 +495,36 @@ func TestM6BrokerWriterProof(t *testing.T) {
 		if ed25519.Verify(f.bound.WriterKey, msg, f.signature) {
 			t.Errorf("proof relayed to %s", name)
 		}
+	}
+}
+
+func TestM4BrokerDispatchErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		peer, want error
+	}{
+		{"unresolved after send", errors.Join(errPrivateSource, c.ErrDispatchUnresolved), c.ErrDispatchUnresolved},
+		{"refusal", errPrivateSource, errContainment},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDispatchFixture(t)
+			f.dispatchErr = tc.peer // Even a plausible receipt must be discarded on error.
+			h, err := f.open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			r, err := h.Dispatch(t.Context(), f.facts.Intent)
+			if err != tc.want || !reflect.DeepEqual(r, c.DispatchReceipt{}) {
+				t.Errorf("expected only %v, got %v", tc.want, err)
+			}
+			if _, err := h.Dispatch(t.Context(), f.facts.Intent); err != errContainment {
+				t.Error("reused dispatch handle")
+			}
+			if _, err := f.run(t); err != errContainment || f.writes.Load() != 1 || f.records.Load() != 0 {
+				t.Error("dispatch error permitted retry or acknowledgement")
+			}
+		})
 	}
 }
 

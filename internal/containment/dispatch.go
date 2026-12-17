@@ -33,6 +33,10 @@ const ReceiptAcknowledged ReceiptStatus = "acknowledged"
 
 var errDispatch = errors.New("invalid containment dispatch")
 
+// ErrDispatchUnresolved means a request may have reached the source but its
+// outcome is unknown. It authorizes neither acknowledgement nor retry.
+var ErrDispatchUnresolved = errors.New("containment dispatch unresolved")
+
 // OperationID and IntentDigests preserve the decision ledger's v1 domains.
 func OperationID(digest [32]byte) string {
 	op := sha256.Sum256(append([]byte("containment/operation/v1\x00"), digest[:]...))

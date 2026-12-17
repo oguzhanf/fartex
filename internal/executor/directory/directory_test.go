@@ -6,17 +6,21 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/oguzhanf/fartex/internal/broker"
 	c "github.com/oguzhanf/fartex/internal/containment"
 	"github.com/oguzhanf/fartex/internal/executor"
@@ -691,6 +695,7 @@ func TestM6DirectoryExpiry(t *testing.T) {
 }
 
 func TestM6DirectoryRefusesOutOfScope(t *testing.T) {
+	t.Run("AD", adOutOfScope)
 	for name, edit := range map[string]func(*graphScope){
 		"issuer": func(s *graphScope) {
 			s.issuer = "https://login.microsoftonline.com/22222222-2222-4222-8222-222222222222/v2.0"
@@ -765,3 +770,614 @@ func (h *graphCounter) Dispatch(context.Context, c.Intent) (c.DispatchReceipt, e
 	return c.DispatchReceipt{}, nil
 }
 func (*graphCounter) Close() error { return errGraphFixture }
+
+// adFixture reuses just the synthetic authority, key proof and start/receipt
+// ledger from the Graph tests. Its Dial and Dispatch only reach the AD recording.
+type adRecording struct {
+	Replica, DomainGUID, DomainSID, BaseGUID, DN, ObjectGUID, SID, Address string
+	Enabled, Disabled, Concurrent                                          uint32
+}
+
+type adFixture struct {
+	*graphFixture
+	rec               adRecording
+	scope             adScope
+	dn                string
+	current, expected uint32
+	writes            int
+	lost              bool
+	binds             int
+	dials             int
+	peer              tls.ConnectionState
+	wire              adConnection
+}
+
+func newADFixture(t *testing.T, direction c.Direction) *adFixture {
+	t.Helper()
+	f := &adFixture{graphFixture: &graphFixture{t: t, writer: graphKey(t)}}
+	data, err := os.ReadFile("testdata/ad-ldaps.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &f.rec); err != nil {
+		t.Fatal(err)
+	}
+	r := f.rec
+	f.dn = r.DN
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := at.Add(5 * time.Minute)
+	now := at.Add(time.Second)
+	def := c.DefinitionRef{Kind: c.DisableAccount, Platform: c.ADDS, Version: 1, Direction: direction}
+	target := c.TargetRef{ID: r.ObjectGUID, Kind: c.Directory, Revision: 1}
+	id := c.Identity{Kind: c.Directory, PeerID: r.Replica, ConfigDigest: [32]byte{1},
+		Directory: c.DirectoryIdentity{ObjectID: r.ObjectGUID, SID: r.SID, DomainGUID: r.DomainGUID, ScopeID: r.BaseGUID}}
+	inv := c.Protection{TenantID: "tenant", CaseID: "case", Identity: id, Target: target, Class: "ordinary_user", Revision: 1,
+		Independent: true, OwnerEnrolled: true, GroupsComplete: true, DependenciesClear: true,
+		TransitivePrivilege: c.Clear, PrimaryGroupPrivilege: c.Clear, DomainController: c.Clear, FartexHost: c.Clear,
+		ControlPlane: c.Clear, EndpointAgent: c.Clear, Responder: c.Clear, EmergencyAccess: c.Clear, Privileged: c.Clear,
+		ServiceIdentity: c.Clear, ObservedAt: at, ValidUntil: end}
+	f.current, f.expected = r.Enabled, r.Disabled
+	control := "account_enabled"
+	if direction == c.Recover {
+		f.current, f.expected = r.Disabled, r.Enabled
+		control = "owned_disable"
+	}
+	transport, err := newADTransport(&adBrokerHandle{fqdn: "dc1.example.invalid", roots: x509.NewCertPool(),
+		certPin: sha256.Sum256([]byte("synthetic DC certificate")), revision: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{Raw: []byte("synthetic DC certificate")}
+	f.peer = tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+	f.scope = adScope{now: now, admittedAt: now, definition: def, inventory: inv, qualification: [32]byte{5},
+		transport: transport, replica: r.Replica, writable: true,
+		permission: "userAccountControl", fenced: true, domainGUID: r.DomainGUID, domainSID: r.DomainSID,
+		objectGUID: r.ObjectGUID, sid: r.SID, baseGUID: r.BaseGUID, groups: [32]byte{9}, uac: f.current,
+		replicas: map[string]uint32{r.Replica: f.current, "dc2": f.current}}
+	in := c.PreviewInput{Proposal: c.ProposalInput{Definition: def, Target: target, Reason: c.HarmfulPath, EvidenceIDs: []string{"case-ref"}},
+		TenantID: inv.TenantID, CaseID: inv.CaseID, RequestID: "request", RequesterID: "requester", ProposalID: "proposal",
+		Revision: 1, ProposalRevision: 1, CredentialRevision: 1, AuthorityRevision: 1,
+		Observed: c.ObservedState{Identity: id, Target: target, ObservedAt: at, ProtectRevision: 1, Control: control, PathID: "path",
+			EvidenceIDs: []string{"before"}, DependencyIDs: []string{"directory"}, RelyingServiceIDs: []string{"app"}, ReplicaIDs: []string{r.Replica, "dc2"}},
+		PolicyDigest: [32]byte{4}, CatalogueDigest: c.CatalogueDigest(), QualificationDigest: f.scope.qualification,
+		CreatedAt: at, ApprovalExpiresAt: end, DispatchExpiresAt: end, CaseExpiresAt: end, AuthorityExpiresAt: end, IdentityExpiresAt: end, CredentialExpiresAt: end}
+	if direction == c.Recover {
+		in.Proposal.Reason = c.OwnerClearance
+		in.Proposal.ParentOperationID = "parent"
+		in.Clearance = c.RecoveryClearance{ParentOperationID: "parent", OwnerID: "owner", ParentIdentity: id, ParentEffectDigest: [32]byte{6}, IssuedAt: at, ExpiresAt: end}
+		f.scope.parent = c.ParentOperation{TenantID: in.TenantID, CaseID: in.CaseID, OperationID: "parent", Target: target, Identity: id, Applied: true,
+			Definition: c.DefinitionRef{Kind: c.DisableAccount, Platform: c.ADDS, Direction: c.Apply, Version: 1}, EffectDigest: in.Clearance.ParentEffectDigest}
+		f.scope.postState, f.scope.noHold, f.scope.unchanged = f.scope.stateDigest(), true, true
+	}
+	f.route = broker.ContainmentRoute{TenantID: in.TenantID, CaseID: in.CaseID, Incarnation: "store", Target: target, Definition: def, Identity: id, ExpiresAt: end,
+		Binding: c.DispatchBinding{WriterID: "writer", ExecutorID: "executor", CredentialRevision: 1, WriterKey: f.writer.Public().(ed25519.PublicKey), ExecutorKey: graphKey(t).Public().(ed25519.PublicKey)}}
+	f.approve(in)
+	return f
+}
+
+// Sign even an ineligible snapshot so the source guard, not stale approval,
+// must reject it. No policy decisions or live keys are used by the fixture.
+func (f *adFixture) approve(in c.PreviewInput) {
+	f.t.Helper()
+	protection, err := f.scope.inventory.Digest()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	in.Observed.ProtectionDigest = protection
+	in.Observed.StateDigest = f.scope.stateDigest()
+	p, err := c.BuildPreview(in)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	digest, err := p.Digest()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	op := c.OperationID(digest)
+	g := c.Grant{Preview: p, Approver: c.Actor{OperatorID: "approver", ReauthenticatedAt: in.CreatedAt}, RequesterDelegationRevision: 1, ApproverDelegationRevision: 1,
+		OperationID: op, JobID: "job", Incarnation: "store", StopGeneration: 1, ExpiresAt: in.ApprovalExpiresAt}
+	if in.Proposal.Definition.Direction == c.Recover {
+		g.OwnerDelegationRevision = 1
+	}
+	key := graphKey(f.t)
+	g.SignedBinding, err = c.SignGrant(key, g)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	now := f.scope.now
+	i := c.Intent{Execution: c.Execution{WorkerID: "executor", OperationID: op, JobID: "job", Incarnation: "store", StopGeneration: 1, LeaseGeneration: 1},
+		Grant: g, OperationID: op, AdmissionEpoch: 1, SourceDeadline: now.Add(time.Minute)}
+	i.TargetDigest, i.EffectDigest = c.IntentDigests(p, digest)
+	f.facts = c.DispatchFacts{Intent: i, GrantKey: key.Public().(ed25519.PublicKey), Current: in.Observed, Now: now, AdmittedAt: now, LeaseUntil: now.Add(20 * time.Second)}
+	f.scope.operation = op
+}
+
+func (f *adFixture) adapter() *AD {
+	f.t.Helper()
+	b := broker.ContainmentBroker{Authority: f, Registry: f}
+	h, err := b.OpenContainment(f.t.Context(), f.facts.Intent.Execution)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return &AD{handle: h}
+}
+
+func (f *adFixture) Dial(_ context.Context, route broker.ContainmentRoute) (broker.ContainmentPeer, error) {
+	if !f.scope.pinned(route.Identity, route.Binding.CredentialRevision) {
+		return nil, errGraphFixture
+	}
+	if f.scope.transport.verifyPeer(f.peer) != nil {
+		return nil, errGraphFixture
+	}
+	f.dials++
+	return f, nil
+}
+
+func (f *adFixture) Authenticate(ctx context.Context, proof broker.ContainmentWriterProof) error {
+	f.binds++
+	return f.graphFixture.Authenticate(ctx, proof)
+}
+
+func (f *adFixture) Dispatch(ctx context.Context, i c.Intent) (c.DispatchReceipt, error) {
+	if !f.authenticated.Load() {
+		return c.DispatchReceipt{}, errGraphFixture
+	}
+	if f.wire != nil {
+		return dispatchAD(ctx, i, f.scope, f.wire)
+	}
+	return dispatchAD(ctx, i, f.scope, f)
+}
+
+// The recording represents one atomic provider operation. Record every call,
+// including a failed comparison. A lost response follows the committed change.
+func (f *adFixture) Modify(ctx context.Context, req *ldap.ModifyRequest) error {
+	f.calls++
+	f.deadline, _ = ctx.Deadline()
+	if ctx.Err() != nil || !f.authenticated.Load() || req.DN != f.rec.Address || len(req.Controls) != 0 || len(req.Changes) != 2 {
+		f.t.Error("expected a single authenticated GUID Modify without controls")
+		return errGraphFixture
+	}
+	del, add := req.Changes[0], req.Changes[1]
+	if del.Operation != ldap.DeleteAttribute || add.Operation != ldap.AddAttribute ||
+		del.Modification.Type != "userAccountControl" || add.Modification.Type != "userAccountControl" ||
+		len(del.Modification.Vals) != 1 || len(add.Modification.Vals) != 1 ||
+		del.Modification.Vals[0] != strconv.FormatUint(uint64(f.scope.uac), 10) ||
+		add.Modification.Vals[0] != strconv.FormatUint(uint64(f.expected), 10) || f.expected^f.scope.uac != 2 {
+		f.t.Error("Modify must delete the entire old value then add exactly the one-bit revision")
+		return errGraphFixture
+	}
+	if del.Modification.Vals[0] != strconv.FormatUint(uint64(f.current), 10) {
+		return errAD // comparison failed, no write
+	}
+	f.current = f.expected
+	f.writes++
+	if f.lost {
+		return errors.New(syntheticMarker)
+	}
+	return nil
+}
+
+func TestM6DirectoryADRecordedCompareAndSet(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		direction   c.Direction
+		ack, writes int
+	}{{"disable", c.Apply, 1, 1}, {"separately approved recovery", c.Recover, 1, 1}, {"concurrent change", c.Apply, 0, 0}, {"lost reply", c.Apply, 0, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newADFixture(t, tc.direction)
+			if tc.name == "concurrent change" {
+				f.current = f.rec.Concurrent
+			}
+			f.lost = tc.name == "lost reply"
+			a, i := f.adapter(), f.facts.Intent
+			before := time.Now()
+			r, err := a.Dispatch(graphContext(t), i)
+			if errors.Is(err, c.ErrDispatchUnresolved) != f.lost {
+				t.Fatal("incorrect outcome for lost reply or confirmed compare failure", err)
+			}
+			if tc.ack == 1 {
+				if err != nil || c.ValidateDispatchReceipt(i, r) != nil {
+					t.Fatal("missing AD acknowledgement", err)
+				}
+			} else if err == nil || strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), syntheticMarker) || !reflect.DeepEqual(r, c.DispatchReceipt{}) {
+				t.Fatal("uncertain result acknowledged or disclosed diagnostics")
+			}
+			if f.deadline.Before(before.Add(10*time.Second)) || f.deadline.After(time.Now().Add(10*time.Second)) {
+				t.Fatal("missing ten-second upper bound")
+			}
+			if _, err := a.Dispatch(graphContext(t), i); err == nil {
+				t.Fatal("accepted replay")
+			}
+			want := f.expected
+			if tc.writes == 0 {
+				want = f.rec.Concurrent
+			}
+			if a.Close() != nil || f.calls != 1 || f.writes != tc.writes || f.current != want || f.records != tc.ack {
+				t.Fatal("wrong call, change or acknowledgement count", f.calls, f.writes, f.records)
+			}
+		})
+	}
+	t.Run("clearance alone", func(t *testing.T) {
+		f := newADFixture(t, c.Recover)
+		a := f.adapter()
+		i := f.facts.Intent
+		i.Grant.SignedBinding = nil
+		i.Grant.Approver = c.Actor{}
+		if _, err := a.Dispatch(graphContext(t), i); err == nil || a.Close() != nil || f.calls != 0 || f.started.Load() {
+			t.Fatal("clearance alone reached writer")
+		}
+	})
+	for name, edit := range map[string]func(*adScope){
+		"unowned":            func(s *adScope) { s.parent.Applied = false },
+		"parent id":          func(s *adScope) { s.parent.OperationID = "other" },
+		"parent effect":      func(s *adScope) { s.parent.EffectDigest[0]++ },
+		"parent identity":    func(s *adScope) { s.parent.Identity.PeerID = "other" },
+		"parent case":        func(s *adScope) { s.parent.CaseID = "other" },
+		"parent tenant":      func(s *adScope) { s.parent.TenantID = "other" },
+		"parent target":      func(s *adScope) { s.parent.Target.Revision++ },
+		"parent action":      func(s *adScope) { s.parent.Definition.Kind = c.RevokeSessions },
+		"post-state":         func(s *adScope) { s.postState[0]++ },
+		"intervening change": func(s *adScope) { s.unchanged = false },
+		"hold":               func(s *adScope) { s.noHold = false },
+	} {
+		t.Run("recovery/"+name, func(t *testing.T) {
+			f := newADFixture(t, c.Recover)
+			edit(&f.scope)
+			f.mustRefuse()
+		})
+	}
+	for _, direction := range []c.Direction{c.Apply, c.Recover} {
+		t.Run("already in requested state/"+string(direction), func(t *testing.T) {
+			f := newADFixture(t, direction)
+			f.scope.uac = f.expected
+			f.current = f.expected
+			for k := range f.scope.replicas {
+				f.scope.replicas[k] = f.current
+			}
+			if direction == c.Recover {
+				f.scope.postState = f.scope.stateDigest()
+			}
+			f.approve(f.facts.Intent.Grant.Preview.Input)
+			f.mustRefuse()
+		})
+	}
+}
+
+func (f *adFixture) mustRefuse() {
+	f.t.Helper()
+	a := f.adapter()
+	if _, err := a.Dispatch(graphContext(f.t), f.facts.Intent); err == nil || a.Close() != nil || f.calls != 0 || f.records != 0 {
+		f.t.Fatal("unsafe AD operation reached transport or acknowledged", f.calls)
+	}
+}
+
+func TestM6DirectoryADOrdinaryAccount(t *testing.T) {
+	for _, direction := range []c.Direction{c.Apply, c.Recover} {
+		for name, flags := range map[string]uint32{
+			"missing normal account": 0,
+			"interdomain trust":      0x200 | 0x800,
+			"workstation trust":      0x200 | 0x1000,
+			"server trust":           0x200 | 0x2000,
+			"reserved high bit":      0x200 | 0x80000000,
+			"unknown low bit":        0x200 | 0x4,
+		} {
+			t.Run(string(direction)+"/"+name, func(t *testing.T) {
+				f := newADFixture(t, direction)
+				if direction == c.Recover {
+					flags |= 2
+				}
+				// Keep the recording, every replica, the parent state and the
+				// signed approval consistent. Only account eligibility may fail.
+				f.current, f.expected, f.scope.uac = flags, flags^2, flags
+				for id := range f.scope.replicas {
+					f.scope.replicas[id] = flags
+				}
+				f.scope.postState = f.scope.stateDigest()
+				f.approve(f.facts.Intent.Grant.Preview.Input)
+				f.mustRefuse()
+			})
+		}
+	}
+}
+
+func adOutOfScope(t *testing.T) {
+	for name, edit := range map[string]func(*adScope){
+		"DN reused":                func(s *adScope) { s.objectGUID = "22222222-2222-4222-8222-222222222222" },
+		"issuer":                   func(s *adScope) { s.domainGUID = "22222222-2222-4222-8222-222222222222" },
+		"domain SID":               func(s *adScope) { s.domainSID = "S-1-5-21-111111111-222222222-33333333" },
+		"object SID":               func(s *adScope) { s.sid = s.domainSID + "-1002" },
+		"moved OU":                 func(s *adScope) { s.baseGUID = "22222222-2222-4222-8222-222222222222" },
+		"group change":             func(s *adScope) { s.groups[0]++ },
+		"role change":              func(s *adScope) { s.permission = "genericWrite" },
+		"referral":                 func(s *adScope) { s.referral = true },
+		"continuation":             func(s *adScope) { s.continuation = true },
+		"observed replication lag": func(s *adScope) { s.replicas["dc2"] ^= 2 },
+		"missing replica":          func(s *adScope) { delete(s.replicas, "dc2") },
+		"extra replica":            func(s *adScope) { s.replicas["dc3"] = s.uac },
+		"unpinned replica":         func(s *adScope) { s.replica = "dc2" },
+		"not writable":             func(s *adScope) { s.writable = false },
+		"unfenced":                 func(s *adScope) { s.fenced = false },
+		"unqualified":              func(s *adScope) { s.qualification[0]++ },
+		"operation":                func(s *adScope) { s.operation = "another" },
+		"direction":                func(s *adScope) { s.definition.Direction = c.Recover },
+		"missing admission":        func(s *adScope) { s.admittedAt = time.Time{} },
+		"before admission":         func(s *adScope) { s.now = s.admittedAt.Add(-time.Microsecond) },
+		"deadline":                 func(s *adScope) { s.now = s.now.Add(time.Minute) },
+		"changed flags": func(s *adScope) {
+			s.uac ^= 65536
+			for k := range s.replicas {
+				s.replicas[k] = s.uac
+			}
+		},
+		"inventory drift": func(s *adScope) { s.inventory.ObservedAt = s.inventory.ObservedAt.Add(-time.Second) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newADFixture(t, c.Apply)
+			edit(&f.scope)
+			if name == "DN reused" && (f.dn == "" || f.dn != f.rec.DN || f.scope.objectGUID == f.rec.ObjectGUID) {
+				t.Fatal("expected the former DN to identify a different GUID")
+			}
+			if f.scope.matches(f.facts.Intent) {
+				t.Error("source snapshot accepted")
+			}
+			f.mustRefuse()
+		})
+	}
+	for _, field := range []string{"Responder", "FartexHost", "ControlPlane", "EndpointAgent", "DomainController", "EmergencyAccess", "ServiceIdentity", "Privileged", "TransitivePrivilege", "PrimaryGroupPrivilege"} {
+		for label, value := range map[string]c.ProtectionCheck{"unknown": 0, "protected": c.Protected} {
+			t.Run(field+"/"+label, func(t *testing.T) {
+				f := newADFixture(t, c.Apply)
+				reflect.ValueOf(&f.scope.inventory).Elem().FieldByName(field).SetUint(uint64(value))
+				f.approve(f.facts.Intent.Grant.Preview.Input)
+				f.mustRefuse()
+			})
+		}
+	}
+	for name, id := range map[string]string{
+		"star": "*", "parentheses": "()", "filter": "*)(objectGUID=*)", "backslash": "\\", "NUL": "\x00", "escaped comma": "CN=User\\, Name,OU=Enrolled",
+		"newline": "01234567-89ab-4cde-8fed-cba987654321\n", "uppercase": "01234567-89AB-4CDE-8FED-CBA987654321",
+		"mixed": "01234567-89Ab-4cde-8fed-cba987654321", "zero": "00000000-0000-0000-0000-000000000000",
+		"RID below 1000": "S-1-5-21-111111111-222222222-333333333-999",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newADFixture(t, c.Apply)
+			i := f.facts.Intent
+			in := &i.Grant.Preview.Input
+			if name == "RID below 1000" {
+				in.Observed.Identity.Directory.SID = id
+				f.scope.sid = id
+			} else {
+				in.Proposal.Target.ID = id
+				in.Observed.Target.ID = id
+				in.Observed.Identity.Directory.ObjectID = id
+				f.scope.objectGUID = id
+			}
+			f.scope.inventory.Identity = in.Observed.Identity
+			f.scope.inventory.Target = in.Observed.Target
+			var err error
+			in.Observed.ProtectionDigest, err = f.scope.inventory.Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Observed.StateDigest = f.scope.stateDigest()
+			if f.scope.matches(i) {
+				t.Error("invalid source identity")
+			}
+			f.refuseIntent(graphContext(t), i)
+		})
+	}
+	for name, edit := range map[string]func(*c.Intent){
+		"session revocation": func(i *c.Intent) { i.Grant.Preview.Input.Proposal.Definition.Kind = c.RevokeSessions },
+		"wrong issuer":       func(i *c.Intent) { i.Grant.Preview.Input.Proposal.Definition.Platform = c.Entra },
+		"version":            func(i *c.Intent) { i.Grant.Preview.Input.Proposal.Definition.Version++ },
+		"invitation":         func(i *c.Intent) { i.EndpointNonce[0]++ },
+		"epoch":              func(i *c.Intent) { i.AdmissionEpoch++ },
+		"digest":             func(i *c.Intent) { i.EffectDigest[0]++ },
+		"target":             func(i *c.Intent) { i.TargetDigest[0]++ },
+		"operation":          func(i *c.Intent) { i.OperationID = "other" },
+		"missing clearance":  func(i *c.Intent) { i.Grant.Preview.Input.Clearance = c.RecoveryClearance{} },
+	} {
+		t.Run("invalid intent/"+name, func(t *testing.T) {
+			f := newADFixture(t, c.Recover)
+			i := f.facts.Intent
+			edit(&i)
+			f.refuseIntent(graphContext(t), i)
+		})
+	}
+}
+
+func (f *adFixture) refuseIntent(ctx context.Context, i c.Intent) {
+	f.t.Helper()
+	h := &graphCounter{}
+	a := &AD{handle: h}
+	if _, err := a.Dispatch(ctx, i); err == nil || h.calls != 0 {
+		f.t.Error("invalid request reached broker")
+	}
+	if _, err := dispatchAD(ctx, i, f.scope, f); err == nil || f.calls != 0 {
+		f.t.Error("invalid request reached LDAPS")
+	}
+}
+
+type nilADConn struct{}
+
+func (*nilADConn) Modify(context.Context, *ldap.ModifyRequest) error {
+	panic("called typed nil connection")
+}
+
+type cancelledADConn struct {
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancelledADConn) Modify(context.Context, *ldap.ModifyRequest) error {
+	c.calls++
+	c.cancel()
+	return nil
+}
+
+func TestM6DirectoryADTransport(t *testing.T) {
+	f := newADFixture(t, c.Apply)
+	i := f.facts.Intent
+	f.refuseIntent(context.Background(), i)
+	f.refuseIntent(nil, i)
+	cancelled, cancel := context.WithTimeout(t.Context(), time.Second)
+	cancel()
+	f.refuseIntent(cancelled, i)
+	ctx, stop := context.WithCancel(graphContext(t))
+	defer stop()
+	conn := &cancelledADConn{cancel: stop}
+	if r, err := dispatchAD(ctx, i, f.scope, conn); !errors.Is(err, c.ErrDispatchUnresolved) || conn.calls != 1 || !reflect.DeepEqual(r, c.DispatchReceipt{}) {
+		t.Fatal("acknowledged or retried a cancelled Modify")
+	}
+	other := newGraphFixture(t, c.Apply)
+	f.refuseIntent(graphContext(t), other.facts.Intent)
+	for _, conn := range []adConnection{nil, (*nilADConn)(nil)} {
+		if _, err := dispatchAD(graphContext(t), i, f.scope, conn); err == nil {
+			t.Fatal("accepted nil connection")
+		}
+	}
+	for _, a := range []*AD{nil, {}, {handle: (*graphCounter)(nil)}} {
+		if _, err := a.Dispatch(graphContext(t), i); err == nil || a.Close() == nil {
+			t.Fatal("accepted empty capability")
+		}
+	}
+	h := &graphCounter{}
+	a := &AD{handle: h}
+	if _, err := a.Dispatch(graphContext(t), i); err == nil || h.calls != 1 {
+		t.Fatal("accepted unbound receipt")
+	}
+	if err := a.Close(); err == nil || strings.Contains(err.Error(), "private") {
+		t.Fatal("unsafe close")
+	}
+}
+
+func TestM6DirectoryADSourceEvidence(t *testing.T) {
+	// Isolate each time check from digest and signature validation.
+	f := newADFixture(t, c.Recover)
+	s, i := f.scope, f.facts.Intent
+	if !s.matches(i) || !s.ownsDisable(i.Grant.Preview.Input) {
+		t.Fatal("ineligible baseline")
+	}
+	dispatch, grant, clearance := i, i, i
+	dispatch.Grant.Preview.Input.DispatchExpiresAt = s.now
+	grant.Grant.ExpiresAt = s.now
+	clearance.Grant.Preview.Input.Clearance.ExpiresAt = s.now
+	if s.matches(dispatch) || s.matches(grant) || s.ownsDisable(clearance.Grant.Preview.Input) {
+		t.Fatal("expired authority")
+	}
+	t.Run("unknown groups", func(t *testing.T) {
+		f := newADFixture(t, c.Apply)
+		f.scope.groups = [32]byte{}
+		f.approve(f.facts.Intent.Grant.Preview.Input)
+		f.mustRefuse()
+	})
+	t.Run("missing writer observation", func(t *testing.T) {
+		f := newADFixture(t, c.Apply)
+		in := f.facts.Intent.Grant.Preview.Input
+		in.Observed.ReplicaIDs = []string{"dc2"}
+		delete(f.scope.replicas, f.rec.Replica)
+		f.approve(in)
+		f.mustRefuse()
+	})
+}
+
+// Simulate cancellation between the initial context check and the request.
+type cancelAtDeadline struct {
+	context.Context
+	cancel context.CancelFunc
+}
+
+func (ctx cancelAtDeadline) Deadline() (time.Time, bool) {
+	ctx.cancel()
+	return ctx.Context.Deadline()
+}
+
+type failedADHandle struct{ receipt c.DispatchReceipt }
+
+func (h *failedADHandle) Dispatch(context.Context, c.Intent) (c.DispatchReceipt, error) {
+	return h.receipt, errGraphFixture
+}
+func (*failedADHandle) Close() error { panic("unexpected close") }
+
+func TestM6DirectoryADBindings(t *testing.T) {
+	if matchesADDomain("", "-1001") || matchesADDomain("S", "S") {
+		t.Fatal("missing domain component")
+	}
+	f := newADFixture(t, c.Apply)
+	i := f.facts.Intent
+	for name, edit := range map[string]func(*c.DefinitionRef){
+		"platform": func(ref *c.DefinitionRef) { ref.Platform = c.Entra },
+		"kind":     func(ref *c.DefinitionRef) { ref.Kind = c.RevokeSessions },
+		"version":  func(ref *c.DefinitionRef) { ref.Version++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ref := f.scope.definition
+			edit(&ref)
+			if adDefinition(ref) {
+				t.Fatal("unexpected catalogue definition")
+			}
+		})
+	}
+	for name, edit := range map[string]func(*c.Intent){
+		"epoch zero":          func(i *c.Intent) { i.AdmissionEpoch = 0; i.Execution.LeaseGeneration = 0 },
+		"grant operation":     func(i *c.Intent) { i.Grant.OperationID = "other" },
+		"execution operation": func(i *c.Intent) { i.Execution.OperationID = "other" },
+		"preview operation": func(i *c.Intent) {
+			i.OperationID = "other"
+			i.Grant.OperationID = "other"
+			i.Execution.OperationID = "other"
+		},
+		"invalid preview matching zero digest": func(i *c.Intent) {
+			i.Grant.Preview.Input.Revision = 0
+			i.OperationID = c.OperationID([32]byte{})
+			i.Grant.OperationID = i.OperationID
+			i.Execution.OperationID = i.OperationID
+			i.TargetDigest, i.EffectDigest = c.IntentDigests(i.Grant.Preview, [32]byte{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := i
+			edit(&bad)
+			f.refuseIntent(graphContext(t), bad)
+		})
+	}
+	ctx, cancel := context.WithCancel(graphContext(t))
+	defer cancel()
+	if _, err := dispatchAD(cancelAtDeadline{ctx, cancel}, i, f.scope, f); err == nil || f.calls != 0 {
+		t.Fatal("cancelled before Modify")
+	}
+
+	r := c.DispatchReceipt{OperationID: i.OperationID, AdmissionEpoch: i.AdmissionEpoch, SourceTime: f.scope.now, Status: c.ReceiptAcknowledged,
+		PeerID: f.rec.Replica, TargetDigest: i.TargetDigest, EffectDigest: i.EffectDigest, Binding: f.route.Binding, ProviderRef: "ack", EvidenceRef: i.OperationID}
+	if c.ValidateDispatchReceipt(i, r) != nil {
+		t.Fatal("invalid baseline receipt")
+	}
+	a := &AD{handle: &failedADHandle{r}}
+	if got, err := a.Dispatch(graphContext(t), i); err == nil || strings.Contains(err.Error(), "private") || !reflect.DeepEqual(got, c.DispatchReceipt{}) {
+		t.Fatal("acknowledged a failed dispatch or disclosed a diagnostic")
+	}
+	s := adScope{replica: "dc1", replicas: map[string]uint32{"dc1": 0, "dc2": 0}}
+	if s.converged([]string{"dc1", "other"}) {
+		t.Fatal("missing replica read as zero")
+	}
+	for name, base := range map[string]string{
+		"opaque": "enrolled", "uppercase": strings.ToUpper(f.rec.BaseGUID), "zero": "00000000-0000-0000-0000-000000000000", "trailing newline": f.rec.BaseGUID + "\n",
+	} {
+		t.Run("base GUID/"+name, func(t *testing.T) {
+			f := newADFixture(t, c.Apply)
+			in := f.facts.Intent.Grant.Preview.Input
+			in.Observed.Identity.Directory.ScopeID = base
+			f.scope.inventory.Identity = in.Observed.Identity
+			f.scope.baseGUID = base
+			f.route.Identity = in.Observed.Identity
+			if name == "trailing newline" {
+				if validADBase(base) {
+					t.Fatal("invalid base")
+				}
+				return
+			}
+			f.approve(in)
+			f.mustRefuse()
+		})
+	}
+}

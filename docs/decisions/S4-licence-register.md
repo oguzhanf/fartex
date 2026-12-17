@@ -199,11 +199,34 @@ Public sources checked 2026-12-14. Versions below describe the checked baseline 
 | Mozilla any-llm SDK | 1.58.1 public release evidence. Translation comparison only. | **Conditional.** Apache-2.0. Include licence and applicable notices, mark modifications and separately review the selected Python extras and runtime. [Licence](https://github.com/mozilla-ai/any-llm/blob/main/LICENSE) · [Release](https://github.com/mozilla-ai/any-llm/releases/tag/1.58.1) |
 | Charm Fantasy SDK | v0.48.4 public release evidence. Translation comparison only. | **Conditional.** Apache-2.0. Include licence and applicable notices, mark modifications and verify linked Go modules before release. [Licence](https://github.com/charmbracelet/fantasy/blob/main/LICENSE) · [Release](https://github.com/charmbracelet/fantasy/releases/tag/v0.48.4) |
 
-## M6 S8 directory transport candidate
+## M6 S8 directory transport
 
-| Component | Version and proposed use | Licence, source and obligations |
-| --- | --- | --- |
-| Go LDAP | `github.com/go-ldap/ldap/v3` v3.4.15. Candidate for the bounded AD DS transport in the separate executor. Its tagged module requires Go 1.26.0 or newer. Selection and integration remain pending. | **Yes for upstream.** MIT. Carry the tagged copyright and permission notice, including the disclaimer. No corresponding-source requirement for the MIT library. Review the exact linked dependency set and its notices, verify the resolved module checksum against the pin and record the release SBOM before shipping it. [Tagged licence](https://github.com/go-ldap/ldap/blob/v3.4.15/LICENSE) · [Release](https://github.com/go-ldap/ldap/releases/tag/v3.4.15) · [Tagged module](https://raw.githubusercontent.com/go-ldap/ldap/v3.4.15/v3/go.mod) |
+On 2026-12-17 the [owner approved](2026-12-16-owner-decisions.md) go-ldap for AD DS account-disable fixtures only. Go 1.26.12 resolved the latest stable release to [v3.4.15](https://github.com/go-ldap/ldap/releases/tag/v3.4.15). The module checksum is `h1:eRB4f4Ecn1POL1mO86+uUDlecmyWsdiJwh60bAUS4UY=`.
+
+**Task 0 preflight.** In a scratch tree, the directory package imported go-ldap and a temporary main imported the directory package. On Linux and Windows amd64, `go list -deps` for every default main under `./...` and `go version -m` on the resulting binaries showed the following three new modules only in the probe. This covered 14 existing Linux mains and 12 existing Windows mains plus the probe on each platform. A separate Linux `go list -deps -tags duckdb_use_static_lib,netgo,osusergo ./cmd/fartex-lake-query` showed no added modules. Linking that command requires external native archives and was outside this check. All licences below are OSI-approved. Recheck actual release binaries, build tags, notices and the release SBOM before shipping.
+
+| Module | Version | Licence and retained text | Obligations for distributed copies or substantial portions |
+| --- | --- | --- | --- |
+| `github.com/go-ldap/ldap/v3` | `v3.4.15` | [MIT](../../third_party/go-licenses/github.com_go-ldap_ldap_v3.LICENSE.txt) | Preserve the Michael Mitton and go-ldap Authors copyrights, permission notice and disclaimer. |
+| `github.com/Azure/go-ntlmssp` | `v0.1.1` | [MIT](../../third_party/go-licenses/github.com_Azure_go-ntlmssp.LICENSE.txt) | Preserve the Microsoft copyright, permission notice and disclaimer. |
+| `github.com/go-asn1-ber/asn1-ber` | `v1.5.8` | [MIT](../../third_party/go-licenses/github.com_go-asn1-ber_asn1-ber.LICENSE.txt) | Preserve the Michael Mitton and go-asn1-ber Authors copyrights, permission notice and disclaimer. |
+
+These MIT modules require no source offer. The following additional checksums cover modules absent from both main graphs and binaries. No code from these modules is bundled by this change.
+
+**Review trigger.** Importing `github.com/go-ldap/ldap/v3/gssapi` links `gokrb5` and MPL-2.0 `github.com/hashicorp/go-uuid`. Re-review the dependency graph and licence obligations before any such import.
+
+| Module | Version | Licence and scope |
+|---|---|---|
+| `github.com/hashicorp/go-uuid` | `v1.0.3` | go.sum only, not linked, MPL-2.0, no obligations triggered while unlinked; re-review if it ever becomes linked |
+| `github.com/alexbrainman/sspi` | `v0.0.0-20250919150558-7d374ff0d59e` | BSD-3-Clause, checksum only |
+| `github.com/jcmturner/gofork` | `v1.7.6` | BSD-3-Clause, checksum only |
+| `github.com/jcmturner/aescts/v2` | `v2.0.0` | Apache-2.0, checksum only |
+| `github.com/jcmturner/dnsutils/v2` | `v2.0.0` | Apache-2.0, checksum only |
+| `github.com/jcmturner/goidentity/v6` | `v6.0.1` | Apache-2.0, checksum only |
+| `github.com/jcmturner/gokrb5/v8` | `v8.4.4` | Apache-2.0, checksum only |
+| `github.com/jcmturner/rpc/v2` | `v2.0.3` | Apache-2.0, checksum only |
+
+If redistribution changes, BSD-3-Clause requires the copyright, conditions and disclaimer in source and accompanying binary materials and forbids endorsement without permission. Apache-2.0 requires the licence, marking changed files, retaining applicable attribution and legal notices in distributed source, and reproducing applicable NOTICE attributions. Review any changed graph before adoption.
 
 Velociraptor retains its existing entry and obligations. Review any distributed changes to its artifacts and their source obligations before release. AD DS, Microsoft Graph and native OS APIs are external interfaces used only when the owner already operates the source. The design adds no proprietary SDK or mandatory hosted dependency. [S8](S8-containment-mechanics.md)
 

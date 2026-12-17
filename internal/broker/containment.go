@@ -297,6 +297,10 @@ func (h *containmentHandle) Dispatch(ctx context.Context, intent c.Intent) (c.Di
 		return empty, errContainment
 	}
 	receipt, err := peer.Dispatch(ctx, i)
+	if errors.Is(err, c.ErrDispatchUnresolved) {
+		// Preserve only the outcome classification, never peer diagnostics.
+		return empty, c.ErrDispatchUnresolved
+	}
 	if err != nil || !reflect.DeepEqual(receipt.Binding, c.DispatchBinding{}) {
 		return empty, errContainment
 	}
