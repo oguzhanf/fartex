@@ -82,8 +82,8 @@ and loads the saved rows. Restored approvals cannot authorise fresh work.
 
 ## Containment safeguards
 
-The [containment tests](docs/plans/M6-containment.md) exercise these controls
-with synthetic targets and test keys. No live adapter is qualified.
+The containment tests exercise these controls with synthetic targets and test
+keys. No live adapter is qualified.
 
 - An agent can propose an action. One named person must request it or adopt the
   proposal. A different named person must approve it for a single target.
@@ -116,25 +116,8 @@ PostgreSQL 17 instance and the `dbtest` image. Use a dedicated test database.
 
 ## Status
 
-fartex is pre-1.0. Every milestone has some code. **All ten milestone exits
-remain open.** All lab work is blocked, including isolation work, network
-changes and ARTEX runs. The [test records](docs/plans/) describe fixture
-runs, including browser checks and disposable databases.
-
-| Milestone | Code in the repository | Outstanding exit evidence |
-| --- | --- | --- |
-| M0 | Launcher, preflight and site | Timed startup, preflight fixes and a reachable site |
-| M1 | Collection, detection, case graph and read-only investigator | Findings traced to a live ARTEX exercise on one lab host |
-| M2 | Broker and guided collection | Collection across the required hosts, directory and cluster |
-| M3 | Analysis workers, event search and timeline | A searchable full lab run and all review checks |
-| M4 | Graph projections, layout and relationship inspection | An unfamiliar analyst tracing the attack path and briefing the case in two minutes |
-| M5 | Agent roles, read tools and roster fixtures | Read-only reconstruction with two live model providers |
-| M6 | Policy, grants, executor and observer fixtures | Approved live containment with independently verified effect |
-| M7 | Briefs, review and reporting tested on fixtures | Five consistent, evidence-backed products from the M6 exercise |
-| M8 | Deployment, scale and teardown fixtures | Fresh offline install, multi-terabyte ingestion and verified export and teardown |
-| M9 | Scoring and release checks | Three scored live exercises and a published first-finding walkthrough |
-
-The [implementation plan](docs/implementation-plan.md#milestones) lists the full exit criteria.
+fartex is under active development and has no release yet. Expect breaking
+changes until 1.0.
 
 ## Licence
 
