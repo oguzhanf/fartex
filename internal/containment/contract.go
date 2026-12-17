@@ -188,6 +188,9 @@ type Intent struct {
 	AdmissionEpoch             int64
 	TargetDigest, EffectDigest [32]byte
 	SourceDeadline             time.Time
+	// Server challenge for a single endpoint invitation. Final admissions
+	// and directory operations must carry the zero value.
+	EndpointNonce [32]byte `json:",omitzero"`
 	// Reconstructed by the ledger from final admission and observer trust.
 	// Never accept these facts from an invitation or observation payload.
 	AdmittedAt                               time.Time         `json:"-"`

@@ -162,28 +162,59 @@ func (db *DB) AdmitContainment(ctx context.Context, exec c.Execution, state c.Ob
 }
 
 func (db *DB) admitContainment(ctx context.Context, exec c.Execution, state c.ObservedState, eval containmentEvaluator) (c.Intent, error) {
-	return db.containmentIntent(ctx, exec, nil, state, eval)
+	return db.containmentIntent(ctx, exec, nil, state, nil, eval)
 }
 
-func (db *DB) RedeemContainment(ctx context.Context, intent c.Intent, state c.ObservedState) (c.Intent, error) {
-	return db.redeemContainment(ctx, intent, state, reach.EvaluateContainment)
+// RedeemContainment runs only on the isolated verifier connection. The
+// executor can issue invitations but cannot commit endpoint admissions.
+func (db *DB) RedeemContainment(ctx context.Context, intent c.Intent, state c.ObservedState, signature []byte) (c.Intent, error) {
+	return db.redeemContainment(ctx, intent, state, signature, reach.EvaluateContainment)
 }
 
-func (db *DB) redeemContainment(ctx context.Context, intent c.Intent, state c.ObservedState, eval containmentEvaluator) (c.Intent, error) {
-	return db.containmentIntent(ctx, intent.Execution, &intent, state, eval)
+func (db *DB) redeemContainment(ctx context.Context, intent c.Intent, state c.ObservedState, signature []byte, eval containmentEvaluator) (c.Intent, error) {
+	if len(signature) != ed25519.SignatureSize || intent.EndpointNonce == ([32]byte{}) {
+		return c.Intent{}, reach.ErrContainmentDenied
+	}
+	return db.containmentIntent(ctx, intent.Execution, &intent, state, signature, eval)
+}
+
+// The tenant, job and registry are already locked. Hold the enrolled key
+// through the same commit that consumes the challenge and debits the budget.
+func (a *containmentAdmission) verifyEndpoint(invite c.Intent, local c.ObservedState, signature []byte) error {
+	var key []byte
+	var nonce [32]byte
+	var generation int64
+	var incarnation string
+	err := a.QueryRow(a.ctx, `SELECT verification_key,nonce,generation,incarnation
+		FROM containment_endpoint_facts($1)`, a.exec).Scan(&key, &nonce, &generation, &incarnation)
+	if err != nil {
+		return err
+	}
+	preview := a.grant.Preview.Input.Observed
+	if nonce != invite.EndpointNonce || generation != preview.Identity.Endpoint.EnrolmentGeneration ||
+		incarnation != a.exec.Incarnation || len(key) != ed25519.PublicKeySize {
+		return reach.ErrContainmentDenied
+	}
+	digest, err := c.EndpointProofDigest(invite, local)
+	if err != nil || !ed25519.Verify(key, digest[:], signature) {
+		return reach.ErrContainmentDenied
+	}
+	return nil
 }
 
 func containmentIntentDigests(preview c.Preview, digest [32]byte) ([32]byte, [32]byte) {
 	return c.IntentDigests(preview, digest)
 }
 
-func (db *DB) containmentIntent(ctx context.Context, exec c.Execution, invite *c.Intent, state c.ObservedState, eval containmentEvaluator) (c.Intent, error) {
+func (db *DB) containmentIntent(ctx context.Context, exec c.Execution, invite *c.Intent, state c.ObservedState, signature []byte, eval containmentEvaluator) (c.Intent, error) {
 	var out c.Intent
 	err := db.withContainmentLease(ctx, exec, func(a *containmentAdmission) error {
 		out = c.Intent{Execution: exec, Grant: a.grant, OperationID: exec.OperationID}
 		out.TargetDigest, out.EffectDigest = containmentIntentDigests(a.grant.Preview, a.policy.ExpectedDigest)
+		in := a.policy
 		if invite != nil {
 			out.AdmissionEpoch, out.SourceDeadline = invite.AdmissionEpoch, invite.SourceDeadline
+			out.EndpointNonce = invite.EndpointNonce
 			// SQL checks expiry against the recorded deadline. A caller's
 			// expired timestamp alone must not release a live invitation.
 			if a.grant.Preview.Definition.TargetKind == c.Directory || invite.AdmissionEpoch <= 0 ||
@@ -192,11 +223,15 @@ func (db *DB) containmentIntent(ctx context.Context, exec c.Execution, invite *c
 				// A malformed invitation cannot consume a valid lease.
 				return reach.ErrContainmentDenied
 			}
-		}
-		// Only the recorded observation supplies evidence and freshness.
-		// The caller must return that exact independently recorded snapshot.
-		in := a.policy
-		if !reflect.DeepEqual(state, in.Current) {
+			if err := a.verifyEndpoint(*invite, state, signature); err != nil {
+				return err
+			}
+			out.EndpointNonce = [32]byte{}
+			if state.ObservedAt.Location() != time.UTC || state.ObservedAt.After(in.Now) ||
+				in.Now.Sub(state.ObservedAt) >= 5*time.Minute || !c.EndpointFactsMatch(state, a.grant.Preview.Input.Observed) {
+				return a.refuse(true)
+			}
+		} else if !reflect.DeepEqual(state, in.Current) {
 			return a.refuse(true)
 		}
 		p := &reach.GoPolicy{Revision: a.rules.Revision}
@@ -206,8 +241,9 @@ func (db *DB) containmentIntent(ctx context.Context, exec c.Execution, invite *c
 		// The inner transaction lets a late policy refusal roll back all
 		// provisional effects while retaining its audit in the outer one.
 		err := pgx.BeginFunc(ctx, a.Tx, func(tx pgx.Tx) error {
+			// The endpoint cannot replace independent evidence or policy facts.
 			err := tx.QueryRow(ctx, `SELECT epoch,deadline FROM containment_admit($1,$2,$3,$4,$5)`,
-				exec, state, invite, out.TargetDigest, out.EffectDigest).Scan(&out.AdmissionEpoch, &out.SourceDeadline)
+				exec, in.Current, invite, out.TargetDigest, out.EffectDigest).Scan(&out.AdmissionEpoch, &out.SourceDeadline)
 			if errors.Is(err, pgx.ErrNoRows) {
 				a.denied = true // SQL already recorded the refusal.
 				return nil
@@ -224,7 +260,10 @@ func (db *DB) containmentIntent(ctx context.Context, exec c.Execution, invite *c
 			limit := d.MaxCompletion
 			if invite == nil && d.TargetKind != c.Directory {
 				limit = d.MaxAdmission
-				if out.SourceDeadline.After(a.grant.ExpiresAt) {
+				if err := tx.QueryRow(ctx, `SELECT projection#>'{Intent,EndpointNonce}' FROM containment_dispatch_facts($1)`, exec).Scan(&out.EndpointNonce); err != nil {
+					return err
+				}
+				if out.EndpointNonce == ([32]byte{}) || out.SourceDeadline.After(a.grant.ExpiresAt) {
 					return reach.ErrContainmentDenied
 				}
 			}

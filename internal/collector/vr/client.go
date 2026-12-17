@@ -16,13 +16,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/oguzhanf/fartex/internal/collector/vr/cliargs"
 )
 
 const (
@@ -245,16 +246,7 @@ func (c *Client) query(ctx context.Context, op, identity, text string, env map[s
 func (c *Client) queryWithin(ctx context.Context, limit time.Duration, op, identity, text string, env map[string]string, fn func(line []byte) error) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	args := []string{"--api_config", filepath.Join(c.KeyDir, identity+".yaml"), "query", "--format", "jsonl"}
-	names := make([]string, 0, len(env))
-	for name := range env {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		args = append(args, "--env", name+"="+env[name])
-	}
-	args = append(args, text)
+	args := cliargs.Query(c.KeyDir, identity, text, env)
 
 	reader, writer := io.Pipe()
 	type result struct {
@@ -412,6 +404,21 @@ func (c *Client) StartCollection(ctx context.Context, clientID string, p Profile
 	}
 	if len(p.Artifacts) == 0 {
 		return "", invalid("start collection", "no artifacts")
+	}
+	// Only the exact artifacts in the shipped read profiles can be scheduled.
+	// Spec is also keyed by artifact, so it cannot introduce a second set.
+	for _, name := range p.Artifacts {
+		switch name {
+		case "Generic.Collectors.File", "Linux.Sys.Pslist", "Linux.Network.Netstat", "Linux.Sys.Crontab",
+			"Windows.Triage.Targets", "Windows.System.Pslist", "Windows.Network.Netstat", "Windows.System.TaskScheduler":
+		default:
+			return "", invalid("start collection", "unknown read artifact")
+		}
+	}
+	for name := range p.Parameters {
+		if !slices.Contains(p.Artifacts, name) {
+			return "", invalid("start collection", "unrequested artifact parameters")
+		}
 	}
 	artifacts, err := json.Marshal(p.Artifacts)
 	if err != nil {

@@ -24,11 +24,11 @@ type Ledger interface {
 	LoadContainmentIntent(context.Context, c.Execution) (c.Intent, bool, error)
 }
 
-// EndpointGate delivers only an inert invitation. The enrolled endpoint must
-// authenticate, check its local state and call the one-use RedeemContainment
-// guard. Sending an invitation or echoing it back grants no write authority.
+// EndpointGate belongs to the authenticated endpoint exchange. The verifier
+// checks the enrolled signature over this invitation and local observation
+// before consuming the invitation. The worker never holds this capability.
 type EndpointGate interface {
-	Redeem(context.Context, c.Intent) (c.Intent, error)
+	RedeemContainment(context.Context, c.Intent, c.ObservedState, []byte) (c.Intent, error)
 }
 
 // Reconciler is the independent observation service boundary. Production
@@ -41,7 +41,6 @@ type Worker struct {
 	WorkerID   string
 	Ledger     Ledger
 	Inspector  Inspector
-	Endpoint   EndpointGate
 	Broker     broker.ContainmentOpener
 	Reconciler Reconciler
 }
@@ -89,6 +88,11 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 		return true, ErrDispatch
 	}
 	p := g.Preview
+	// Until the endpoint exchange is wired, there is no way for this worker
+	// to obtain a fresh local proof or coordinate the guard's single dispatch.
+	if p.Definition.TargetKind != c.Directory {
+		return true, ErrDispatch
+	}
 	state, err := w.Inspector.Current(ctx, p.Input.Proposal.Target, p.Definition.Ref)
 	if err != nil || ctx.Err() != nil {
 		return true, ErrDispatch
@@ -98,18 +102,6 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	i, err := w.Ledger.AdmitContainment(ctx, e, state)
 	if err != nil || i.Execution != e || !reflect.DeepEqual(i.Grant, g) || !matchesPreview(p, state) {
 		return true, ErrDispatch
-	}
-	if p.Definition.TargetKind != c.Directory {
-		if missing(w.Endpoint) || !w.current(ctx, i, false, state) {
-			return true, ErrDispatch
-		}
-		final, err := w.Endpoint.Redeem(ctx, i)
-		// Redemption replaces the invitation deadline with a completion
-		// deadline. Every other field must still describe this operation.
-		i.SourceDeadline = final.SourceDeadline
-		if err != nil || !reflect.DeepEqual(i, final) {
-			return true, ErrDispatch
-		}
 	}
 	return true, w.deliver(ctx, i, state)
 }
@@ -127,6 +119,9 @@ func (w *Worker) ResumeUndelivered(ctx context.Context, e c.Execution) error {
 		return ErrDispatch
 	}
 	p := f.Intent.Grant.Preview
+	if p.Definition.TargetKind != c.Directory {
+		return ErrDispatch
+	}
 	state, err := w.Inspector.Current(ctx, p.Input.Proposal.Target, p.Definition.Ref)
 	if err != nil || !matchesPreview(p, state) {
 		return ErrDispatch

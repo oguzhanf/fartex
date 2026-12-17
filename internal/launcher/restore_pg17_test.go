@@ -196,6 +196,8 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 		INSERT INTO containment_control(tenant_id,armed,generation,verification_key)
 			VALUES ('fixture',true,9,decode(repeat('00',32),'hex'));
 		INSERT INTO containment_admission_profiles(receipt) VALUES ('{}');
+		INSERT INTO containment_endpoints(tenant_id,target_id,generation,verification_key)
+			VALUES ('fixture','fixture-asset',1,sha256('synthetic endpoint'::bytea));
 		INSERT INTO containment_observers(tenant_id,observer_id,writer_id,verification_key,writer_key,executor_key,expires_at,incarnation)
 			VALUES ('fixture','fixture-observer','fixture-writer',sha256('observer'::bytea),
 				sha256('writer'::bytea),sha256('executor'::bytea),clock_timestamp()+interval '1 hour','fixture-destination-incarnation');
@@ -409,6 +411,11 @@ func TestRestorePG17(t *testing.T) {
 				WHERE tenant_id='fixture' AND observer_id='fixture-observer' AND incarnation=''
 				AND verification_key=sha256('observer'::bytea))::text`) != "true" {
 				t.Error("restore must preserve the observer record and invalidate imported trust")
+			}
+			if valuePG17(t, got, `SELECT EXISTS(SELECT FROM containment_endpoints
+				WHERE tenant_id='fixture' AND target_id='fixture-asset' AND incarnation=''
+				AND verification_key=sha256('synthetic endpoint'::bytea))::text`) != "true" {
+				t.Error("restore must retain endpoint history without restoring enrolment trust")
 			}
 			counts["case_events"] += 2
 			counts["audit_log"] += 3

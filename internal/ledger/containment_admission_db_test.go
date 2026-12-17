@@ -22,7 +22,9 @@ import (
 // ledger. A returned final permit is the only simulated dispatch boundary.
 type m6Admission struct {
 	*m6Fixture
-	executor *ledger.DB
+	executor    *ledger.DB
+	verifier    *ledger.DB
+	endpointKey ed25519.PrivateKey
 }
 
 func m6Login(t *testing.T, f *m6Fixture, role string) *ledger.DB {
@@ -47,7 +49,7 @@ func m6AdmissionNew(t *testing.T) *m6Admission {
 	mustExec(t, f.db, `INSERT INTO containment_stop_operators(operator_id,human_id,can_stop,can_rearm,owner_delegate,expires_at)
 		SELECT operator_id,human_id,true,true,operator_id=$1,expires_at FROM containment_members WHERE operator_id IN ($1,$2,$3)`,
 		f.admin.OperatorID, f.first.OperatorID, f.second.OperatorID)
-	return &m6Admission{f, m6Login(t, f, ledger.RoleExecutor)}
+	return &m6Admission{m6Fixture: f, executor: m6Login(t, f, ledger.RoleExecutor), verifier: m6Login(t, f, ledger.RoleContainmentVerifier)}
 }
 
 func (a *m6Admission) approve(t *testing.T) {
@@ -58,6 +60,9 @@ func (a *m6Admission) approve(t *testing.T) {
 func (a *m6Admission) approveWithParent(t *testing.T, parentEffect [32]byte) {
 	t.Helper()
 	a.register(t)
+	if a.state.Target.Kind != c.Directory && a.endpointKey == nil {
+		a.enroll(t)
+	}
 	if a.in.Definition.Direction == c.Recover {
 		owner := a.right
 		owner.Right, owner.OperatorID = "clear", a.second.OperatorID
@@ -148,7 +153,7 @@ func TestM6AdmissionStopFencesLateWork(t *testing.T) {
 		count(t, a.db, "SELECT count(*) FROM containment_stop_state WHERE active AND generation=2") != 1 {
 		t.Fatal("stop did not immediately cancel queued work and advance both generations")
 	}
-	late, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+	late, err := a.redeem(t.Context(), i, a.state)
 	m6Denied(t, late, err)
 	a.effects(t, 0)
 	if _, err = a.stop(a.first, 2, "propose_rearm", ""); err == nil {
@@ -178,7 +183,7 @@ func TestM6AdmissionStopFencesLateWork(t *testing.T) {
 	if _, err = a.stop(a.admin, 1, "stop", ""); err == nil {
 		t.Fatal("accepted stale control generation")
 	}
-	got, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+	got, err := a.redeem(t.Context(), i, a.state)
 	m6Denied(t, got, err)
 	got, err = ledger.FixtureAdmit(a.executor, t.Context(), x, a.state, ledger.FixtureFacts)
 	m6Denied(t, got, err)
@@ -235,15 +240,15 @@ func TestM6AdmissionRateAndBlastRadius(t *testing.T) {
 	} {
 		j := i
 		change(&j)
-		got, err := ledger.FixtureRedeem(a.executor, t.Context(), j, a.state, ledger.FixtureFacts)
+		got, err := a.redeem(t.Context(), j, a.state)
 		m6Denied(t, got, err)
 		a.effects(t, 0)
 	}
-	got, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+	got, err := a.redeem(t.Context(), i, a.state)
 	if err != nil || got.OperationID != x.OperationID {
 		t.Fatalf("redemption: %v", err)
 	}
-	got, err = ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+	got, err = a.redeem(t.Context(), i, a.state)
 	m6Denied(t, got, err)
 	a.effects(t, 1)
 }
@@ -263,7 +268,7 @@ func TestM6AdmissionRefusesChangedTarget(t *testing.T) {
 			var got c.Intent
 			var err error
 			if phase == "redeem" {
-				got, err = ledger.FixtureRedeem(a.executor, t.Context(), a.admit(t, x), replaced, ledger.FixtureFacts)
+				got, err = a.redeem(t.Context(), a.admit(t, x), replaced)
 			} else {
 				got, err = ledger.FixtureAdmit(a.executor, t.Context(), x, replaced, ledger.FixtureFacts)
 			}
@@ -325,7 +330,7 @@ func (a *m6Admission) target(t *testing.T, direct bool, direction c.Direction, o
 	receipt := c.QualificationReceipt{Definition: d.Ref, Profile: d.QualificationProfile, Digest: [32]byte{5}}
 	mustExec(t, f.db, `INSERT INTO containment_inventory(id,case_id,scope,observed,protection,receipt,observer)
 		VALUES($1,$2,$3,$4,$5,$6,'example-observer')`, f.reg.ReceiptID, f.caseID, f.scope, f.state, f.protection, receipt)
-	return &m6Admission{&f, a.executor}
+	return &m6Admission{m6Fixture: &f, executor: a.executor, verifier: a.verifier}
 }
 
 func TestM6AdmissionRollingLimits(t *testing.T) {
@@ -432,6 +437,7 @@ func (a *m6Admission) changeJobFact(t *testing.T, fact, right, status string) {
 		mustExec(t, a.db, "ALTER TABLE audit_log ADD CONSTRAINT fixture_no_new_audit CHECK(false) NOT VALID")
 	case "database":
 		a.executor.Close()
+		a.verifier.Close()
 	default:
 		operator := map[string]string{"request": a.requester.OperatorID, "approve": a.first.OperatorID, "clear": a.second.OperatorID}[right]
 		if count(t, a.db, "SELECT count(*) FROM containment_delegations WHERE operator_id=$1 AND permission=$2", operator, right) != 1 {
@@ -482,7 +488,7 @@ func TestM6AdmissionFinalAuthority(t *testing.T) {
 				if phase == "direct" {
 					got, err = ledger.FixtureAdmit(a.executor, t.Context(), x, a.state, ledger.FixtureFacts)
 				} else {
-					got, err = ledger.FixtureRedeem(a.executor, t.Context(), invitation, a.state, ledger.FixtureFacts)
+					got, err = a.redeem(t.Context(), invitation, a.state)
 				}
 				if fact == "current" {
 					if err != nil || got.OperationID != x.OperationID {
@@ -549,7 +555,7 @@ func TestM6AdmissionRoleBoundaries(t *testing.T) {
 	m6Denied(t, got, err) // even a registered synthetic profile has no production trust
 	x = a.claim(t)
 	i := a.admit(t, x)
-	got, err = a.executor.RedeemContainment(t.Context(), i, a.state)
+	got, err = a.verifier.RedeemContainment(t.Context(), i, a.state, endpointSignature(a.endpointKey, i, a.state))
 	m6Denied(t, got, err)
 	a.effects(t, 0)
 }
@@ -566,7 +572,7 @@ func TestM6AdmissionLeaseFailover(t *testing.T) {
 	got, err := ledger.FixtureAdmit(a.executor, t.Context(), old, a.state, ledger.FixtureFacts)
 	m6Denied(t, got, err)
 	i := a.admit(t, x)
-	got, err = ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+	got, err = a.redeem(t.Context(), i, a.state)
 	if err != nil || got.OperationID != old.OperationID {
 		t.Fatalf("replacement dispatch: %v", err)
 	}
@@ -599,7 +605,7 @@ func TestM6AdmissionLeaseAndRestore(t *testing.T) {
 			if phase != "claimed" {
 				i = a.admit(t, x)
 				if phase == "admitted" {
-					if _, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts); err != nil {
+					if _, err := a.redeem(t.Context(), i, a.state); err != nil {
 						t.Fatal(err)
 					}
 					want = 1
@@ -618,7 +624,7 @@ func TestM6AdmissionLeaseAndRestore(t *testing.T) {
 			got, err := ledger.FixtureAdmit(a.executor, t.Context(), x, a.state, ledger.FixtureFacts)
 			m6Denied(t, got, err)
 			if phase != "claimed" {
-				got, err = ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+				got, err = a.redeem(t.Context(), i, a.state)
 				m6Denied(t, got, err)
 			}
 			a.effects(t, want)
@@ -671,7 +677,7 @@ func TestM6AdmissionContendedTenant(t *testing.T) {
 	for range cap(redeemed) {
 		go func() {
 			<-start
-			got, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+			got, err := a.redeem(t.Context(), i, a.state)
 			if err != nil && !reflect.DeepEqual(got, c.Intent{}) {
 				t.Error("failed redemption returned authority")
 			}
@@ -754,7 +760,7 @@ func TestM6AdmissionDisableRace(t *testing.T) {
 				if direct {
 					got, err = ledger.FixtureAdmit(a.executor, ctx, x, a.state, ledger.FixtureFacts)
 				} else {
-					got, err = ledger.FixtureRedeem(a.executor, ctx, i, a.state, ledger.FixtureFacts)
+					got, err = a.redeem(ctx, i, a.state)
 				}
 				if err == nil && got.OperationID == x.OperationID {
 					dispatched = 1
@@ -777,7 +783,7 @@ func TestM6AdmissionDisableRace(t *testing.T) {
 			}
 			a.effects(t, dispatched)
 			if !direct {
-				got, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+				got, err := a.redeem(t.Context(), i, a.state)
 				m6Denied(t, got, err)
 				a.effects(t, dispatched)
 			}

@@ -1,0 +1,22 @@
+name: Fartex.Windows.EndpointContainment
+description: |
+  Fixture only. Requires a pre-provisioned signed guard. The invitation
+  identifies pending work and grants no authority to change the endpoint.
+type: CLIENT
+required_permissions:
+  - EXECVE
+parameters:
+  - name: Invitation
+    type: string
+sources:
+  - query: |
+      SELECT * FROM foreach(
+        row={
+          SELECT Invitation AS Token FROM info()
+          WHERE OS = 'windows' AND Invitation =~ '(?-i)^[0-9a-f]{64}$'
+        },
+        query={
+          SELECT ReturnCode FROM execve(argv=[
+            'C:\\Program Files\\Fartex\\fartex-endpoint-guard.exe',
+            '--invitation', Token])
+        })

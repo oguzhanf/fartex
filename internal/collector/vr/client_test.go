@@ -110,7 +110,7 @@ func TestNoValueReachesQueryText(t *testing.T) {
 		c := newTestClient(runner)
 		ctx := context.Background()
 		profile := Profile{
-			Artifacts:  []string{"Generic.Collectors.File", bad},
+			Artifacts:  []string{"Generic.Collectors.File"},
 			Parameters: map[string]map[string]string{"Generic.Collectors.File": {"Root": bad, bad: bad}},
 		}
 		_, _ = c.ListClients(ctx)
@@ -197,7 +197,7 @@ func TestEachMethodUsesItsIdentity(t *testing.T) {
 	}
 	_ = c.Ping(ctx)
 	_, _ = c.ListClients(ctx)
-	_, _ = c.StartCollection(ctx, goodClient, Profile{Artifacts: []string{"A"}}, Limits{})
+	_, _ = c.StartCollection(ctx, goodClient, Profile{Artifacts: []string{"Linux.Sys.Pslist"}}, Limits{})
 	_, _ = c.FlowStatus(ctx, goodClient, goodFlow)
 	_ = c.CancelFlow(ctx, goodClient, goodFlow)
 	_, _ = c.ListUploads(ctx, goodClient, goodFlow, 10, 10)

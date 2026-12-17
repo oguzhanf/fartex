@@ -9,8 +9,8 @@ import (
 )
 
 // The signed grant is independently verified with the current tenant key
-// before handing out an invitation, opening a broker handle and using it.
-func (w *Worker) current(ctx context.Context, i c.Intent, final bool, state c.ObservedState) bool {
+// before opening a broker handle and using it.
+func (w *Worker) current(ctx context.Context, i c.Intent, state c.ObservedState) bool {
 	if ctx.Err() != nil || i.Execution.WorkerID != w.WorkerID {
 		return false
 	}
@@ -19,12 +19,12 @@ func (w *Worker) current(ctx context.Context, i c.Intent, final bool, state c.Ob
 	// provisional policy freshness window using post-inspection DB UTC.
 	return err == nil && reflect.DeepEqual(state, f.Current) &&
 		!state.ObservedAt.After(f.Now) && f.Now.Sub(state.ObservedAt) < 5*time.Minute &&
-		ctx.Err() == nil && !f.Started && final == !f.AdmittedAt.IsZero() &&
+		ctx.Err() == nil && !f.Started && !f.AdmittedAt.IsZero() &&
 		c.ValidateDispatchFacts(i.Execution, f) == nil && reflect.DeepEqual(f.Intent, i)
 }
 
 func (w *Worker) deliver(ctx context.Context, i c.Intent, state c.ObservedState) error {
-	if !w.current(ctx, i, true, state) {
+	if !w.current(ctx, i, state) {
 		return ErrDispatch
 	}
 	called, err := w.dispatch(ctx, i, state)
@@ -50,7 +50,7 @@ func (w *Worker) dispatch(ctx context.Context, i c.Intent, state c.ObservedState
 			result = ErrDispatch
 		}
 	}()
-	if err != nil || !w.current(ctx, i, true, state) {
+	if err != nil || !w.current(ctx, i, state) {
 		return false, ErrDispatch
 	}
 	receipt, err := h.Dispatch(ctx, i)

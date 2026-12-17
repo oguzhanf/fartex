@@ -222,6 +222,7 @@ var matrix = map[string]decision{
 	"containment_dispatch_receipts": {},
 	"containment_release_proofs":    {},
 	"containment_release_proposals": {},
+	"containment_endpoints":         {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
@@ -294,6 +295,7 @@ func TestRolesHaveExactlyTheDecidedPrivileges(t *testing.T) {
 		ledger.RoleExecutor:            func(decision) spec { return none },
 		ledger.RoleContainmentObserver: func(decision) spec { return none },
 		ledger.RoleContainmentBroker:   func(decision) spec { return none },
+		ledger.RoleContainmentVerifier: func(decision) spec { return none },
 		"fartex_gateway":               func(decision) spec { return none },
 		ledger.RoleScopedWorker:        func(decision) spec { return none },
 		ledger.RoleBriefs:              func(decision) spec { return none },

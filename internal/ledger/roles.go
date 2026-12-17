@@ -39,6 +39,7 @@ const (
 	RoleExecutor            = "fartex_executor"
 	RoleContainmentObserver = "fartex_containment_observer"
 	RoleContainmentBroker   = "fartex_containment_broker"
+	RoleContainmentVerifier = "fartex_containment_verifier"
 )
 
 // ServiceRoles lists the roles of the services.
@@ -76,7 +77,7 @@ func ScramVerifier(password string, salt []byte, iterations int) string {
 // roles and empty or multi-line passwords are refused.
 func SetRolePasswords(ctx context.Context, pool *pgxpool.Pool, passwords map[string]string) error {
 	roles := slices.Concat(ServiceRoles, []string{RoleConnectors, RoleCustody, RoleNormalizer, RoleScanner,
-		RoleExecutor, RoleContainmentObserver, RoleContainmentBroker})
+		RoleExecutor, RoleContainmentObserver, RoleContainmentBroker, RoleContainmentVerifier})
 	for role, password := range passwords {
 		if !slices.Contains(roles, role) {
 			return fmt.Errorf("%q is not a Fartex service role", role)

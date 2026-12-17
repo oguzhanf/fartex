@@ -96,7 +96,7 @@ func TestM6AdmissionRequiresTrustedEvaluator(t *testing.T) {
 			var err error
 			if redeem {
 				i := a.admit(t, x)
-				got, err = ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, eval)
+				got, err = ledger.FixtureRedeem(a.verifier, t.Context(), i, a.state, endpointSignature(a.endpointKey, i, a.state), eval)
 			} else {
 				got, err = ledger.FixtureAdmit(a.executor, t.Context(), x, a.state, eval)
 			}

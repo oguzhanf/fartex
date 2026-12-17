@@ -21,7 +21,11 @@ func TestM6AdmissionStopWithIdleExecutor(t *testing.T) {
 			a := m6AdmissionNew(t)
 			a.approve(t)
 			ctx := t.Context()
-			tx, err := a.executor.Begin(ctx)
+			db := a.executor
+			if phase == "uncommitted" || phase == "immediate" {
+				db = a.verifier
+			}
+			tx, err := db.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +96,7 @@ func TestM6AdmissionStopWithIdleExecutor(t *testing.T) {
 			got, err := ledger.FixtureAdmit(a.executor, ctx, x, a.state, ledger.FixtureFacts)
 			m6Denied(t, got, err)
 			if phase == "redeem" {
-				got, err = ledger.FixtureRedeem(a.executor, ctx, i, a.state, ledger.FixtureFacts)
+				got, err = a.redeem(ctx, i, a.state)
 				m6Denied(t, got, err)
 			}
 			a.effects(t, 0)
@@ -118,7 +122,7 @@ func TestM6AdmissionStopAuditOutage(t *testing.T) {
 	i := a.admit(t, x)
 	a.preview(t)
 	mustExec(t, a.db, "ALTER TABLE audit_log ADD CONSTRAINT fixture_no_new_audit CHECK(false) NOT VALID")
-	got, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+	got, err := a.redeem(t.Context(), i, a.state)
 	m6Denied(t, got, err)
 	s, err := a.stop(a.admin, 1, c.Stop, "")
 	if err != nil || !s.Active || s.Generation != 2 {
@@ -130,7 +134,7 @@ func TestM6AdmissionStopAuditOutage(t *testing.T) {
 		t.Fatal("missing durable stop receipt or audit reconciliation marker")
 	}
 	mustExec(t, a.db, "ALTER TABLE audit_log DROP CONSTRAINT fixture_no_new_audit")
-	got, err = ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts)
+	got, err = a.redeem(t.Context(), i, a.state)
 	m6Denied(t, got, err)
 	a.effects(t, 0)
 }
@@ -250,7 +254,7 @@ func TestM6AdmissionDirectSQL(t *testing.T) {
 				return
 			}
 			var epoch int
-			err := a.executor.QueryRow(t.Context(), "SELECT epoch FROM containment_admit($1,$2,$3,$4,$5)",
+			err := a.verifier.QueryRow(t.Context(), "SELECT epoch FROM containment_admit($1,$2,$3,$4,$5)",
 				execution, observation, invitation, i.TargetDigest, i.EffectDigest).Scan(&epoch)
 			if !errors.Is(err, pgx.ErrNoRows) {
 				t.Fatalf("SQL accepted invalid admission or raised unexpectedly: epoch=%d err=%v", epoch, err)
@@ -314,7 +318,7 @@ func TestM6AdmissionCatalogueTiming(t *testing.T) {
 		AND object_id=$1 AND (detail->>'deadline')::timestamptz-at=$2*interval '1 microsecond'`, x.JobID, d.MaxAdmission.Microseconds()) != 1 {
 		t.Fatal("SQL invitation differs from signed catalogue")
 	}
-	if _, err := ledger.FixtureRedeem(a.executor, t.Context(), i, a.state, ledger.FixtureFacts); err != nil {
+	if _, err := a.redeem(t.Context(), i, a.state); err != nil {
 		t.Fatal(err)
 	}
 	if count(t, a.db, "SELECT count(*) FROM containment_admissions WHERE deadline-admitted_at=$1*interval '1 microsecond'", d.MaxCompletion.Microseconds()) != 1 {

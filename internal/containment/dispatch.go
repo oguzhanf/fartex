@@ -86,11 +86,11 @@ func ValidateDispatchFacts(e Execution, f DispatchFacts) error {
 		return errDispatch
 	}
 	if f.AdmittedAt.IsZero() {
-		if p.Definition.TargetKind == Directory || i.SourceDeadline.After(f.LeaseUntil) ||
+		if p.Definition.TargetKind == Directory || i.EndpointNonce == [32]byte{} || i.SourceDeadline.After(f.LeaseUntil) ||
 			i.SourceDeadline.After(i.Grant.ExpiresAt) || i.SourceDeadline.After(f.Now.Add(p.Definition.MaxAdmission)) {
 			return errDispatch
 		}
-	} else if !validStamp(f.AdmittedAt) || f.AdmittedAt.After(f.Now) || f.AdmittedAt.Before(p.Input.CreatedAt) ||
+	} else if i.EndpointNonce != [32]byte{} || !validStamp(f.AdmittedAt) || f.AdmittedAt.After(f.Now) || f.AdmittedAt.Before(p.Input.CreatedAt) ||
 		i.SourceDeadline.After(f.AdmittedAt.Add(p.Definition.MaxCompletion)) {
 		return errDispatch
 	}

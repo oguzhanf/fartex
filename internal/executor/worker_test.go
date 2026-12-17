@@ -100,7 +100,7 @@ func newDispatchFixture(t *testing.T, windows bool) *dispatchFixture {
 }
 
 func (f *dispatchFixture) worker() *Worker {
-	return &Worker{WorkerID: "executor", Ledger: f, Inspector: f, Broker: f, Endpoint: f,
+	return &Worker{WorkerID: "executor", Ledger: f, Inspector: f, Broker: f,
 		Reconciler: &ObservationService{Ledger: f, Observer: f}}
 }
 
@@ -189,6 +189,7 @@ func (f *dispatchFixture) AdmitContainment(_ context.Context, e c.Execution, _ c
 		f.final = i
 		f.final.AdmittedAt = f.now
 	} else {
+		i.EndpointNonce = [32]byte{1}
 		i.SourceDeadline = f.now.Add(p.Definition.MaxAdmission)
 	}
 	f.intent = i
@@ -211,21 +212,6 @@ func (f *dispatchFixture) LoadContainmentIntent(_ context.Context, e c.Execution
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.final, e == f.exec && f.final.OperationID != "", nil
-}
-
-func (f *dispatchFixture) Redeem(_ context.Context, i c.Intent) (c.Intent, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.cut == "stop before redemption" {
-		f.stopped = true
-	}
-	if !reflect.DeepEqual(i, f.intent) || f.stopped || f.final.OperationID != "" {
-		return c.Intent{}, errCut
-	}
-	i.SourceDeadline = f.now.Add(i.Grant.Preview.Definition.MaxCompletion)
-	f.intent, f.final = i, i
-	f.final.AdmittedAt = f.now
-	return i, nil
 }
 
 func (f *dispatchFixture) OpenContainment(_ context.Context, e c.Execution) (broker.ContainmentHandle, error) {
@@ -367,6 +353,36 @@ func (f *dispatchFixture) RecordContainmentObservation(_ context.Context, o c.Ob
 	return v, err
 }
 
+func TestM6EndpointWorkerCannotRedeemOrResume(t *testing.T) {
+	f := newDispatchFixture(t, true)
+	w := f.worker()
+	if claimed, err := w.RunOne(t.Context()); !claimed || !errors.Is(err, ErrDispatch) ||
+		f.inspections != 0 || f.intent.OperationID != "" || f.final.OperationID != "" ||
+		f.started || f.opens != 0 || f.deliveries != 0 || f.changes != 0 {
+		t.Fatal("worker redeemed or dispatched without a proof from the enrolled endpoint")
+	}
+
+	// Even a committed final admission cannot stand in for the live guard,
+	// its local reservation and last host check.
+	f = newDispatchFixture(t, true)
+	i, err := f.AdmitContainment(t.Context(), f.exec, f.grant.Preview.Input.Observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.EndpointNonce = [32]byte{}
+	i.SourceDeadline = f.now.Add(i.Grant.Preview.Definition.MaxCompletion)
+	f.intent, f.final = i, i
+	f.final.AdmittedAt = f.now
+	facts, err := f.ContainmentDispatchFacts(t.Context(), f.exec)
+	if err != nil || c.ValidateDispatchFacts(f.exec, facts) != nil {
+		t.Fatal("fixture must supply a valid final admission")
+	}
+	if err := f.worker().ResumeUndelivered(t.Context(), f.exec); !errors.Is(err, ErrDispatch) ||
+		f.started || f.opens != 0 || f.deliveries != 0 || f.changes != 0 {
+		t.Fatal("worker resumed endpoint dispatch outside the enrolled guard")
+	}
+}
+
 func TestM6DispatchInvalidDependenciesAndResume(t *testing.T) {
 	t.Run("empty optional refs", func(t *testing.T) {
 		f := newDispatchFixture(t, false)
@@ -394,9 +410,9 @@ func TestM6DispatchInvalidDependenciesAndResume(t *testing.T) {
 			}
 		})
 	}
-	for _, cut := range []string{"ledger", "inspector", "endpoint", "broker", "reconciler", "nil handle"} {
+	for _, cut := range []string{"ledger", "inspector", "broker", "reconciler", "nil handle"} {
 		t.Run(cut, func(t *testing.T) {
-			f := newDispatchFixture(t, true)
+			f := newDispatchFixture(t, false)
 			f.cut = cut
 			w := f.worker()
 			var missing *dispatchFixture
@@ -405,8 +421,6 @@ func TestM6DispatchInvalidDependenciesAndResume(t *testing.T) {
 				w.Ledger = missing
 			case "inspector":
 				w.Inspector = missing
-			case "endpoint":
-				w.Endpoint = missing
 			case "broker":
 				w.Broker = missing
 			case "reconciler":
@@ -552,9 +566,9 @@ func TestM6DispatchReconcilesWithoutSecondEffect(t *testing.T) {
 			}
 		})
 	}
-	for _, cut := range []string{"stop before redemption", "stop before delivery", "stop during dispatch", "foreign receipt", "foreign executor", "writer substitution", "shared key", "cross operation"} {
+	for _, cut := range []string{"stop before delivery", "stop during dispatch", "foreign receipt", "foreign executor", "writer substitution", "shared key", "cross operation"} {
 		t.Run(cut, func(t *testing.T) {
-			f := newDispatchFixture(t, true)
+			f := newDispatchFixture(t, false)
 			f.cut = cut
 			_, err := f.worker().RunOne(t.Context())
 			if cut == "stop during dispatch" {
@@ -665,7 +679,7 @@ func TestM6DispatchWithBroker(t *testing.T) {
 	}
 	for _, cut := range []string{"after intent", "lost begin", "after write", "receipt failure", "stop during dispatch"} {
 		t.Run(cut, func(t *testing.T) {
-			f := &composedFixture{dispatchFixture: newDispatchFixture(t, cut == "stop during dispatch")}
+			f := &composedFixture{dispatchFixture: newDispatchFixture(t, false)}
 			f.cut = cut
 			f.binding.WriterKey, f.writer = fixtureKey(t)
 			restart := func() *Worker {

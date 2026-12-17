@@ -291,7 +291,7 @@ func TestM6DispatchInvitationAndLease(t *testing.T) {
 	if _, ok, err := a.executor.LoadContainmentIntent(ctx, x); ok || err != nil || ledger.FixtureBeginDispatch(broker, ctx, i, dispatchBinding(i), ledger.FixtureFacts) == nil {
 		t.Fatal("invitation conferred authority")
 	}
-	final, err := ledger.FixtureRedeem(a.executor, ctx, i, a.state, ledger.FixtureFacts)
+	final, err := a.redeem(ctx, i, a.state)
 	if err != nil || ledger.FixtureBeginDispatch(broker, ctx, i, dispatchBinding(i), ledger.FixtureFacts) == nil {
 		t.Fatalf("invitation replay: %v", err)
 	}
@@ -544,6 +544,8 @@ func TestM6DispatchFunctionSettings(t *testing.T) {
 	for signature, definer := range map[string]bool{
 		"audit_append(timestamptz,text,text,text,text,jsonb)":                     true,
 		"containment_facts(jsonb)":                                                true,
+		"containment_endpoint_facts(jsonb)":                                       true,
+		"containment_endpoint_guard()":                                            false,
 		"containment_job_guard()":                                                 false,
 		"containment_locked_facts(jsonb,text)":                                    false,
 		"containment_locked_dispatch(jsonb)":                                      true,
