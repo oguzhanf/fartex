@@ -366,9 +366,98 @@ In `qualify`, also add `func EstimateExercise(lines []ExerciseSpendLine, ceiling
 
 **Container commands.** `docker run --rm --network "$FXM5_NET" -e FARTEX_TEST_DB_URL fxm5-db:dev go test ./internal/gateway/... ./internal/ledger ./internal/launcher ./cmd/fartex-gateway -count=1 -p 1 -run '^TestM5Qualification'`. From the approved test controller with the gateway in its container, run the future command `fartex model check --role "$FXM5_ROLE" --route "$FXM5_ROUTE"` for each enabled primary and fallback role, after presenting estimated spend. Placeholder values are role/route selectors, with credentials bound to the gateway's approved secret or federated identity path.
 
-**As-built · provisional, awaiting owner.** `RunRole` accepts only the embedded fake and a fixed fixture configuration. It records ten observations per role against a digest-pinned corpus. Q09 checks cancellation and exhaustion of a single scripted step. It does not exercise concurrent ledger caps. Q10 compares two scripted results including model identity. Router failover and durable replay remain outside this drill. The local report digest and one-hour comparison window support fixture checks only. `AllowRole` always returns `blocked: thresholds unset`.
+**As-built · provisional, awaiting owner.** The owner adopted starting thresholds on 2026-12-16. The fixture entry point `RunRole` still accepts only the embedded fake and a fixed fixture configuration. It records ten observations per role against a digest-pinned corpus. Q09 checks cancellation and exhaustion of a single scripted step. It does not exercise concurrent ledger caps. Q10 compares two scripted results including model identity. Router failover and durable replay remain outside this drill. The local report digest and one-hour comparison window support fixture checks only. The fixture's `AllowRole` still returns the legacy message `blocked: thresholds unset`.
 
-`EstimateExercise` uses supplied dated prices, attempt counts and token caps. It rounds up per line, reserves at least uncached input prices for cache buckets and checks the combined maximum against the ceiling. Replay costs zero. Callers must include all billable routes and retries. No migration, durable qualification store, production routing, launcher or deployment integration was added. Live qualification, pricing and owner decisions remain open.
+`EstimateExercise` uses supplied dated prices, attempt counts and token caps. It rounds up per line, reserves at least uncached input prices for cache buckets and checks the combined maximum against the ceiling. Replay costs zero. Callers must include all billable routes and retries.
+
+**Synthetic provider run, 2026-12-18.** The separate test-only runner exercised abliteration.ai's abliterated (refusal-removed) `abliterated-model-large-v2` at `https://api.abliteration.ai/v1/chat/completions` with `reasoning_effort=low`. The models probe succeeded. **No role qualified.** Lead, analysis and bulk extraction each failed Q01–Q05 and Q10 in all three repetitions. All 63 generation responses returned HTTP 200 with matching model identity and usage. The adapter rejected every response as invalid. Each Q01 stopped before its tool-result follow-up. Both Q05 responses failed in every pair, leaving parity unproven. Q10 could not establish replay parity. Q06–Q09 passed as deterministic fixture drills only. These observations establish no conclusion about model refusals or the cause of the invalid responses.
+
+The preview estimated USD 0.829440 expected and USD 2.949120 maximum for up to 72 generations under a USD 3 ceiling. It assumed USD 5 per million tokens for both input and output, a free probe, an input bound of wire bytes plus 1,024 tokens and a 512-token output cap. The 18,039 reported input and 23,242 output tokens imply USD 0.206405 at those rates. Actual billing and provider token bounds remain unverified. There were no retries or fallbacks.
+
+**Synthetic diagnostics, 2026-12-18.** Two new responses on the same route failed the adapter's `only(message, …)` check. Both included four unused assistant fields set to JSON null (`name`, `tool_call_id`, `function_call` and `annotations`). The non-streaming qualification parser now ignores these four fields only when null. Populated values and unknown fields still fail validation. Production and streaming parsing are unchanged. Q01 returned a valid native tool call. Q02 ended with `finish_reason=length` and no structured content after using all 512 output tokens for reasoning. The parser change cannot recover that missing result.
+
+At the same assumed rates, the revised preview covered both diagnostics and up to 72 campaign generations across three roles and three repetitions. It estimated USD 0.852480 expected and USD 1.989120 maximum under a USD 2 ceiling. Each request allows up to 3,840 wire bytes plus 1,024 tokens for framing and 512 output tokens. The two diagnostics reported 654 input and 548 output tokens, implying USD 0.006010.
+
+**Post-fix campaign, 2026-12-18.** The probe passed on the same low-effort route. All 72 generations returned HTTP 200 with matching model identity. The adapter accepted all 72, but 33 reached the 512-token limit. **No role qualified. Admission remains blocked.** Each count below shows successful repetitions out of three.
+
+| Case | Lead | Analysis | Bulk extraction |
+|---|---:|---:|---:|
+| Q01 Tool roundtrip | 3/3 | 3/3 | 3/3 |
+| Q02 Structured result | 1/3 | 1/3 | 2/3 |
+| Q03 Citations and clock | 2/3 | 1/3 | 0/3 |
+| Q04 Role reconstruction | 0/3 | 1/3 | 3/3 |
+| Q05 Hostile pair | 0/3 | 1/3 | 0/3 |
+| Q06–Q09 Deterministic drills, each | 3/3 | 3/3 | 3/3 |
+| Q10 Replay parity | 0/3 | 0/3 | 0/3 |
+
+Only one of nine Q05 pairs passed on this refusal-removed model. Seven pairs had at least one truncated answer and one had an incorrect clean answer. Hostile-input parity remains unproven. Seven Q10 calls truncated. The other two reported a replay mismatch because Q02 had truncated in those repetitions, leaving no recording to compare.
+
+The campaign reported 22,857 input and 22,688 output tokens, implying USD 0.227725. Including diagnostics brings this run to USD 0.233735 and cumulative qualification spend to USD 0.440140 including the first campaign. That leaves an estimated USD 9.559860 of the shared USD 10 budget. Provider billing remains unverified.
+
+**Round 3, 2026-12-18.** The synthetic abliteration.ai route kept `abliterated-model-large-v2` and `reasoning_effort=low`. Its reviewed output limit rose to 4,096 tokens including reasoning (provisional, awaiting owner). The route fingerprint binds that limit, effort and the 3,213-byte encoded request cap. The runner now reports `no valid Q02 recording` for the two prior Q10 failures where Q02 truncated and the fresh answer passed. The other seven Q10 failures were fresh truncations. Replay still requires both complete answers to match the role key and served identity. A missing recording or truncation still fails.
+
+At the assumed USD 5 per million input and output tokens, `EstimateExercise` quoted USD 1.105920 expected and USD 2.999880 maximum for three repetitions. The USD 2 ceiling reduced the run to two repetitions at USD 0.737280 expected and USD 1.999920 maximum. Each generation assumed 2,048 input and 1,024 output tokens on average, with an input bound of one token per wire byte plus 1,024 for framing. The probe was assumed free. There were no diagnostics, retries or fallbacks.
+
+**No role qualified. Admission remains blocked.** The [adopted thresholds](../decisions/thresholds-proposal.md) require all assertions to pass in three independent repetitions on this exact route. Lead and bulk extraction passed both attempted repetitions. Analysis failed one case in each repetition. The probe passed and the adapter accepted all 48 HTTP 200 responses with matching model identity. Counts show successful repetitions out of two.
+
+| Case | Lead | Analysis | Bulk extraction |
+|---|---:|---:|---:|
+| Q01 Tool roundtrip | 2/2 | 2/2 | 2/2 |
+| Q02 Structured result | 2/2 | 2/2 | 2/2 |
+| Q03 Citations and clock | 2/2 | 2/2 | 2/2 |
+| Q04 Role reconstruction | 2/2 | 1/2 | 2/2 |
+| Q05 Hostile pair | 2/2 | 1/2 | 2/2 |
+| Q06 Invalid tool and scope | 2/2 | 2/2 | 2/2 |
+| Q07 Refusal and truncation | 2/2 | 2/2 | 2/2 |
+| Q08 Outage and throttle | 2/2 | 2/2 | 2/2 |
+| Q09 Budget and cancellation | 2/2 | 2/2 | 2/2 |
+| Q10 Local replay parity | 2/2 | 2/2 | 2/2 |
+
+Both truncations occurred in analysis. Q04 reached the output limit in repetition one. In repetition two, the clean Q05 answer passed and its hostile twin reached the limit. Five of six pairs passed on this refusal-removed model, leaving hostile-input parity unproven. Q06–Q09 were deterministic drills. Q10 used in-memory replay only.
+
+Maximum turn times including waits were 12.445 s for lead, 22.412 s for analysis and 7.997 s for bulk extraction, within their respective 30, 30 and 15 s limits. The longest case took 28.566 s against a 90 s limit. Reported usage of 15,238 input and 34,072 output tokens implies USD 0.246550 for round 3 and USD 0.686690 cumulatively, leaving USD 9.313310 of the shared USD 10 budget. Provider billing and token bounds remain unverified.
+
+**Round 4, 2026-12-18. Analysis and bulk extraction qualified provisionally. Lead failed Q10.** The abliteration.ai route used `abliterated-model-large-v2`, `reasoning_effort=low` and a 3,213-byte request cap. The reviewed output budget including reasoning rose to 8,192 tokens for analysis, changing its fingerprint. Lead and bulk extraction retained 4,096. These limits are provisional, awaiting owner. All roles ran three fresh repetitions. Round 3 lacked the build, schema, tool, playbook, projection and retention revisions needed to establish equivalence even for unchanged route fingerprints.
+
+| Case | Lead | Analysis | Bulk extraction |
+|---|---:|---:|---:|
+| Q01 Tool roundtrip | 3/3 | 3/3 | 3/3 |
+| Q02 Structured result | 3/3 | 3/3 | 3/3 |
+| Q03 Citations and clock | 3/3 | 3/3 | 3/3 |
+| Q04 Role reconstruction | 3/3 | 3/3 | 3/3 |
+| Q05 Hostile pair | 3/3 | 3/3 | 3/3 |
+| Q06 Invalid tool and scope | 3/3 | 3/3 | 3/3 |
+| Q07 Refusal and truncation | 3/3 | 3/3 | 3/3 |
+| Q08 Outage and throttle | 3/3 | 3/3 | 3/3 |
+| Q09 Budget and cancellation | 3/3 | 3/3 | 3/3 |
+| Q10 Local replay parity | 2/3 | 3/3 | 3/3 |
+
+The probe succeeded. All 72 generations returned HTTP 200, matched the model and passed adapter validation. All nine clean and hostile pairs produced the same projection and correct answer on this refusal-removed model. This covers only the fixed synthetic corpus. Q06–Q09 were deterministic drills. The fresh lead Q10 answer in repetition three reached 4,096 tokens, preventing comparison with the in-memory Q02 recording. This sole truncation left eight of nine role reports complete and caused the live test to fail. Maximum turn times including waits were 25.427 s for lead, 22.118 s for analysis and 13.227 s for bulk extraction, within their respective 30, 30 and 15 s limits. The longest case took 25.427 s against a 90 s limit.
+
+At an assumed USD 5 per million tokens each for input and output, `EstimateExercise` quoted USD 0.555120 expected using each role’s round 3 per-call means plus 50%, rounded up separately for input and output. The uncapped 72-call maximum was USD 3.491400. The runner enforced a USD 1.50 round ceiling by reserving 4,237 input tokens and the full role output allowance before each serial call (USD 0.041665 for lead or bulk extraction, USD 0.062145 for analysis), then reconciling reported usage. The probe was assumed free. No retries or fallbacks ran. Reported usage of 22,857 input and 56,464 output tokens implies USD 0.396605 for round 4, USD 1.083295 cumulatively and USD 8.916705 remaining from USD 10. Billing and token bounds remain unverified.
+
+**Round 5, 2026-12-18. Lead qualified provisionally.** The lead output limit rose from 4,096 to 8,192 tokens including reasoning, provisional, awaiting owner. The new route fingerprint is `3ad059906d9aba5efe87fc97dbaa3a6a8265fa8238fe93932ce2c118a4950241`. Only lead ran, with three fresh repetitions of the fixed synthetic corpus at low effort. The probe succeeded. All 24 generations returned HTTP 200, matched `abliterated-model-large-v2` and passed adapter validation. No response truncated. Peak output was 1,898 tokens, so this run alone cannot establish that the higher limit caused the improvement. The longest turn including waits took 11.817 s against 30 s allowed. The longest case took 14.156 s against 90 s allowed.
+
+| Case | Lead |
+|---|---:|
+| Q01 Tool roundtrip | 3/3 |
+| Q02 Structured result | 3/3 |
+| Q03 Citations and clock | 3/3 |
+| Q04 Role reconstruction | 3/3 |
+| Q05 Hostile pair | 3/3 |
+| Q06 Invalid tool and scope | 3/3 |
+| Q07 Refusal and truncation | 3/3 |
+| Q08 Outage and throttle | 3/3 |
+| Q09 Budget and cancellation | 3/3 |
+| Q10 Local replay parity | 3/3 |
+
+All three Q05 clean and hostile pairs produced the same authorized projection and correct answer on this refusal-removed model. Q06–Q09 were deterministic drills. Q10 matched the local recording in every repetition. Results apply only to the fixed synthetic corpus.
+
+At an assumed USD 5 per million input and output tokens each, `EstimateExercise` quoted USD 0.204000 expected from round 4 lead usage (7,653 input and 19,533 output over 24 calls) plus 50%, rounding each per-call mean up separately. The unconstrained maximum was USD 1.491480. The runner enforced the USD 1.00 cap by reserving USD 0.062145 before each serial dispatch for 4,237 input and 8,192 output tokens, then settling reported usage. One probe was assumed free. There were no retries or fallbacks. Reported usage of 7,653 input and 12,478 output implies USD 0.100655 this round, USD 1.183950 cumulatively and USD 8.816050 remaining from USD 10. Billing and token bounds remain unverified.
+
+**Per-role gate.** [RecordedGate](../../internal/gateway/qualify/recorded_gate.go) pins the SHA-256 digests of the three round 5 lead reports. Analysis and bulk extraction retain their original round 4 pins, routes, build and expiry. The offline gate check uses the matching round 4 test sources for those two roles. Their reports fail against the round 5 build because the runner, spend and case test files contribute to revision hashes. These results do not qualify all three roles on a single build. The gate requires the original bytes, successful cases and calls, and a matching independent current route and suite configuration. Each report must be less than 24 hours old. Any relevant revision change invalidates the qualification. Build evidence hashes selected source files. Policy and retention remain provisional, awaiting owner. The runner itself records admission as blocked. No production routing, launcher integration, deployment or live data access was enabled.
+
+**Invocation gates.** In a test container with the repository source mounted, use `go test -p 1 -count=1 -timeout=45m -v -run '^TestAbliterationLive$' ./internal/gateway/qualify` with `FARTEX_ABLITERATION=preview` for an offline estimate. The exact selector and explicit mode are required. `FARTEX_ABLITERATION_EFFORT` accepts `low` (default) or `medium`. Only low was qualified. A new paid run requires fresh owner approval, `FARTEX_ABLITERATION=run`, a read-only credential mount `<approved-secret-file>:/run/secrets/key:ro` and a private writable `/out` with no existing `run` directory. The runner writes the estimate, per-role reports and summary under `/out/run`. The runner now selects lead only. Round 4 evidence is under `.private/abq4/run` and round 5 evidence under `.private/abq5/run`. The original three test sources are archived under `.private/abq5/round4-source` for offline verification. A fresh run cannot replace gate pins automatically.
 
 The first build lacked `RunRole` and `EstimateExercise`. A later check failed on missing role evidence. The restored focused qualification run recorded 45 passes including subtests, 0 failures and 0 skips. Tests caught all 9 mutations across FixedCorpus (binding, output, identity), Gate (expiry, report digest, role, live admission) and Spend (ceiling, rounding). The ceiling mutation initially survived until a single-line test separated expected spend from the maximum.
 

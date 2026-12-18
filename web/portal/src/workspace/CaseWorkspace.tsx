@@ -7,7 +7,10 @@ import { buildDocModel, isEntityKind, nodeId, type GraphView as ViewName, type W
 import { hostDetail, hostRelationshipId, RelationshipInspector, useRelationshipLabels, type RelationshipDetail } from "../graph/RelationshipTools";
 import { hostTurns } from "../graph/hostsMapLayout";
 import { buildHostOverview, defaultViewFor } from "../graph/hosts";
-import { projectModel, viewSlots } from "../graph/liveGraph";
+import { adaptProjection, projectModel, viewSlots } from "../graph/liveGraph";
+import { ReplayControls, ReplayEvents, ReplayInspector } from "../graph/ReplayControls";
+import { availableBounds, incidentBounds, loadReplay, replayVisibility, type WindowUTC } from "../graph/replay";
+import type { ReplayPage, ReplayQuery } from "../graphApi";
 import { groupDuplicates } from "../graph/relationshipFolding";
 import type { SlotMap } from "../graph/stableLayout";
 import { buildActivityModel } from "../graph/activityModel";
@@ -74,6 +77,7 @@ const TAB_WORDS: Record<PanelTab, string> = {
 
 /** How many selections keep what they brought in. */
 const REVEAL_KEEP = 4;
+const noFresh = new Set<string>();
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 const fileDrag = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
@@ -87,10 +91,53 @@ interface Props {
 }
 
 /** The case workspace: graph, lower panel, inspector. Everything is one set of objects with three views. */
-export default function CaseWorkspace({ caseId, operatorId, investigator, section, briefPage }: Props) {
-  const data = useCaseData(caseId, investigator);
+export default function CaseWorkspace(props: Props) {
+  const [generation, setGeneration] = useState(0);
+  const refresh = useRef<() => void>(() => {});
+  const up = useUploads(props.caseId, () => refresh.current());
+  const resume = useCallback(() => setGeneration(g => g + 1), []);
+  // Return through the normal authorized snapshot path. Keep pending uploads
+  // outside the binding so replacing it cannot lose their progress or controls.
+  return <WorkspaceBody key={JSON.stringify([props.caseId, props.operatorId, generation])} {...props}
+    up={up} refresh={refresh} restoreFocus={generation > 0} resume={resume} />;
+}
+
+function WorkspaceBody({ caseId, operatorId, investigator, section, briefPage, up, refresh, resume, restoreFocus }: Props & {
+  up: ReturnType<typeof useUploads>; refresh: { current: () => void }; resume: () => void; restoreFocus: boolean;
+}) {
+  const live = useCaseData(caseId, investigator);
+  useLayoutEffect(() => { refresh.current = live.refreshSoon; }, [live.refreshSoon, refresh]);
+  const [query, setQuery] = useState<ReplayQuery | null>(null);
+  const [result, setResult] = useState<{ query: ReplayQuery; page?: ReplayPage }>();
+  const [savedBounds, setBounds] = useState<{ knownAt: string; window: WindowUTC }>();
+  const [pinnedEpoch, setPinnedEpoch] = useState<number>();
+  const visibility = replayVisibility(pinnedEpoch, live.graphEpoch, live.graph?.version);
+  const replaying = visibility !== "live";
+  const page = visibility === "ready" && query && result?.query === query ? result.page : undefined;
+  const bounds = availableBounds(query, page, savedBounds);
+  const changeReplay = useCallback((next: ReplayQuery | null) => {
+    if (!next) return resume();
+    setPinnedEpoch(live.graphEpoch);
+    setQuery(next);
+  }, [resume, live.graphEpoch]);
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadReplay(caseId, query, signal).then(value => {
+      if (signal.aborted) return;
+      if (query.mode === "revision") setBounds({ knownAt: query.knownAt, window: incidentBounds(value) });
+      setResult({ query, page: value });
+    }).catch(() => {
+      if (!signal.aborted) setResult({ query });
+    });
+    return () => controller.abort();
+  }, [caseId, query]);
+  const historical = useMemo(() => page ? adaptProjection({
+    ...page.projection, edges: [...page.projection.edges, ...page.unknownTime],
+  }) : null, [page]);
+  const data = replaying ? { ...live, graph: historical } : live;
   const { prefs, update } = useLayout();
-  const up = useUploads(caseId, data.refreshSoon);
   const [sel, setSel] = useState<Selection | null>(null);
   const [inspOpen, setInspOpen] = useState(false);
   const [relationshipId, setRelationship] = useState<string | null>(null);
@@ -132,7 +179,11 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   // Reset before rendering descendants. Otherwise a replacement page in the
   // same commit could reserve slots or open an inspector for the old focus.
   const [graphEpoch, setGraphEpoch] = useState(data.graphEpoch);
-  if (graphEpoch !== data.graphEpoch) {
+  if (graphEpoch !== data.graphEpoch || (query && visibility === "withdrawn") || (replaying && section)) {
+    setQuery(null);
+    if (section) setPinnedEpoch(undefined);
+    setResult(undefined);
+    setBounds(undefined);
     setGraphEpoch(data.graphEpoch);
     setRelationship(null);
     setMaximised(false);
@@ -147,7 +198,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   }
   // The Hosts overview, and the view that the case opens on (see `defaultViewFor`). A choice of the person always wins.
   const overview = useMemo(() => (data.graph ? buildHostOverview(data.graph) : null), [data.graph]);
-  const hostSlots = useMemo(() => ({ turns: new Map<string, number>() }), [caseId, operatorId, graphEpoch]);
+  const hostSlots = useMemo(() => ({ turns: new Map<string, number>() }), [caseId, operatorId, graphEpoch, replaying]);
   const turns = useMemo(() => hostTurns(overview?.rows ?? [], hostSlots.turns), [overview, hostSlots]);
   useLayoutEffect(() => { hostSlots.turns = turns; }, [turns, hostSlots]);
   useEffect(() => {
@@ -167,12 +218,17 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     () => (view === "activity" && ix ? selectActivity(ix, { focus, severities: filters.severities, expanded: pages, reveal: revealed }) : null),
     [view, ix, focus, filters.severities, pages, revealed],
   );
+  const graphCase = useMemo<typeof kase>(() => {
+    if (!page || !kase) return kase;
+    const status = page.projection.caseStatus;
+    return status === "open" || status === "closed" || status === "contained" ? { ...kase, status } : null;
+  }, [page, kase]);
   const baseModel = useMemo(
     () =>
       view === "activity" && ix && activityView
-        ? buildActivityModel({ kase, doc: data.graph }, ix, activityView)
-        : buildDocModel({ kase, doc: data.graph, collections: collections ?? [], endpoints: endpoints?.items ?? [] }, { view, expanded }),
-    [kase, data.graph, collections, endpoints, view, expanded, ix, activityView],
+        ? buildActivityModel({ kase: graphCase, doc: data.graph }, ix, activityView)
+        : buildDocModel({ kase: graphCase, doc: data.graph, collections: replaying ? [] : collections ?? [], endpoints: replaying ? [] : endpoints?.items ?? [] }, { view, expanded }),
+    [graphCase, data.graph, collections, endpoints, view, expanded, ix, activityView, replaying],
   );
   const model = useMemo(() => data.graph ? projectModel(baseModel, data.graph) : baseModel, [baseModel, data.graph]);
   const { drawing, membersById } = useMemo(() => {
@@ -196,10 +252,10 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       target: name(original?.target ?? e.target), presentation: e.presentation, members: membersById.get(e.id) };
   }, [relationshipId, data.graph, workView, model, overview, drawing, membersById]);
   useEffect(() => {
-    if (!relationship) setRelationship(null);
-  }, [relationship]);
+    if (!relationship && (!query || page)) setRelationship(null);
+  }, [relationship, query, page]);
   const reservations = useMemo<Record<ViewName, SlotMap>>(
-    () => ({ trail: new Map(), activity: new Map() }), [caseId, operatorId, graphEpoch],
+    () => ({ trail: new Map(), activity: new Map() }), [caseId, operatorId, graphEpoch, replaying],
   );
   const slots = useMemo(() => viewSlots(model, reservations[view]), [model, reservations, view]);
   useLayoutEffect(() => {
@@ -282,11 +338,11 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
   const selectedNode = sel && sel.kind !== "run" ? nodeId(sel.kind, sel.id) : null;
   const entityGone = !!sel && isEntityKind(sel.kind) && !ix?.byId.has(selectedNode!);
   useEffect(() => {
-    if (entityGone) {
+    if (entityGone && (!query || page)) {
       setSel(null);
       setInspOpen(false);
     }
-  }, [entityGone]);
+  }, [entityGone, query, page]);
   const selectedId = selectedNode ? (model.byId.has(selectedNode) ? selectedNode : (model.foldedInto.get(selectedNode) ?? null)) : null;
 
   // A folded evidence item that is selected opens its group.
@@ -385,13 +441,15 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
 
   // --- actions -------------------------------------------------------------------
   const { loadEndpoints } = data;
+  const readOnly = useCallback(() => notify("Return to live to change this case."), []);
   const openPicker = useCallback(
     (endpointId?: string) => {
+      if (replaying) return readOnly();
       setConfirmId(null);
       loadEndpoints();
       setPicking({ endpointId });
     },
-    [loadEndpoints],
+    [loadEndpoints, replaying, readOnly],
   );
   const startCollection = async (endpointId: string, profileId: string): Promise<string | null> => {
     try {
@@ -421,7 +479,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     if (!section) setMaximised((v) => !v);
   });
   useCommand("collect", () => openPicker());
-  useCommand("upload", () => fileInput.current?.click());
+  useCommand("upload", () => replaying ? readOnly() : fileInput.current?.click());
   // The run that is open, when it is still active: the one that Cancel (x) and its confirm (y) act on.
   const openRunNow = (inv.detail && inv.detail.run.id === inv.openRunId ? inv.detail.run : null) ?? inv.runs?.find((r) => r.id === inv.openRunId) ?? null;
   const runSelected = sel?.kind === "run" ? (inv.runs?.find((r) => r.id === sel.id) ?? null) : null;
@@ -442,6 +500,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     setMaximised(false);
   }, [section, update]);
   const investigate = () => {
+    if (replaying) return readOnly();
     showInvestigator();
     if (!gate.ok) {
       notify(gate.reason ?? "The investigation cannot start now.");
@@ -459,7 +518,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     else if (sel) setSel(null);
   });
   useKeydown((e) => {
-    if (section === "briefs" || e.defaultPrevented || isModalOpen() || !forPage(e)) return;
+    if (replaying || section === "briefs" || e.defaultPrevented || isModalOpen() || !forPage(e)) return;
     if (e.key === "x" && sel?.kind === "collection" && inspOpen) {
       const c = collections?.find((x) => x.id === sel.id);
       if (c && canCancel(c.status)) {
@@ -496,7 +555,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      if (e.dataTransfer?.files?.length) up.addFiles(e.dataTransfer.files);
+      if (e.dataTransfer?.files?.length) replaying ? readOnly() : up.addFiles(e.dataTransfer.files);
     };
     window.addEventListener("dragover", over);
     window.addEventListener("dragenter", enter);
@@ -508,7 +567,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       window.removeEventListener("dragleave", leave);
       window.removeEventListener("drop", drop);
     };
-  }, [up.addFiles]);
+  }, [up.addFiles, replaying, readOnly]);
 
   // --- publish into the shell -------------------------------------------------------
   const attention = (collections ?? []).filter((c) => {
@@ -599,8 +658,8 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
         run: () => selectItem({ kind: "endpoint", id: e.id }, true),
       });
     }
-    shell.setPaletteItems("workspace", items);
-  }, [kase, evidence, endpoints, openPicker, selectItem, data.loadError]);
+    shell.setPaletteItems("workspace", replaying ? items.filter(item => item.id.startsWith("go-")) : items);
+  }, [kase, evidence, endpoints, openPicker, selectItem, data.loadError, replaying]);
 
   // --- tables ---------------------------------------------------------------------------
   const tableCtx = useMemo<TableContext>(
@@ -814,7 +873,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     openItem: (s) => selectItem(s, true),
     openRun: (id) => selectItem({ kind: "run", id }, true),
   };
-  const hostNotes = notesPerHost(inv.notes, findings ?? []);
+  const hostNotes = notesPerHost(replaying ? [] : inv.notes, replaying ? [] : findings ?? []);
   const relationshipControls = {
     ...relationshipLabels,
     selectedRelationshipId: relationship?.id,
@@ -823,6 +882,15 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
       setInspOpen(false);
     },
   };
+  function openEvidence(id: string) {
+    // A supporting evidence link need not be a node in the incident window.
+    // In that case keep the graph in place and show the projected citation.
+    if (page && !page.projection.nodes.some(n => n.id === nodeId("evidence", id))) {
+      setRelationship(null);
+      setSel({ kind: "evidence", id });
+      setInspOpen(true);
+    } else selectItem({ kind: "evidence", id }, true);
+  }
 
   if (data.loadError) {
     return (
@@ -847,7 +915,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     </div>
   ) : (
     <div className="ws-graph">
-      {decided === null && !data.listError && !data.graphError && (
+      {!replaying && decided === null && !data.listError && !data.graphError && (
         <div className="graph-note quiet" role="status">{data.graphNotice ?? "Loading the case..."}</div>
       )}
       {decided === "hosts" && overview && (
@@ -878,7 +946,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
           model={drawing}
           slots={slots}
           selectedId={selectedId}
-          fresh={fresh}
+          fresh={replaying ? noFresh : fresh}
           loading={!graphReady}
           onSelectNode={onSelectNode}
           onSeen={markSeen}
@@ -892,8 +960,8 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
           revealKey={revealKey}
           maximised={maximised}
           onToggleMaximise={() => setMaximised((v) => !v)}
-          onCollect={() => openPicker()}
-          onAddEvidence={() => fileInput.current?.click()}
+          onCollect={replaying ? undefined : () => openPicker()}
+          onAddEvidence={replaying ? undefined : () => fileInput.current?.click()}
         />
       </Suspense>
       )}
@@ -914,9 +982,15 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
     <InvestigatorContext.Provider value={investigatorValue}>
     <div className="workspace">
       <div className="ws-main" ref={mainRef}>
+        {replaying && !query ? <section className="replay replay-row">
+          <span role="alert">History unavailable or access changed. Return to live to refresh.</span>
+          <button className="btn small primary" onClick={resume}>Return to live</button>
+        </section> : !section && live.graph && <ReplayControls query={query} liveRevision={String(live.graph.version)}
+          onChange={changeReplay} page={page} bounds={bounds} restoreFocus={restoreFocus}
+          error={result?.query === query && !page} />}
         <div className="ws-canvas">
           {canvas}
-          <UploadTray uploads={up.uploads} canRetry={up.canRetry} onRetry={up.retry} onCancel={up.cancel} onDismiss={up.dismiss} />
+          <UploadTray uploads={up.uploads} canRetry={replaying ? () => false : up.canRetry} onRetry={up.retry} onCancel={up.cancel} onDismiss={up.dismiss} />
           {dragging && (
             <div className="drop-overlay" role="status">
               <div>
@@ -926,7 +1000,8 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
             </div>
           )}
         </div>
-        {!section && !maximised && (
+        {page && !maximised && <ReplayEvents page={page} onEvidence={openEvidence} />}
+        {!section && !maximised && !replaying && (
           <>
             {!prefs.panelCollapsed && <Resizer orientation="horizontal" label="Resize the lower panel" value={panelH} min={PANEL_MIN} max={Math.max(PANEL_MIN, (mainH || 600) - CANVAS_MIN)} onChange={(v) => update({ panelHeight: v })} />}
             <section className="ws-panel" aria-label="Lower panel" style={prefs.panelCollapsed ? undefined : { height: panelH }}>
@@ -970,7 +1045,9 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
         <>
           <Resizer orientation="vertical" label="Resize the inspector" value={prefs.inspectorWidth} min={INSPECTOR_MIN} max={INSPECTOR_MAX} onChange={(v) => update({ inspectorWidth: v })} />
           <div className="ws-insp" style={{ width: prefs.inspectorWidth }}>
-            {relationship ? <RelationshipInspector detail={relationship} onEvidence={id => selectItem({ kind: "evidence", id }, true)} onClose={() => setRelationship(null)} /> : sel && <Inspector
+            {relationship ? <RelationshipInspector detail={relationship} onEvidence={openEvidence} onClose={() => setRelationship(null)} />
+            : replaying ? <ReplayInspector node={data.graph?.nodes.find(n => n.id === selectedNode)} page={page}
+              evidenceId={sel?.kind === "evidence" ? sel.id : undefined} onClose={() => setInspOpen(false)} /> : sel && <Inspector
               selection={sel}
               data={data}
               guided={guided}
@@ -1001,11 +1078,11 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
         hidden
         aria-label="Choose files to add to the case"
         onChange={(e) => {
-          if (e.target.files) up.addFiles(e.target.files);
+          if (e.target.files && !replaying) up.addFiles(e.target.files);
           e.target.value = "";
         }}
       />
-      {picking && (
+      {!replaying && picking && (
         <EndpointPicker
           endpoints={endpoints}
           endpointsError={data.endpointsError}
@@ -1014,7 +1091,7 @@ export default function CaseWorkspace({ caseId, operatorId, investigator, sectio
           onClose={() => setPicking(null)}
         />
       )}
-      {kase && (
+      {kase && !replaying && (
         <Suspense fallback={null}>
           <ReachWorkspace caseId={caseId} operatorId={operatorId} caseOpen={kase.status !== "closed"} live={data.live}
             subscribeReach={data.subscribeReach} onEvidence={openReachEvidence} view={reachView} setView={setReachView} />

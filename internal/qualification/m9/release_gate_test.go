@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/release"
+	"github.com/oguzhanf/fartex/internal/release/releasetest"
 )
 
 func TestM9ReleaseGateRequiresEveryExitAndArtifact(t *testing.T) {
@@ -94,6 +95,10 @@ func TestM9ReleaseGateRequiresEveryExitAndArtifact(t *testing.T) {
 	other = c
 	other.Request.Arch = "arm64"
 	check(t, other, records, "invalid M8 signed inventory")
+	other = c
+	other.Request.Channel = "stable"
+	other.Request.Version = "1.0.0"
+	check(t, other, records, "invalid M8 signed inventory")
 	for _, name := range []string{"artifact", "signature", "SBOM unit", "provenance", "wrong root", "rebuild mismatch"} {
 		t.Run(name, func(t *testing.T) {
 			c, rows, _ := gateSample(t)
@@ -101,7 +106,7 @@ func TestM9ReleaseGateRequiresEveryExitAndArtifact(t *testing.T) {
 			file := "fartex-launcher-1.0.0-fixture-linux-amd64-kit"
 			switch name {
 			case "signature":
-				file = "SHA256SUMS.sig"
+				file = "SHA256SUMS.minisig"
 			case "SBOM unit":
 				file += ".sbom.json"
 			case "provenance":
@@ -146,7 +151,7 @@ func invalidGates(rows []Receipt) []string {
 }
 
 func ownerGaps() []string {
-	return []string{"blocked: thresholds unset", "blocked: release trust roots unset", "blocked: signing key unset", "blocked: platforms unset"}
+	return []string{"blocked: thresholds unset", "blocked: authenticated release pin missing", "blocked: owner-signed release evidence missing", "blocked: platforms unset"}
 }
 
 func TestM9ReleaseGateRealRepository(t *testing.T) {
@@ -190,7 +195,7 @@ func gateSample(t *testing.T) (Candidate, []Receipt, ed25519.PrivateKey) {
 		Source: gateHash([]byte("source")), Builder: gateHash([]byte("builder")), Commands: []string{"generate fixture"}, Toolchain: "go1.26.12",
 		Materials: []release.InventoryComponent{{Name: "github.com/parquet-go/parquet-go", Version: "v0.33.1", Digest: "h1:W6odBU4/XiW287/md5oOWxmxsESH66p07HA65rooj9c=", License: "Apache-2.0"}}}
 	c := Candidate{TagSource: meta.Source, ReceiptKey: pub, Rebuild: t.TempDir(), Request: release.VerifyRequest{
-		Candidate: t.TempDir(), Root: root, RootID: gateHash(root), Channel: meta.Channel, Version: meta.Version, OS: "linux", Arch: "amd64", Profile: "kit", HighWater: 1, Now: now}}
+		Candidate: t.TempDir(), Root: root, FixtureFingerprint: gateHash(root), Channel: meta.Channel, Version: meta.Version, OS: "linux", Arch: "amd64", Profile: "kit", HighWater: 1, Now: now}}
 	for _, dir := range []string{c.Request.Candidate, c.Rebuild} {
 		_, files := release.NewFixtureInventory([]string{"amd64"}, meta)
 		var lines []string
@@ -200,7 +205,7 @@ func gateSample(t *testing.T) (Candidate, []Receipt, ed25519.PrivateKey) {
 		slices.Sort(lines)
 		sums := []byte(strings.Join(lines, ""))
 		files["SHA256SUMS"] = sums
-		files["SHA256SUMS.sig"] = ed25519.Sign(signer, sums)
+		files["SHA256SUMS.minisig"] = releasetest.Sign(signer, sums, meta.Version, meta.Channel)
 		for name, b := range files {
 			if err := os.WriteFile(filepath.Join(dir, name), b, 0600); err != nil {
 				t.Fatal(err)

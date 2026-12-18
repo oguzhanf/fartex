@@ -30,6 +30,14 @@ function Get-HostState {
     }
 }
 $stateBefore = Get-HostState
+# Stand-in for transport tests only. installer-trust.sh uses real minisign.
+$originalPath = $env:PATH
+$env:PATH = "$work;$originalPath"
+$verifier = Join-Path $work 'minisign.cmd'
+# Read the comment from the selected release so a wrong URL cannot pass by
+# echoing the requested tag. The transport fixture uses -V -H -Q -m FILE -x SIG.
+$verifierCommand = '@type "%~7"'
+[IO.File]::WriteAllText($verifier, $verifierCommand)
 
 function Get-ProxyHitCount {
     try { [int]((& docker exec fxinst-srv sh -c 'cat /state/proxy-hits 2>/dev/null | wc -l') | Select-Object -First 1) } catch { -1 }
@@ -69,12 +77,36 @@ function Assert-NothingInstalled($Dir) {
 Test-Case 'happy path installs the verified launcher and leaves no temp folder' {
     $d = Get-NewDirPath
     $r = Invoke-Install $common -InstallDir $d
+    Assert-True ($r.Output -match '(?s)0\.1\.0.*1700000000.*Installed ') 'verified release details missing before installation'
     Assert-True ($r.Code -eq 0) "exit $($r.Code): $($r.Output)"
     $exe = Join-Path $d 'fartex.exe'
     Assert-True (Test-Path -LiteralPath $exe) 'fartex.exe missing'
     Assert-True ((Get-Sha $exe) -eq (Get-ServedSha 'good')) 'installed hash differs from SHA256SUMS'
     Assert-True (@(Get-ChildItem -LiteralPath $d -Force).Count -eq 1) 'extra files in install folder'
-    Assert-True ($r.Output -match 'placeholder') 'placeholder warning missing'
+}
+Test-Case 'the first download sees a private empty directory' {
+    # Intercept the first request in a temporary copy before it writes anything.
+    $original = $Script
+    $probe = @'
+        $security = Get-Acl -LiteralPath $temporaryDirectory
+        $rules = @($security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        if (-not $security.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+            $rules[0].IdentityReference -ne $sid -or $rules[0].AccessControlType -ne 'Allow' -or
+            $rules[0].FileSystemRights -ne 'FullControl' -or
+            @(Get-ChildItem -Force -LiteralPath $temporaryDirectory).Count -ne 0) { exit 91 }
+        exit 90
+'@
+    try {
+        $source = [IO.File]::ReadAllText($original)
+        $offset = $source.IndexOf('Save-ReleaseAsset -Uri ')
+        Assert-True ($offset -gt 0) 'first download not found'
+        $Script = Join-Path $work 'acl-probe.ps1'
+        [IO.File]::WriteAllText($Script, $source.Insert($offset, $probe + "`r`n"))
+        $r = Invoke-Install $common -InstallDir (Get-NewDirPath)
+        Assert-True ($r.Code -eq 90) "first download ACL check failed with exit $($r.Code)"
+    }
+    finally { $Script = $original }
 }
 Test-Case 'pinned version installs that release' {
     $d = Get-NewDirPath
@@ -123,50 +155,27 @@ Test-Case 'uppercase hex, star and CRLF manifests are accepted' {
         Assert-True ($r.Code -eq 0) "scenario ${s}: exit $($r.Code): $($r.Output)"
     }
 }
-Test-Case '-RequireSignature with the placeholder key gives exit 4' {
-    $d = Get-NewDirPath; $r = Invoke-Install ($common + '-RequireSignature') -InstallDir $d
-    Assert-True ($r.Code -eq 4) "exit $($r.Code): $($r.Output)"
-    Assert-True ($r.Output -match 'signature verification is required') 'message missing'; Assert-NothingInstalled $d
-}
-Test-Case 'configured key without minisign requires explicit -AllowUnsigned' {
-    # Limit command discovery to the test directory so the host's tools cannot affect the result.
-    $fixture = (Get-Content -LiteralPath $Script -Raw).Replace('RWQ_REPLACE_WITH_PROJECT_PUBLIC_KEY', 'RWQtestkey0123456789')
-    $tools = Get-NewDirPath
-    [void][IO.Directory]::CreateDirectory($tools)
-    $Script = Join-Path $tools 'install-key.ps1'
-    [IO.File]::WriteAllText($Script, $fixture)
+Test-Case 'missing minisign stops even with -Yes' {
     $savedPath = $env:PATH
     try {
-        $env:PATH = $tools
+        $env:PATH = Get-NewDirPath
         $d = Get-NewDirPath
         $r = Invoke-Install ($common + '-Yes') -InstallDir $d
         Assert-True ($r.Code -eq 4) "-Yes exit $($r.Code)"
-        Assert-True ($r.Output -match 'Install minisign' -and $r.Output -match '-AllowUnsigned') 'missing recovery instructions'
+        Assert-True ($r.Output -match 'minisign -V' -and $r.Output.Contains($asset)) 'missing recovery instructions'
         Assert-NothingInstalled $d
-        $r = Invoke-Install $common -InstallDir $d
-        Assert-True ($r.Code -eq 4) "default exit $($r.Code)"
-        Assert-NothingInstalled $d
-        $r = Invoke-Install ($common + '-RequireSignature' + '-AllowUnsigned') -InstallDir $d
-        Assert-True ($r.Code -eq 4) "strict exit $($r.Code)"
-        Assert-NothingInstalled $d
-        $r = Invoke-Install ($common + '-AllowUnsigned') -Release tampered -InstallDir $d
-        Assert-True ($r.Code -eq 4) "tampered exit $($r.Code)"
-        Assert-NothingInstalled $d
-        $r = Invoke-Install ($common + '-AllowUnsigned') -InstallDir $d
-        Assert-True ($r.Code -eq 0) "override exit $($r.Code)"
-        Assert-True ($r.Output -match 'WARNING:.*signature.*checksum') 'missing checksum-only warning'
-        Assert-True ((Get-Sha (Join-Path $d 'fartex.exe')) -eq (Get-ServedSha 'good')) 'wrong launcher'
-
-        [IO.File]::WriteAllText((Join-Path $tools 'minisign.cmd'), '@exit /b 1')
+    }
+    finally { $env:PATH = $savedPath }
+}
+Test-Case 'failed verifier stops even with -Yes' {
+    try {
+        [IO.File]::WriteAllText($verifier, '@exit /b 1')
         $d = Get-NewDirPath
-        $r = Invoke-Install ($common + '-AllowUnsigned') -InstallDir $d
-        Assert-True ($r.Code -eq 4 -and $r.Output -match 'could not authenticate') 'failed signature was ignored'
+        $r = Invoke-Install ($common + '-Yes') -InstallDir $d
+        Assert-True ($r.Code -eq 4) "exit $($r.Code)"
         Assert-NothingInstalled $d
     }
-    finally {
-        $env:PATH = $savedPath
-        [IO.File]::Delete((Join-Path $tools 'minisign.cmd'))
-    }
+    finally { [IO.File]::WriteAllText($verifier, $verifierCommand) }
 }
 Test-Case 'non-https bases are refused with exit 3' {
     foreach ($b in 'http://example.com/r', 'http://127.0.0.1.evil.example/r', 'http://127.0.0.1@evil.example/r', 'ftp://127.0.0.1/r', 'foo') {
@@ -216,6 +225,7 @@ Write-Output '--- library tests'
 & $engine -NoProfile @(if ($ProcessBypass) { '-ExecutionPolicy'; 'Bypass' }) -File (Join-Path $PSScriptRoot 'lib.tests.ps1') @libArgs
 if ($LASTEXITCODE -ne 0) { $failed++ }
 
+$env:PATH = $originalPath
 Remove-Item -LiteralPath $work -Recurse -Force
 $stateAfter = Get-HostState
 foreach ($p in 'UserPath', 'RegPath', 'Policy', 'Programs', 'Temp') {

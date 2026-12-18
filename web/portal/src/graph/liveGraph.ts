@@ -1,6 +1,6 @@
 import type { GraphDoc } from "../api";
 import type { GraphProjection } from "../graphApi";
-import { activityRoutes } from "./activityRoutes";
+import { activityRoutes, spaceActivityArrows } from "./activityRoutes";
 import { presentAssertion } from "./assertionPresentation";
 import type { P, Size } from "./camera";
 import { alternatePaths, ARROW, crossesBox, fallbackPath, routeRelationship, sharesLane, type Branch, type Pair } from "./gutter";
@@ -222,5 +222,6 @@ export function routePairs(edges: Branch[], size: Size, occupied: LabelBox[], on
     pair.box = along(pair.path, w, MARKER_HEIGHT, size, occupied, others) ??
       along(pair.path, w, MARKER_HEIGHT, size, occupied, others, true) ?? pair.box;
   }
+  if (view === "activity") spaceActivityArrows(pairs);
   return pairs;
 }

@@ -199,10 +199,7 @@ func (l *Launcher) install(ctx context.Context, home string, opts installOptions
 		fmt.Fprintln(l.out, "This fartex program has no valid version, so it cannot install. Use a release build.")
 		return 1
 	}
-	if opts.bundle != "" && !l.info.HasDigests() && opts.sha256 == "" {
-		fmt.Fprintln(l.out, "This is a development build. Give the bundle's checksum with --sha256 HEX.")
-		return 1
-	}
+
 	inst, err := loadInstallation(home)
 	if err != nil {
 		return l.stateError()
@@ -808,7 +805,7 @@ func explainPull(text, name string) pullExplanation {
 		return pullExplanation{message: fmt.Sprintf("the image %s did not match its digest, so Fartex refused it", name)}
 	case has("timeout", "timed out", "deadline", "connection reset", "connection refused", "eof", "temporary failure", "no such host", "broken pipe", "unreachable", "500", "502", "503", "504", "handshake"):
 		return pullExplanation{transient: true, short: "The download was cut or the registry did not answer.",
-			message: fmt.Sprintf("Fartex could not download the image %s. The network or the registry did not answer after several tries. Check your internet connection, proxy and firewall. Without internet, use an offline bundle: fartex install --bundle FILE --sha256 HEX. Or install on another machine with fartex install --host user@server", name)}
+			message: fmt.Sprintf("Fartex could not download the image %s. The network or the registry did not answer after several tries. Check your internet connection, proxy and firewall. Without internet, use an offline bundle: fartex install --bundle FILE with signed release files. Or install on another machine with fartex install --host user@server", name)}
 	}
 	return pullExplanation{message: fmt.Sprintf("the image %s could not be downloaded: %s", name, firstLine(text))}
 }

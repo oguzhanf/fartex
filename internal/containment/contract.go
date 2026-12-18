@@ -143,9 +143,11 @@ type DecisionInput struct {
 type StopPhase string
 
 const (
-	Stop         StopPhase = "stop"
-	ProposeRearm StopPhase = "propose_rearm"
-	Rearm        StopPhase = "rearm"
+	Stop               StopPhase = "stop"
+	ProposeRearm       StopPhase = "propose_rearm"
+	Rearm              StopPhase = "rearm"
+	ProposeAuditRepair StopPhase = "propose_audit_repair"
+	AuditRepair        StopPhase = "audit_repair"
 )
 
 // Only the second operator supplies a ProposalID. Both operators must
@@ -157,7 +159,7 @@ type StopDecision struct {
 }
 
 // Active means the deployment-wide stop is engaged. Phase records the
-// accepted transition. Only ProposeRearm returns a proposal to review.
+// accepted transition. Both proposal phases return a proposal to review.
 type StopState struct {
 	Active     bool
 	Generation int64

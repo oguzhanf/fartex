@@ -129,7 +129,7 @@ func EvaluateRelease(c Candidate, receipts []Receipt) (ReleaseVerdict, error) {
 }
 
 func evaluateRelease(c Candidate, receipts []Receipt, gaps []string) (ReleaseVerdict, error) {
-	blockers := []string{"blocked: thresholds unset", "blocked: release trust roots unset", "blocked: signing key unset", "blocked: platforms unset"}
+	blockers := []string{"blocked: thresholds unset", "blocked: authenticated release pin missing", "blocked: owner-signed release evidence missing", "blocked: platforms unset"}
 	blockers = append(blockers, gaps...)
 	var source string
 	if c.Request.Candidate == "" {

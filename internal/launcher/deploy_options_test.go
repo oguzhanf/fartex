@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oguzhanf/fartex/internal/release"
+	"github.com/oguzhanf/fartex/internal/release/releasetest"
 )
 
 func deploymentFixture(t *testing.T) (*Launcher, DeploymentOptions, string) {
@@ -38,7 +39,7 @@ func deploymentFixture(t *testing.T) (*Launcher, DeploymentOptions, string) {
 	slices.Sort(lines)
 	sums := []byte(strings.Join(lines, ""))
 	files["SHA256SUMS"] = sums
-	files["SHA256SUMS.sig"] = ed25519.Sign(key, sums)
+	files["SHA256SUMS.minisig"] = releasetest.Sign(key, sums, inv.Version, inv.Channel)
 	dir := t.TempDir()
 	for name, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0600); err != nil {
@@ -50,7 +51,7 @@ func deploymentFixture(t *testing.T) (*Launcher, DeploymentOptions, string) {
 		t.Fatal(err)
 	}
 	now := time.Unix(1800000000, 0)
-	opts.Trust = release.VerifyRequest{Candidate: dir, Root: pub, RootID: digest(pub), Channel: inv.Channel, Version: inv.Version, OS: "linux", Arch: "amd64", Profile: "kit", HighWater: 4, Pin: release.ReleasePin{Digest: digest(sums), Expires: now.Add(time.Hour)}, Now: now}
+	opts.Trust = release.VerifyRequest{Candidate: dir, Root: pub, FixtureFingerprint: digest(pub), Channel: inv.Channel, Version: inv.Version, OS: "linux", Arch: "amd64", Profile: "kit", HighWater: 4, Pin: release.ReleasePin{Digest: digest(sums), Expires: now.Add(time.Hour)}, Now: now}
 	ready := EngineSurvey{Installed: true, Running: true, Compatible: true, Allowed: true, Compose: true, Architecture: "amd64", Memory: minimumMemory}
 	opts.Survey = DeploymentSurvey{Docker: ready, Podman: ready, Rootless: true, Disk: requiredDisk, Lock: "free", CanBind: func(string, int) bool { return true }, Reachable: func(context.Context, string) bool { return true }}
 	return &Launcher{goos: "linux", goarch: "amd64"}, opts, filepath.Join(dir, inv.Assets[6].Name)
@@ -90,6 +91,13 @@ func expectDeploymentFailure(t *testing.T, l *Launcher, o DeploymentOptions, cod
 	if !maps.Equal(before, snapshot()) {
 		t.Fatal("refusal changed home or release files")
 	}
+}
+
+func TestDeploymentFixtureCannotAuthorizeStable(t *testing.T) {
+	l, o, _ := deploymentFixture(t)
+	o.Trust.Channel = "stable"
+	o.Trust.Version = "1.2.3"
+	expectDeploymentFailure(t, l, o, "release")
 }
 
 func TestM8DeployPreflightAndPromptLimit(t *testing.T) {

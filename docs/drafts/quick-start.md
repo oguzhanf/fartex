@@ -6,6 +6,7 @@ release is published. The commands here work only after that release is publishe
 
 # Quick start (draft)
 
+Install [Minisign](https://jedisct1.github.io/minisign/) from a trusted source and make it available on PATH before running the bootstrap. Both scripts stop if verification cannot run. They pin the Fartex public key with ID `624DB6AA91A398FD`. Verify the bootstrap script independently before relying on that pin.
 
 ## Windows
 
@@ -80,37 +81,21 @@ The script uses `curl`, GNU Wget or BusyBox `wget`. If none is present it stops 
 
 ## Verify the download by hand
 
-The bootstrap checks the launcher against `SHA256SUMS` and expects `SHA256SUMS.minisig`. The project's minisign public key has yet to be published. Locally built unsigned releases require separate verification and manual launcher setup.
+From a single release, download `SHA256SUMS`, `SHA256SUMS.minisig` and your launcher. Choose `fartex-windows-amd64.exe`, `fartex-linux-amd64`, `fartex-linux-arm64`, `fartex-darwin-amd64` or `fartex-darwin-arm64`. Use a trusted machine with Minisign and confirm the full public key independently of those downloads.
 
-The download has `SHA256SUMS`, `SHA256SUMS.minisig`, and the launcher for your system, named `fartex-windows-amd64.exe`, `fartex-linux-amd64`, `fartex-linux-arm64`, `fartex-darwin-amd64` or `fartex-darwin-arm64`.
-
-```powershell
-$key = Read-Host 'Enter the trusted project minisign public key'
-minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -P $key
-if ($?) {
-    Get-FileHash -Algorithm SHA256 -LiteralPath .\fartex-windows-amd64.exe
-    Select-String -LiteralPath .\SHA256SUMS -SimpleMatch 'fartex-windows-amd64.exe'
-}
-```
+Run this command in the download directory in PowerShell or a POSIX shell.
 
 ```sh
-asset=fartex-linux-amd64
-printf '%s\n' 'Enter the trusted project minisign public key.'
-IFS= read -r key
-if minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -P "$key"; then
-  case "$(uname -s)" in
-    Darwin) shasum -a 256 "$asset" ;;
-    Linux) sha256sum "$asset" ;;
-  esac
-  grep -F "$asset" SHA256SUMS
-fi
+minisign -V -Q -m SHA256SUMS -x SHA256SUMS.minisig -P 'RWT9mKORqrZNYsOGjSOubXX4cBr2Rq9PZKy30YjZ4/Mxid4EiJYfMX+L'
 ```
 
-Continue only if the two SHA-256 values are the same. Set `asset` to your launcher file name in the shell block. Until the project publishes its minisign public key, the first command has no key to use, so the checksum is the only check.
+Stop unless the command succeeds and prints exactly `fartex <version> stable <unixSeconds> SHA256SUMS`, where the version matches the intended release without its leading `v` and the timestamp is a positive integer. A valid signature alone cannot establish which release is newest. Pin a known version to avoid accepting another signed stable release.
+
+Only after verification, compute the SHA-256 digest. On Windows use `Get-FileHash -Algorithm SHA256 -LiteralPath .\fartex-windows-amd64.exe`. On Linux use `sha256sum fartex-linux-amd64`. On macOS use `shasum -a 256 fartex-darwin-arm64`. Substitute the exact filename for your architecture. Require exactly one entry in the authenticated `SHA256SUMS` for that filename and compare all 64 hex digits before running the launcher.
 
 ## Offline install
 
-On a machine with no internet, copy the verified launcher and the offline bundle from a connected machine. Then run:
+Copy the verified launcher, original bundle, `SHA256SUMS` and `SHA256SUMS.minisig` from the same release on a connected machine. Keep the manifest and signature beside the bundle on the offline machine. Preserve the exact bundle filename. The launcher verifies the signature even with `--sha256` supplied. Run the following command.
 
 ```sh
 fartex install --bundle fartex-bundle-<version>-<arch>.tar --sha256 <hex from SHA256SUMS>
@@ -120,10 +105,10 @@ Replace `<version>` with the release version and `<arch>` with your architecture
 
 ## Remote install
 
-If this machine cannot run containers, install only the launcher here and deploy to a Linux host over SSH:
+To deploy over SSH, install the launcher locally. Download the Linux launcher for the server's architecture from the same release, together with `SHA256SUMS` and `SHA256SUMS.minisig`. Keep all three files in the current directory with their original names. For an amd64 server, run the following command. For arm64, use `fartex-linux-arm64` instead.
 
 ```sh
-fartex install --host user@server
+fartex install --host user@server --remote-launcher ./fartex-linux-amd64
 ```
 
 Then open the portal through an SSH tunnel:

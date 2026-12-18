@@ -269,6 +269,12 @@ Use follows the Linux amd64 dependency graphs for the ten shipped commands under
 | `golang.org/x/text` | `v0.41.0` | `BSD-3-Clause` | `LICENSE` | `911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad` | Shipped command dependencies for `fartex-agents`, `fartex-analysis`, `fartex-api`, `fartex-collector`, `fartex-connectors`, `fartex-detect` | clear | BSD notices and no endorsement without permission. | recorded from the module's own licence file, 2026-12-15; not an owner decision |
 | `google.golang.org/protobuf` | `v1.36.12` | `BSD-3-Clause` | `LICENSE` | `4835612df0098ca95f8e7d9e3bffcb02358d435dbb38057c844c99d7f725eb20` | Shipped command dependencies for `fartex-agents`, `fartex-analysis`, `fartex-api`, `fartex-collector`, `fartex-connectors`, `fartex-detect`, `fartex` | clear | BSD notices and no endorsement without permission. | recorded from the module's own licence file, 2026-12-15; not an owner decision |
 
+## Release verification
+
+| Module | Version | SPDX | File | SHA-256 | Use | Classification | Evidence and obligations | Status |
+|---|---|---|---|---|---|---|---|---|
+| `aead.dev/minisign` | `v0.4.0` | `MIT` | `LICENSE` | `d2e73e3423b8898d7d2fba4e55a2abb43969603fe32fdd468f197ff238969d28` | Launcher verification of SHA256SUMS | clear | Retain the [copyright and permission notice](../../third_party/go-licenses/aead.dev_minisign.LICENSE.txt) with distributed copies. | Recorded from the [module licence](https://pkg.go.dev/aead.dev/minisign@v0.4.0?tab=licenses) on 2026-12-17. |
+
 ## Product base images
 
 Each digest pins a multi-platform index. SPDX identifies the named upstream project's licence. Debian packages and other bundled software retain their own terms. The use column follows the Dockerfile stages and copies. Verify the final package inventory against the release SBOM. For shipped [glibc](https://raw.githubusercontent.com/bminor/glibc/release/2.36/master/LICENSES) and [GCC runtime libraries](https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-12/COPYING.RUNTIME), retain notices, check matching source availability and LGPL replacement rights, and verify which files and builds qualify for the GCC Runtime Library Exception.

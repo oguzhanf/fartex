@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -25,6 +26,9 @@ type containmentSessionKey struct{}
 // ErrContainmentConflict identifies transaction conflicts without disclosing
 // SQL diagnostics. No decision can be inferred from a failed transaction.
 var ErrContainmentConflict = errors.New("containment_conflict")
+
+// ErrContainmentUnavailable hides database and signer diagnostics from the API.
+var ErrContainmentUnavailable = errors.New("containment_unavailable")
 
 // ContainmentSigner must honor cancellation. A late signature is discarded.
 type ContainmentSigner func(context.Context, c.Grant) ([]byte, error)
@@ -86,7 +90,33 @@ func (x *containmentTx) clock() error {
 }
 
 func (x *containmentTx) log(action, id string) error {
-	return writeAudit(x.ctx, x.Tx, x.policy.Now, x.actor.OperatorID, "containment."+action, "containment_request", id, map[string]string{"case_id": x.caseID})
+	// containment_guard holds the case lock. Suppress repeated failed calls
+	// before they allocate an audit ID, journal entry or SSE invalidation.
+	// A real preview retirement always records its own revision and digest.
+	if action == "drift" {
+		var repeated bool
+		if err := x.QueryRow(x.ctx, `SELECT EXISTS(SELECT FROM containment_audit
+			WHERE event='drift' AND actor=$1 AND case_id=$2
+			AND source_at>=date_trunc('minute',$3::timestamptz))`,
+			x.actor.OperatorID, x.caseID, x.policy.Now).Scan(&repeated); err != nil || repeated {
+			return err
+		}
+	}
+	detail := map[string]string{"case_id": x.caseID, "session_id": x.session}
+	if action == "preview" || action == "proposed" || action == "adopted" {
+		var hash [32]byte
+		var err error
+		if action == "preview" {
+			hash, err = x.policy.Preview.Digest()
+		} else {
+			hash, err = c.ProposalDigest(x.input)
+		}
+		if err != nil {
+			return err
+		}
+		detail["digest"] = hex.EncodeToString(hash[:])
+	}
+	return writeAudit(x.ctx, x.Tx, x.policy.Now, x.actor.OperatorID, "containment."+action, "containment_request", id, detail)
 }
 
 // Read only the routing tuple before authorization. Load the full request
@@ -140,6 +170,28 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 		}
 		x.actor.ReauthenticatedAt = at.UTC()
 		x.until = x.until.UTC()
+		binding, scoped := ctx.Value(containmentBindingKey{}).(containmentBinding)
+		if scoped {
+			// Serialize case membership withdrawal with this write. The
+			// decision authority already holds the operator and case locks.
+			if _, err = tx.Exec(ctx, `SELECT 1 FROM reach_memberships m JOIN reach_targets t
+				USING(case_id,target_id,profile_id) WHERE m.case_id=$1 AND m.actor_id=$2 FOR SHARE OF m,t NOWAIT`, caseID, actor.OperatorID); err != nil {
+				return err
+			}
+			mode := "scope"
+			if capability == "admin" {
+				mode = "admin"
+			}
+			var scope *string
+			if err = tx.QueryRow(ctx, `SELECT coalesce(page->>'Scope','') FROM
+				(SELECT containment_read($1,$2,$3,$4,'','',1) page) p WHERE page IS NOT NULL`,
+				caseID, actor.OperatorID, token, mode).Scan(&scope); err != nil {
+				return err
+			}
+			if scope == nil || *scope != binding.Scope {
+				return reach.ErrContainmentDenied
+			}
+		}
 		if err = x.clock(); err != nil {
 			return err
 		}
@@ -161,6 +213,18 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 			if !reflect.DeepEqual(proposal, p.Proposal) {
 				return reach.ErrContainmentDenied
 			}
+			if expected := binding.Expected; expected != nil {
+				var digest [32]byte
+				if x.status == "proposed" {
+					digest, err = c.ProposalDigest(*p)
+				} else {
+					digest, err = x.policy.Preview.Digest()
+				}
+				if err != nil || expected.RequestID != request || expected.Revision != p.Revision || expected.Digest != digest {
+					refused = true
+					return x.log("drift", request)
+				}
+			}
 			if capability == "request" && p.RequesterID != "" && (p.RequesterID != actor.OperatorID || requesterSession != x.session) {
 				return reach.ErrContainmentDenied
 			}
@@ -169,16 +233,25 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 		// A savepoint also isolates a denial after a late signing callback.
 		err = pgx.BeginFunc(ctx, tx, func(inner pgx.Tx) error { x.Tx = inner; return fn(x) })
 		x.Tx = tx
+		var signing containmentSigningError
+		if scoped && errors.As(err, &signing) {
+			return err
+		}
 		if errors.Is(err, reach.ErrContainmentDenied) || errors.Is(err, pgx.ErrNoRows) {
 			refused = true
 			// The request lock predates the savepoint. A confirmed drift and
 			// its audit receipt commit together, even after issuance rolls back.
 			if x.retirePreview && x.status == "awaiting_approval" {
+				// Snapshot the superseded, locked preview before removing it.
+				if err := x.log("preview_retired", request); err != nil {
+					return err
+				}
 				if _, err := tx.Exec(ctx, `UPDATE containment_requests SET status='proposed',
 					revision=revision+1,preview=NULL,requester_revision=NULL,owner_revision=NULL,
 					stop_generation=NULL WHERE id=$1 AND case_id=$2`, request, caseID); err != nil {
 					return err
 				}
+				return nil
 			}
 			id := request
 			if id == "" {
@@ -195,20 +268,48 @@ func (db *DB) containmentTx(ctx context.Context, caseID string, actor c.Actor, c
 	if err == nil && !refused {
 		return nil
 	}
-	// The caller must never see SQL text, constraint names, or row details.
+	// A recovery may retry a busy parent even outside an HTTP call.
+	var sqlErr *pgconn.PgError
+	if proposal.Definition.Direction == c.Recover && errors.As(err, &sqlErr) && sqlErr.Code == "55P03" {
+		return ErrContainmentConflict
+	}
+	return containmentDecisionFailure(ctx, err)
+}
+
+// Keep the original internal decision contract. For API calls distinguish
+// operational failure from denied authority without exposing diagnostics.
+func containmentDecisionFailure(ctx context.Context, err error) error {
+	_, scoped := ctx.Value(containmentBindingKey{}).(containmentBinding)
+	var signerErr containmentSigningError
+	if errors.As(err, &signerErr) {
+		if scoped {
+			return ErrContainmentUnavailable
+		}
+		return signerErr.error
+	}
+	if scoped && ctx.Err() != nil {
+		return ErrContainmentUnavailable
+	}
 	var sqlErr *pgconn.PgError
 	if errors.As(err, &sqlErr) {
-		// Recovery may retry a busy parent. Ordinary apply decisions retain
-		// their denial on contention with an operator disable.
-		if sqlErr.Code == "40P01" || sqlErr.Code == "40001" ||
-			(sqlErr.Code == "55P03" && proposal.Definition.Direction == c.Recover) {
+		switch sqlErr.Code {
+		case "40P01", "40001":
 			return ErrContainmentConflict
+		case "55P03", "23505":
+			if scoped {
+				return ErrContainmentConflict
+			}
+		case "42501", "P0002", "P6001":
+			return reach.ErrContainmentDenied
+		default:
+			if scoped {
+				return ErrContainmentUnavailable
+			}
 		}
 		return reach.ErrContainmentDenied
 	}
-	var signerErr containmentSigningError
-	if errors.As(err, &signerErr) {
-		return signerErr.error
+	if scoped && err != nil && !errors.Is(err, reach.ErrContainmentDenied) && !errors.Is(err, pgx.ErrNoRows) {
+		return ErrContainmentUnavailable
 	}
 	return reach.ErrContainmentDenied
 }
@@ -341,6 +442,7 @@ func (db *DB) ProposeContainment(ctx context.Context, caseID string, actor c.Act
 		if tag.RowsAffected() != 1 {
 			return reach.ErrContainmentDenied
 		}
+		x.input = p
 		return x.log("proposed", id)
 	})
 	if err != nil {
@@ -367,6 +469,7 @@ func (db *DB) AdoptContainment(ctx context.Context, caseID string, actor c.Actor
 		p.RequesterID = actor.OperatorID
 		p.Revision++
 		v = c.View{State: "proposed", Preview: c.Preview{Input: p}}
+		x.input = p
 		return x.log("adopted", in.RequestID)
 	})
 	if err != nil {
@@ -629,6 +732,9 @@ func (db *DB) decideContainment(ctx context.Context, caseID string, actor c.Acto
 		var grant c.Grant
 		var rules c.PolicyRules
 		result = c.View{Preview: i.Preview, State: "refused"}
+		if x.status == "proposed" {
+			result.Preview.Input = p
+		}
 		switch in.Kind {
 		case c.Approve:
 			rules, err = reach.ParseContainmentRules(data.Policy())
@@ -726,10 +832,10 @@ func signContainment(ctx context.Context, sign ContainmentSigner, unsigned c.Gra
 	}()
 	select {
 	case <-ctx.Done():
-		return nil, reach.ErrContainmentDenied
+		return nil, containmentSigningError{reach.ErrContainmentDenied}
 	case r := <-done:
 		if ctx.Err() != nil {
-			return nil, reach.ErrContainmentDenied
+			return nil, containmentSigningError{reach.ErrContainmentDenied}
 		}
 		if r.err != nil {
 			return nil, containmentSigningError{r.err}

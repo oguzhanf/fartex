@@ -8,6 +8,7 @@ import { showText } from "../text";
 import { runCommand } from "../commands";
 
 interface Props {
+  children?: React.ReactNode;
   heading: string;
   caseInfo: CaseInfo | null;
   strip: StripInfo;
@@ -15,12 +16,12 @@ interface Props {
 }
 
 /** The 44 px bar above the canvas: where you are, and the actions for it. */
-export function ContextBar({ heading, caseInfo, strip, onPalette }: Props) {
+export function ContextBar({ heading, caseInfo, strip, onPalette, children }: Props) {
   const now = useNow();
   const inv = useShell().investigate;
   const open = caseInfo ? Math.max(0, (now.getTime() - Date.parse(caseInfo.createdAt)) / 1000) : 0;
   return (
-    <header className="context-bar">
+    <><header className="context-bar">
       {caseInfo ? (
         <div className="ctx-case">
           <RefChip text={caseInfo.ref} />
@@ -69,6 +70,6 @@ export function ContextBar({ heading, caseInfo, strip, onPalette }: Props) {
           </button>
         </>
       )}
-    </header>
+    </header>{children}</>
   );
 }

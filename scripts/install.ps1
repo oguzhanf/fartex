@@ -14,7 +14,6 @@ param(
     [string]$Proxy,
     [switch]$Yes,
     [switch]$RequireSignature,
-    [switch]$AllowUnsigned,
     [string]$ReleaseBase,
     [switch]$AddToPath,
     [switch]$NoPath,
@@ -24,9 +23,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# The project must replace this placeholder with its public minisign key.
-$publicKey = 'RWQ_REPLACE_WITH_PROJECT_PUBLIC_KEY'
+# Fartex release signing key 624DB6AA91A398FD.
+$publicKey = 'RWT9mKORqrZNYsOGjSOubXX4cBr2Rq9PZKy30YjZ4/Mxid4EiJYfMX+L'
 $asset = 'fartex-windows-amd64.exe'
+# Provisional, awaiting owner. Keep in sync with install.sh.
+$minimumVersion = '0.1.0'
+$manifestMaxBytes = 1048576
+$signatureMaxBytes = 4096
+$launcherMaxBytes = 134217728
 $temporaryDirectory = $null
 $stagedLauncher = $null
 $proxySettings = $null
@@ -55,7 +59,8 @@ function Get-ReleaseUri([string]$Address) {
     return $uri
 }
 
-function Save-ReleaseAsset([Uri]$Uri, [string]$Destination, [System.Net.IWebProxy]$DownloadProxy) {
+function Save-ReleaseAsset([Uri]$Uri, [string]$Destination, [System.Net.IWebProxy]$DownloadProxy, [long]$MaxBytes) {
+    if ($MaxBytes -le 0) { throw 'Missing download limit.' }
     for ($redirect = 0; $redirect -le 10; $redirect++) {
         $request = [System.Net.WebRequest]::CreateHttp($Uri)
         $request.AllowAutoRedirect = $false
@@ -67,8 +72,21 @@ function Save-ReleaseAsset([Uri]$Uri, [string]$Destination, [System.Net.IWebProx
             $response = $request.GetResponse()
             $status = [int]$response.StatusCode
             if ($status -eq 200) {
+                if ($response.ContentLength -gt $MaxBytes) { throw 'Download exceeds the size limit.' }
+                $inputStream = $response.GetResponseStream()
                 $output = [IO.File]::Open($Destination, [IO.FileMode]::CreateNew)
-                try { $response.GetResponseStream().CopyTo($output) }
+                try {
+                    $buffer = [byte[]]::new(65536)
+                    $remaining = $MaxBytes
+                    while ($true) {
+                        # Probe one byte beyond the limit even without Content-Length.
+                        $count = $inputStream.Read($buffer, 0, [Math]::Min([long]$buffer.Length, ($remaining + 1)))
+                        if ($count -eq 0) { break }
+                        if ($count -gt $remaining) { throw 'Download exceeds the size limit.' }
+                        $output.Write($buffer, 0, $count)
+                        $remaining -= $count
+                    }
+                }
                 finally { $output.Dispose() }
                 if ([IO.FileInfo]::new($Destination).Length -eq 0) { throw 'The download is empty.' }
                 return
@@ -92,29 +110,33 @@ function Save-ReleaseAsset([Uri]$Uri, [string]$Destination, [System.Net.IWebProx
 }
 
 # Returns the 64-digit hex checksum (any case) for one exact asset name, or $null.
-# The manifest line must be "<64 hex>  <asset>" (one or more spaces or tabs, optional *).
+# Accept the same three separators as install.sh, including the binary marker.
 # A path, a longer name, a duplicate line or trailing text gives $null.
-function Get-ExpectedChecksum([string]$ManifestPath, [string]$AssetName) {
+function Get-ExpectedChecksum([string]$Manifest, [string]$AssetName) {
     $escapedName = [Regex]::Escape($AssetName)
-    $entries = @(Get-Content -LiteralPath $ManifestPath | Where-Object { $_ -cmatch "(?:^|[ \t*])$escapedName[ \t]*$" })
-    if ($entries.Count -ne 1 -or $entries[0] -cnotmatch "^(?<hash>[0-9a-fA-F]{64})[ \t]+\*?$escapedName$") { return $null }
-    return $Matches['hash']
+    $digest = $null
+    foreach ($line in ($Manifest -split '\r?\n')) {
+        if ($line -cnotmatch "^\s*\S+\s+\*?$escapedName(?:\s|$)") { continue }
+        if ($digest -or $line -cnotmatch "\A(?<hash>[0-9a-fA-F]{64}) (?: |\*)?$escapedName\z") { return $null }
+        $digest = $Matches['hash']
+    }
+    return $digest
 }
 
 # Test hook: dot-sourcing (". .\install.ps1") loads only the functions above.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+if ($RequireSignature) { Write-Verbose 'Signature verification is always required.' }
 if ($Help) {
     Write-InstallMessage @'
 Usage: install.ps1 [-Version <tag>] [-Bundle <file>] [-NoRun] [-Proxy <url>]
-                   [-Yes] [-RequireSignature | -AllowUnsigned] [-ReleaseBase <url>]
+                   [-Yes] [-RequireSignature] [-ReleaseBase <url>]
                    [-AddToPath | -NoPath] [-Help | -?]
 The default release is latest. -Proxy overrides HTTPS_PROXY and -ReleaseBase
 overrides FARTEX_RELEASE_BASE. -Bundle is passed to fartex install. -Yes
 consents to prompts and adds the user PATH entry unless -NoPath is set.
-With a release key, install minisign to verify the signature. If minisign
-is missing, only -AllowUnsigned permits checksum-only installation.
--Yes never grants this permission. -RequireSignature always takes precedence.
+Install minisign from a trusted source first. Verification is mandatory.
+-RequireSignature is retained for compatibility.
 Environment: HTTPS_PROXY, FARTEX_RELEASE_BASE, FARTEX_INSTALL_DIR (absolute
 folder that replaces %LOCALAPPDATA%\Programs\fartex; for tests).
 '@
@@ -156,6 +178,18 @@ try {
         if ($baseUri.Query -or $baseUri.Fragment) { throw 'A release base must be a URL path.' }
         $releasePath = if ($Version -ceq 'latest') { 'latest/download' } else { 'download/' + [Uri]::EscapeDataString($Version) }
         $downloadRoot = $baseUri.AbsoluteUri.TrimEnd('/') + '/' + $releasePath
+        $minisign = Get-Command -Name minisign -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $minisign) {
+            Write-InstallMessage 'Install minisign from a trusted source and retry. For manual verification on another trusted machine, download these files together.'
+            Write-InstallMessage "$downloadRoot/SHA256SUMS"
+            Write-InstallMessage "$downloadRoot/SHA256SUMS.minisig"
+            Write-InstallMessage "$downloadRoot/$asset"
+            Write-InstallMessage "minisign -V -H -Q -m SHA256SUMS -x SHA256SUMS.minisig -P '$publicKey'"
+            Write-InstallMessage 'Require success and the trusted comment fartex <version> stable <unixSeconds> SHA256SUMS for the intended release.'
+            Write-InstallMessage "Then run Get-FileHash -Algorithm SHA256 -LiteralPath .\$asset and compare against the single exact $asset entry in SHA256SUMS."
+            Write-InstallMessage 'Stop if any check fails. No launcher has been installed.'
+            exit 4
+        }
         if (-not $PSBoundParameters.ContainsKey('Proxy')) { $Proxy = $env:HTTPS_PROXY }
         if ($Proxy) {
             $proxyUri = [UriBuilder]::new($Proxy)
@@ -174,7 +208,6 @@ try {
             [System.Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
         }
         $temporaryDirectory = Join-Path ([IO.Path]::GetTempPath()) ('fartex-' + [Guid]::NewGuid().ToString('N'))
-        [void][IO.Directory]::CreateDirectory($temporaryDirectory)
         $acl = [System.Security.AccessControl.DirectorySecurity]::new()
         $acl.SetAccessRuleProtection($true, $false)
         $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
@@ -184,56 +217,59 @@ try {
             $acl.AddAccessRule($rule)
         }
         finally { $identity.Dispose() }
-        Set-Acl -LiteralPath $temporaryDirectory -AclObject $acl
+        if ($PSVersionTable.PSVersion.Major -eq 5) {
+            [void][IO.Directory]::CreateDirectory($temporaryDirectory, $acl)
+        }
+        else {
+            $folder = [IO.DirectoryInfo]::new($temporaryDirectory)
+            [IO.FileSystemAclExtensions]::Create($folder, $acl)
+        }
         $downloadedLauncher = Join-Path $temporaryDirectory $asset
         $checksums = Join-Path $temporaryDirectory 'SHA256SUMS'
         $signature = Join-Path $temporaryDirectory 'SHA256SUMS.minisig'
-        Save-ReleaseAsset -Uri (Get-ReleaseUri "$downloadRoot/$asset") -Destination $downloadedLauncher -DownloadProxy $proxySettings
-        Save-ReleaseAsset -Uri (Get-ReleaseUri "$downloadRoot/SHA256SUMS") -Destination $checksums -DownloadProxy $proxySettings
-        Save-ReleaseAsset -Uri (Get-ReleaseUri "$downloadRoot/SHA256SUMS.minisig") -Destination $signature -DownloadProxy $proxySettings
-        $minisign = $null
-        $placeholderKey = $publicKey.StartsWith('RWQ_REPLACE_WITH_', [StringComparison]::Ordinal)
-        if (-not $placeholderKey) {
-            $minisign = Get-Command -Name minisign -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        }
+        Save-ReleaseAsset -Uri (Get-ReleaseUri "$downloadRoot/SHA256SUMS") -Destination $checksums -DownloadProxy $proxySettings -MaxBytes $manifestMaxBytes
+        Save-ReleaseAsset -Uri (Get-ReleaseUri "$downloadRoot/SHA256SUMS.minisig") -Destination $signature -DownloadProxy $proxySettings -MaxBytes $signatureMaxBytes
     }
     catch {
         Write-InstallMessage 'Could not download the release assets securely. Installation requires the launcher, checksum manifest and signature file. Check the release URL, connection or proxy and retry.'
-        Write-InstallMessage 'For offline use, obtain the Windows launcher, SHA256SUMS and its signature from the same release on a connected machine. Verify the manifest with the project key when available and match the launcher SHA256. Transfer the verified launcher and run fartex-windows-amd64.exe install --bundle <file> on the offline PC.'
+        Write-InstallMessage 'For offline use, obtain the Windows launcher, SHA256SUMS and its signature from the same release on a connected machine. Verify the manifest with the project key and check the signed release details, and match the launcher SHA256. Transfer the verified launcher and run fartex-windows-amd64.exe install --bundle <file> on the offline PC.'
         exit 3
     }
 
     try {
+        $verificationFailure = 'Minisign could not authenticate SHA256SUMS with the project signing key.'
+        $comment = @(& $minisign.Source -V -H -Q -m $checksums -x $signature -P $publicKey)
+        if ($LASTEXITCODE -ne 0 -or $comment.Count -ne 1) { throw $verificationFailure }
+        $verificationFailure = 'The signed release details did not match the requested stable release.'
+        if ($comment[0] -cnotmatch '\Afartex ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?) stable ([1-9][0-9]*) SHA256SUMS\z') {
+            throw $verificationFailure
+        }
+        $signedVersion = $Matches[1]
+        $seconds = 0L
+        if (-not [long]::TryParse($Matches[2], [ref]$seconds) -or
+            ($Version -cne 'latest' -and $Version -cne ('v' + $signedVersion))) { throw $verificationFailure }
+        if ($Version -ceq 'latest') {
+            $core = ($signedVersion -split '[-+]', 2)[0]
+            if ($core -match '(^|\.)0[0-9]' -or [version]$core -lt [version]$minimumVersion -or
+                ($core -ceq $minimumVersion -and $signedVersion.StartsWith("$core-"))) { throw $verificationFailure }
+        }
+        Write-InstallMessage "Verified Fartex $signedVersion signed at Unix timestamp $seconds"
         $verificationFailure = 'SHA256SUMS must contain exactly one valid entry for the Windows launcher.'
-        $expected = Get-ExpectedChecksum -ManifestPath $checksums -AssetName $asset
+        $manifest = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($checksums))
+        $expected = Get-ExpectedChecksum -Manifest $manifest -AssetName $asset
         if (-not $expected) { throw $verificationFailure }
+        try {
+            Save-ReleaseAsset -Uri (Get-ReleaseUri "$downloadRoot/$asset") -Destination $downloadedLauncher -DownloadProxy $proxySettings -MaxBytes $launcherMaxBytes
+        }
+        catch {
+            Write-InstallMessage 'Could not download the launcher securely. Check the connection and retry.'
+            exit 3
+        }
         $verificationFailure = 'The launcher SHA256 could not be matched to SHA256SUMS.'
         if ((Get-FileHash -LiteralPath $downloadedLauncher -Algorithm SHA256).Hash -ne $expected) { throw $verificationFailure }
-        if ($placeholderKey) {
-            Write-InstallMessage 'WARNING: The project minisign public key is a placeholder. The launcher SHA256 was checked against the unsigned manifest.'
-            $verificationFailure = 'The project signing key is unavailable and signature verification is required.'
-            if ($RequireSignature) { throw $verificationFailure }
-        }
-        elseif ($minisign) {
-            $verificationFailure = 'Minisign could not authenticate SHA256SUMS with the project signing key.'
-            & $minisign.Source -Vm $checksums -x $signature -P $publicKey
-            if ($LASTEXITCODE -ne 0) { throw $verificationFailure }
-        }
-        else {
-            Write-InstallMessage 'Minisign is unavailable. The launcher SHA256 matches the downloaded manifest, which still needs signature verification.'
-            Write-InstallMessage "Download SHA256SUMS and SHA256SUMS.minisig from the same release into one directory and run: minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -P $publicKey"
-            Write-InstallMessage 'Install minisign and rerun with -RequireSignature to verify the manifest in the bootstrap.'
-            $verificationFailure = 'Minisign is unavailable and signature verification is required.'
-            if ($RequireSignature) { throw $verificationFailure }
-            if (-not $AllowUnsigned) {
-                Write-InstallMessage 'Install minisign and retry, or explicitly use -AllowUnsigned for checksum verification only.'
-                exit 4
-            }
-            Write-InstallMessage 'WARNING: minisign is unavailable. Skipping signature verification. Only the checksum was checked.'
-        }
     }
     catch {
-        Write-InstallMessage "$verificationFailure Installation needs verified release assets. Obtain fresh assets from the official release and retry with the project signing key and minisign if required."
+        Write-InstallMessage "$verificationFailure Installation needs verified release assets. Obtain fresh assets from the official release and retry with the project signing key and minisign."
         exit 4
     }
 

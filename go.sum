@@ -1,3 +1,5 @@
+aead.dev/minisign v0.4.0 h1:MVakwq8IVnEDCSBNNyRBD/prP8aXL8zGe/OlNVkVoyM=
+aead.dev/minisign v0.4.0/go.mod h1:Zv4NCjWb8KOUMZA+if+kQbNaaZUXiMZrbx3/j2L4msc=
 cloud.google.com/go/auth v0.7.2 h1:uiha352VrCDMXg+yoBtaD0tUF4Kv9vrtrWPYXwutnDE=
 cloud.google.com/go/auth v0.7.2/go.mod h1:VEc4p5NNxycWQTMQEDQF0bd6aTMb6VgYDXEwiJJQAbs=
 cloud.google.com/go/auth/oauth2adapt v0.2.3 h1:MlxF+Pd3OmSudg/b1yZ5lJwoXCEaeedAguodky1PcKI=

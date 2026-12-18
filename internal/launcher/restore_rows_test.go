@@ -28,14 +28,15 @@ func fakeDumpRows(value string) string {
 }
 
 func TestRestoreRequiresContainmentTables(t *testing.T) {
-	if restoreSchemaVersion < 52 {
-		t.Error("restore schema predates recovery receipts")
+	if restoreSchemaVersion < 53 {
+		t.Error("restore schema predates containment audit")
 	}
 	dump := fakeDumpRows("value")
 	for _, name := range strings.Fields(`
 		containment_observers containment_observation_evidence containment_observations
 		containment_dispatches containment_dispatch_receipts
-		containment_endpoints containment_recovery_receipts containment_clearance_audit
+		containment_endpoints containment_recovery_receipts containment_clearance_audit containment_audit
+		containment_audit_head containment_refusal_counts
 		containment_release_proofs containment_release_proposals
 		containment_admission_profiles containment_admissions containment_rearms containment_reviews
 		containment_stop_events containment_stop_operators containment_stop_state
@@ -123,6 +124,10 @@ func TestRestoreOnlyEmitsTrustedCopyAndPlainRows(t *testing.T) {
 		t.Fatal(f.out)
 	}
 	script := f.engine.restoreScript
+	check := bytes.Index(script, []byte("IF public.containment_audit_valid() IS NOT TRUE THEN"))
+	if check < 0 || check > bytes.Index(script, []byte("SELECT public.cancel_restored_approvals()")) {
+		t.Fatal("restore must verify the imported audit chain before appending cancellations")
+	}
 	if !bytes.Contains(script, []byte("fixture\t"+value+"\n")) ||
 		bytes.Contains(script, []byte("99999")) || bytes.Contains(script, []byte("COPY public.schema_migrations")) ||
 		!bytes.Contains(script, []byte("SELECT public.cancel_restored_approvals()")) ||

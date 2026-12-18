@@ -2,6 +2,7 @@ import type { P, Size } from "./camera";
 import type { LabelBox } from "./labels";
 
 export const ARROW = 7;
+export const ARROW_HALF_HEIGHT = 4;
 const PORT = 5;
 const SEARCH = 30;
 
@@ -55,6 +56,7 @@ export interface Pair {
   box: LabelBox;
   caption: string | null;
   marker?: number;
+  arrowHalfHeight?: number;
   /** One connector and rail shared by reference. Only the final leg is unique. */
   trunk?: P[][];
 }

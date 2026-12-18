@@ -447,6 +447,7 @@ func newInstallFixture(t *testing.T) *installFixture {
 	engine := newFakeEngine()
 	var out bytes.Buffer
 	app := New(engine, &out)
+	app.verifySignature = verifySignedFixture
 	app.lookPath = func(name string) (string, error) {
 		if !filepath.IsAbs(name) && (engine.have[name] || name == "docker-compose") {
 			return filepath.Join(parent, name), nil

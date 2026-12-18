@@ -80,6 +80,7 @@ func TestParseSumsIsStrict(t *testing.T) {
 	}
 	for name, text := range map[string]string{
 		"path":      good + "  ./fartex\n",
+		"nested":    good + "  images/fartex-api.tar\n",
 		"duplicate": good + "  a\n" + good + "  a\n",
 		"short":     "abc  a\n",
 		"extra":     good + "  a b\n",
@@ -102,11 +103,11 @@ func TestFileSHA256(t *testing.T) {
 	}
 }
 
-func TestInstallerAndLauncherPlaceholderKeysMustHoldOneValue(t *testing.T) {
-	t.Skip("awaiting owner: signature format")
+func TestInstallerAndLauncherKeysMustHoldOneValue(t *testing.T) {
 	for script, assignment := range map[string]string{
-		"install.sh":  "public_key=" + PlaceholderKey,
-		"install.ps1": "$publicKey = '" + PlaceholderKey + "'",
+		"install.sh":      "public_key=" + PublicKey,
+		"install.ps1":     "$publicKey = '" + PublicKey + "'",
+		"release/sign.sh": "pin=" + PublicKey,
 	} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "scripts", script))
 		if err != nil {
@@ -115,12 +116,5 @@ func TestInstallerAndLauncherPlaceholderKeysMustHoldOneValue(t *testing.T) {
 		if !strings.Contains("\n"+strings.ReplaceAll(string(src), "\r\n", "\n"), "\n"+assignment+"\n") {
 			t.Errorf("%s must carry the same public key as the launcher", script)
 		}
-	}
-}
-
-func TestVerifySignatureRefusesThePlaceholderKey(t *testing.T) {
-	ok, err := VerifySignature(nil, "SHA256SUMS", "SHA256SUMS.minisig", PlaceholderKey, nil)
-	if ok || err == nil || !strings.Contains(err.Error(), "placeholder") {
-		t.Fatalf("a placeholder key must never verify: %v %v", ok, err)
 	}
 }

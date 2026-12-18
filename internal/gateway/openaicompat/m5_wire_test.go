@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -62,6 +63,108 @@ data: {"id":"answer","model":"fixture-model","choices":[],"usage":` + fixtureUsa
 data: [DONE]
 
 `
+}
+
+type syntheticRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f syntheticRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestM5CompatibleQualification(t *testing.T) {
+	p, err := New(Config{BaseURL: "https://example.invalid/v1", Model: "fixture-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := fixtureRequest()
+	req.Effort = gateway.EffortLow
+	legacy, err := p.buildBody(req)
+	if err != nil || strings.Contains(string(legacy), "reasoning_effort") || strings.Contains(string(legacy), "response_format") {
+		t.Fatal("legacy behavior changed")
+	}
+	if _, err := p.PrepareQualification(req, 1); err == nil {
+		t.Fatal("encoded body over limit accepted")
+	}
+	answer := fixtureAnswer(fixtureFinal, "stop")
+	answer = strings.Replace(answer, `"role":"assistant"`, `"role":"assistant","reasoning_content":"private","tool_calls":[]`, 1)
+	answer = strings.Replace(answer, `"choices":`, `"service_tier":"default","choices":`, 1)
+	answer = strings.Replace(answer, `"prompt_tokens":`, `"cost":0,"prompt_tokens":`, 1)
+	hits := 0
+	p.client.Transport = syntheticRoundTrip(func(r *http.Request) (*http.Response, error) {
+		hits++
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.URL.Path != "/v1/chat/completions" ||
+			!strings.Contains(string(body), `"reasoning_effort":"low"`) ||
+			!strings.Contains(string(body), `"response_format":`) ||
+			strings.Count(string(body), `"strict":true`) != 2 {
+			t.Fatal("incorrect qualification wire body")
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(answer))}, nil
+	})
+	send, err := p.PrepareQualification(req, 6656)
+	if err != nil || hits != 0 {
+		t.Fatal("preflight failed or dispatched")
+	}
+	out, err := send(t.Context())
+	if err != nil || hits != 1 || out.ModelID != p.model || !out.UsageKnown || string(out.StructuredOutput) != `{"ok":true}` {
+		t.Fatal("strict qualification turn failed")
+	}
+	answer = strings.Replace(answer, "fixture-model", "other", 1)
+	out, err = send(t.Context())
+	if u, ok := gateway.UsageOf(err); !ok || u.InputTokens != 17 || out.ModelID != "" || hits != 2 {
+		t.Fatal("wrong served model accepted, retried, or lost usage")
+	}
+}
+
+// Synthetic lead captures with private reasoning replaced by a marker.
+func TestM5QualificationCaptures(t *testing.T) {
+	p := &Provider{model: "abliterated-model-large-v2"}
+	req := fixtureRequest()
+	req.MaxOutputTokens = 512
+	req.Tools = []gateway.Tool{{Name: "read_occurrence", Schema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`)}}
+	header := http.Header{"Content-Type": {"application/json"}}
+	for _, name := range []string{"tool", "structured"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile("testdata/qualification_" + name + ".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := p.strictResult(t.Context(), req, data, header, nil, &wireCompletion{qualification: true})
+			if err != nil || !out.UsageKnown || len(out.StructuredOutput) != 0 || strings.Contains(fmt.Sprint(out), "private marker") {
+				t.Fatalf("unexpected qualification result: %v", err)
+			}
+			if name == "structured" {
+				if out.StopReason != gateway.StopMaxTokens || len(out.Blocks) != 0 || out.Usage != (gateway.Usage{InputTokens: 272, OutputTokens: 512}) {
+					t.Fatal("reasoning-only truncation must have no dispatchable content")
+				}
+				return
+			}
+			want := gateway.Block{Kind: gateway.BlockToolUse, ID: "call_a67b193e98782504", Name: "read_occurrence",
+				Arguments: json.RawMessage(`{"id":"` + strings.Repeat("a", 64) + `"}`)}
+			if out.StopReason != gateway.StopToolUse || !reflect.DeepEqual(out.Blocks, []gateway.Block{want}) || out.Usage != (gateway.Usage{InputTokens: 382, OutputTokens: 36}) {
+				t.Fatal("native call or usage changed")
+			}
+		})
+	}
+}
+
+func TestM5QualificationMessageFields(t *testing.T) {
+	for _, field := range []string{"name", "tool_call_id", "function_call", "annotations", "unknown"} {
+		t.Run(field, func(t *testing.T) {
+			for _, value := range []string{"null", `"instruction"`} {
+				msg := fmt.Sprintf(`{"%s":%s,%s`, field, value, fixtureFinal[1:])
+				data := []byte(fixtureAnswer(msg, "stop"))
+				c := wireCompletion{qualification: true}
+				if c.decode(data, "fixture-model") != (value == "null" && field != "unknown") {
+					t.Errorf("unexpected acceptance for %s", value)
+				}
+				if new(wireCompletion).decode(data, "fixture-model") {
+					t.Error("fixture profile admitted extra field")
+				}
+			}
+		})
+	}
 }
 
 func TestM5CompatibleWireRoundTrip(t *testing.T) {

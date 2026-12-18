@@ -49,6 +49,7 @@ func (f *installFixture) makeBundle(t *testing.T, arch, version string) (path, s
 		t.Fatal(err)
 	}
 	sum, _ = release.FileSHA256(path)
+	writeSignedFixture(t, path, sum, f.app.info.Version)
 	return path, sum
 }
 
@@ -149,7 +150,8 @@ func TestInstallRefusesABundleImageWithTheWrongDigest(t *testing.T) {
 func TestInstallWithABundleAndNoChecksumRefuses(t *testing.T) {
 	f := newInstallFixture(t)
 	bundle, _ := f.makeBundle(t, "amd64", "0.1.0")
-	if code := f.run("install", "--yes", "--no-open", "--bundle", bundle); code != 1 || !strings.Contains(f.out.String(), "--sha256") {
+	_ = os.Remove(filepath.Join(filepath.Dir(bundle), "SHA256SUMS"))
+	if code := f.run("install", "--yes", "--no-open", "--bundle", bundle); code != 1 || !strings.Contains(f.out.String(), "SHA256SUMS") {
 		t.Fatalf("returned %d:\n%s", code, f.out)
 	}
 }

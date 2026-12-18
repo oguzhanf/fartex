@@ -12,6 +12,24 @@ import (
 	"github.com/oguzhanf/fartex/internal/release"
 )
 
+func TestCompareVersionsMultiDigit(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"1.9.0", "1.10.0"},
+		{"9.99.99", "10.0.0"},
+		{"12.34.99", "12.34.100"},
+		{"1.10.10-rc.9", "1.10.10-rc.10"},
+		{"1.10.99999999999999999999", "1.10.100000000000000000000"},
+	} {
+		lo, hi := pair[0], pair[1]
+		if compareVersions(lo, hi) >= 0 || compareVersions(hi, lo) <= 0 {
+			t.Errorf("expected %s before %s in both comparison directions", lo, hi)
+		}
+	}
+	if compareVersions("v10.20.30+9", "10.20.30+10") != 0 {
+		t.Error("build metadata changed numeric version equality")
+	}
+}
+
 // release2 is the next release: other image digests, other version.
 func (f *installFixture) newRelease(version string) release.Info {
 	images := ""
@@ -144,7 +162,7 @@ func TestUpdateStopsWhenTheBackupFails(t *testing.T) {
 
 func TestUpdateToTheSameVersionDoesNothing(t *testing.T) {
 	f := dataFixture(t)
-	if code := f.run("update", "--yes"); code != 0 || !strings.Contains(f.out.String(), "nothing to update") {
+	if code := f.run("update", "--yes"); code != 1 || !strings.Contains(f.out.String(), "--allow-downgrade") {
 		t.Fatalf("returned %d:\n%s", code, f.out)
 	}
 }

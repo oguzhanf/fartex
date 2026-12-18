@@ -25,6 +25,7 @@ func TestBundleCreateThenVerifyThenInstallOnAnotherMachine(t *testing.T) {
 	if len(sum) != 64 {
 		t.Fatalf("no checksum printed:\n%s", a.out)
 	}
+	writeSignedFixture(t, out, sum, a.app.info.Version)
 	if code := a.run("bundle", "verify", out, "--sha256", sum); code != 0 {
 		t.Fatalf("verify returned %d:\n%s", code, a.out)
 	}

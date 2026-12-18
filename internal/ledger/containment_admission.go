@@ -287,11 +287,12 @@ func (db *DB) containmentIntent(ctx context.Context, exec c.Execution, invite *c
 // SetContainmentStop is the API's only admission control entry point. The
 // database verifies the session and designated humans in the transition.
 func (db *DB) SetContainmentStop(ctx context.Context, actor c.Actor, in c.StopDecision) (c.StopState, error) {
-	if db == nil || db.Pool == nil || ctx == nil || ctx.Err() != nil || !ValidID(actor.OperatorID) ||
+	confirm := in.Phase == c.Rearm || in.Phase == c.AuditRepair
+	if db == nil || db.Pool == nil || ctx == nil || !ValidID(actor.OperatorID) ||
 		actor.RunID != "" || actor.WorkerID != "" || actor.LeaseGeneration != 0 || actor.ReauthenticatedAt.IsZero() ||
 		actor.ReauthenticatedAt.Location() != time.UTC || actor.ReauthenticatedAt.Nanosecond()%1000 != 0 ||
-		in.ExpectedGeneration <= 0 || (in.Phase != c.Stop && in.Phase != c.ProposeRearm && in.Phase != c.Rearm) ||
-		(in.Phase == c.Rearm && !ValidID(in.ProposalID)) || (in.Phase != c.Rearm && in.ProposalID != "") {
+		in.ExpectedGeneration <= 0 || (!confirm && in.Phase != c.Stop && in.Phase != c.ProposeRearm && in.Phase != c.ProposeAuditRepair) ||
+		(confirm && !ValidID(in.ProposalID)) || (!confirm && in.ProposalID != "") {
 		return c.StopState{}, reach.ErrContainmentDenied
 	}
 	token, _ := ctx.Value(containmentSessionKey{}).([]byte)
@@ -303,7 +304,7 @@ func (db *DB) SetContainmentStop(ctx context.Context, actor c.Actor, in c.StopDe
 		actor.OperatorID, token, actor.ReauthenticatedAt, in.ExpectedGeneration, string(in.Phase), in.ProposalID).
 		Scan(&state.Active, &state.Generation, &state.ProposalID)
 	if err != nil {
-		return c.StopState{}, containmentFailure(err)
+		return c.StopState{}, containmentDecisionFailure(ctx, err)
 	}
 	return state, nil
 }

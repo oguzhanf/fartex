@@ -31,3 +31,23 @@ Only the items explicitly decided below have owner approval. All other choices r
 2026-12-17 — owner approved go-ldap (github.com/go-ldap/ldap/v3, MIT) for the AD account-disable adapter, fixtures only.
 
 > Add github.com/go-ldap/ldap/v3 (MIT) and its licence notice; build the AD account-disable adapter on fixtures only.
+
+2026-12-17 — owner approved one live ARTEX exercise against idlab machines without lab isolation. The owner said: "dude it'ws fine I ran artext on my home network before it found nothing to exploit", then chose:
+
+> Do you approve running ARTEX against the idlab machines without isolating the lab first (ARTEX's own scope setting is the only limit), with fartex watching and collecting only? — "Yes, idlab only"
+
+Scope: ARTEX scope limited to the idlab address range; one exercise of about ten minutes against one lab endpoint; no lab network change; fartex observes and collects only (no containment). The defender's model provider and spend cap are still to be named by the owner ("I'll tell you"); no model-backed run starts before that. Containment live trials (M6) still need their own approval.
+
+2026-12-17 — owner named the defender's model provider for the first live exercise: abliteration.ai, model `abliterated-model-large-v2`, through the OpenAI-compatible gateway adapter. The key is held in an owner-only file outside the repository. Owner spend approval: "you can use 10 usd from this" — USD 10 total for route qualification with synthetic input plus the first live idlab exercise.
+
+2026-12-17 — owner direction on remaining work and test scope:
+
+> generate a minisign key yourself, fix all issues security or otherwise, do not extend the test too much you can close on certain aspects of testing like entra nad others if you are confident on the code and there are no two ways about it. do a code review to close most things and we'll get feedback if anything breaks from users on github that make use of this
+
+Consequences:
+- The orchestrator generates the release minisign key pair. The secret key and its password stay in an owner-only folder outside the repository; only the public key is committed.
+- All open security and non-security items are fixed.
+- Where a gate needs an environment that is not available (for example a live Entra tenant, Mac, Windows 11, arm64, Kubernetes, GPU or a screen reader) and the code path is unambiguous, the gate may close on fixture tests plus an independent code review. Each such closure is recorded as "closed by review, not live-verified" in the milestone's As-built note and in the final report. Gates with real doubt stay open.
+- Live containment trials and making the repository or site public still follow their own approvals.
+
+2026-12-18 — the owner will run the ARTEX side of the live idlab exercise separately. The fartex project does not configure, target or start ARTEX. fartex prepares only its defensive side (stack, collector enrolment on the chosen endpoint, qualified model routes, spend cap) and analyses whatever the owner's exercise produces.

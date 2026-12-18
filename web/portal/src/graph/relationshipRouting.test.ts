@@ -47,8 +47,8 @@ function paint(pairs: Pair[]) {
     stroke() { strokes.push(paths); },
     fill() { arrows.push(...paths); },
   };
-  paintLines(ctx as unknown as CanvasRenderingContext2D, pairs.map(({ path, trunk }, i) => ({
-    path, trunk, color: "#333", pattern: ["dotted", "solid", "dashed"][i % 3], width: 2,
+  paintLines(ctx as unknown as CanvasRenderingContext2D, pairs.map(({ path, trunk, arrowHalfHeight }, i) => ({
+    path, trunk, arrowHalfHeight, color: "#333", pattern: ["dotted", "solid", "dashed"][i % 3], width: 2,
   })), 1);
   return { strokes, arrows };
 }
@@ -135,8 +135,57 @@ function activity(rows: number, expanded?: number) {
   return { pairs, crossings: counts.crossings };
 }
 
+it.each(["both", "upper", "mixed"])("orders upper and lower arrivals with mixed Activity routes (%s)", mode => {
+  const cardAt = (x: number, y: number) => ({ x0: x, x1: x + 200, y0: y - 32, y1: y + 32 });
+  const target = cardAt(40, 300);
+  const sources = [cardAt(400, 190)];
+  if (mode !== "upper") sources.push(cardAt(400, 410));
+  if (mode !== "both") sources.push(cardAt(400, 300), cardAt(760, 300));
+  const edges = sources.map((source, i) => ({
+    id: String(i), source, target, label: "ran on", w: 39, priority: 0, span: source.x0 > 400 ? 2 : 1,
+  }));
+  const pairs = checkRoutes(edges, [target, ...sources], "activity");
+  expect(pairs.every(p => !p.marker)).toBe(true);
+  const tips = pairs.map(p => p.path.at(-1)!.y).sort((a, b) => a - b);
+  expect(tips.every((y, i) => !i || y - tips[i - 1] >= 18)).toBe(true);
+});
+
+it.each([false, true])("assigns distinct Activity ports to adjacent arrivals (parallel %s)", parallel => {
+  const target = { x0: 50, x1: 250, y0: 274, y1: 326 };
+  const sources = (parallel ? [300] : [90, 150, 210]).map(y => card(400, y));
+  const edges = (parallel ? [sources[0], sources[0]] : sources).map((source, i) => ({
+    id: String(i), source, target, label: i ? "logged on to" : "ran on", w: i ? 76 : 39, priority: 0, span: 1,
+  }));
+  const pairs = checkRoutes(edges, [target, ...sources], "activity");
+  expect(pairs.every(p => !p.marker)).toBe(true);
+  expect(geometry(pairs.map(p => p.path))).toEqual({ overlaps: 0, crossings: 0 });
+  const tips = pairs.map(p => p.path.at(-1)!.y).sort((a, b) => a - b);
+  expect(tips.every((y, i) => !i || y - tips[i - 1] >= 18)).toBe(true);
+});
+
+it.each([26, 65])("separates incoming Activity arrows and captions on a %i px host", height => {
+  const cards = [0, 1, 2].map(i => ({
+    x0: 45 + i * 410, x1: 355 + i * 410, y0: 190 - height / 2, y1: 190 + height / 2,
+  }));
+  const [host, account, task] = cards;
+  const pairs = checkRoutes([
+    { id: "1", source: account, target: host, label: "logged on to", w: 76, priority: 0, span: 1 },
+    { id: "2", source: task, target: host, label: "ran on", w: 39, priority: 0, span: 2 },
+    { id: "3", source: task, target: account, label: "ran as", w: 38, priority: 0, span: 1 },
+  ], cards, "activity");
+  expect(pairs.every(p => !p.marker)).toBe(true);
+  const arrows = paint(pairs).arrows.filter(([tip]) => tip.x === host.x1);
+  expect(arrows).toHaveLength(2);
+  expect(arrows.flat().every(p => p.y >= host.y0 && p.y <= host.y1)).toBe(true);
+  expect(Math.abs(arrows[0][0].y - arrows[1][0].y)).toBeGreaterThanOrEqual(height / 2);
+});
+
 it("routes all eight Activity lines with at most two strict crossings and full captions", () => {
   const { pairs, crossings } = activity(1, 0);
+  const host = paint(pairs).arrows.filter(([tip]) => tip.x === 150 && Math.abs(tip.y - 151) < 13);
+  expect(host).toHaveLength(3);
+  const heights = host.map(([tip]) => tip.y).sort((a, b) => a - b);
+  expect(Math.min(heights[1] - heights[0], heights[2] - heights[1])).toBeGreaterThan(8);
   expect(pairs).toHaveLength(8);
   expect(crossings).toBeLessThanOrEqual(2);
   expect(pairs.filter(p => p.marker)).toHaveLength(0);
@@ -148,6 +197,21 @@ it("keeps dense Activity adjacent lines and uses the outer channel for a lower e
   const expanded = activity(10, 7);
   expect(expanded.pairs).toHaveLength(52);
   expect(expanded.pairs.filter(p => p.marker).length).toBeLessThanOrEqual(2);
+});
+
+it("paints four separated compact arrow bases and keeps ordinary arrows full size", () => {
+  const { pairs } = activity(10, 7);
+  const { arrows } = paint(pairs);
+  const host = arrows.filter(([tip]) => tip.x === 150 && Math.abs(tip.y - (151 + 7 * 44)) < 13)
+    .sort(([a], [b]) => a.y - b.y);
+  expect(host).toHaveLength(4);
+  for (const [i, [tip, top, bottom]] of host.entries()) {
+    expect(top.y).toBeLessThan(tip.y);
+    expect(bottom.y).toBeGreaterThan(tip.y);
+    if (i) expect(top.y - host[i - 1][2].y).toBeGreaterThanOrEqual(1);
+  }
+  const ordinary = arrows.find(([tip]) => tip.x === 150 && Math.abs(tip.y - 151) < 13)!;
+  expect(ordinary[2].y - ordinary[1].y).toBe(8);
 });
 
 it.each([false, true])("paints one Trail trunk and a labelled arrow per finding (reverse %s)", reverse => {

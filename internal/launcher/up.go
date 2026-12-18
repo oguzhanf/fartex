@@ -44,15 +44,16 @@ type Launcher struct {
 	hiddenPrompt func(out io.Writer, prompt string) (string, error)
 
 	// The fields below belong to the installer (install.go, doctor.go).
-	goos, goarch string
-	sleep        func(time.Duration)
-	probeHost    func(ctx context.Context, base string) (reachable bool, serverDate time.Time)
-	now          func() time.Time
-	lookPath     func(name string) (string, error)
-	getenv       func(string) string
-	readFile     func(string) ([]byte, error)
-	info         release.Info
-	inReader     *bufio.Reader
+	goos, goarch    string
+	sleep           func(time.Duration)
+	probeHost       func(ctx context.Context, base string) (reachable bool, serverDate time.Time)
+	now             func() time.Time
+	lookPath        func(name string) (string, error)
+	getenv          func(string) string
+	readFile        func(string) ([]byte, error)
+	info            release.Info
+	verifySignature func([]byte, []byte, string, string) error
+	inReader        *bufio.Reader
 	// journalAfter, when set, runs after each journal record (tests only).
 	journalAfter func(seq int, event string)
 	// selfPath names the running launcher file (os.Executable).
@@ -65,7 +66,7 @@ func New(runner Runner, out io.Writer) *Launcher {
 		diskFree: freeAtStateHome, internet: registryReachable, ready: portalReady,
 		in: os.Stdin, stdinTTY: stdinIsTerminal, hiddenPrompt: hiddenPromptTTY,
 		sleep: time.Sleep, probeHost: probeRegistryHost, now: time.Now, lookPath: exec.LookPath,
-		getenv: os.Getenv, readFile: os.ReadFile, selfPath: os.Executable,
+		getenv: os.Getenv, readFile: os.ReadFile, selfPath: os.Executable, verifySignature: release.VerifySignature,
 	}
 	l.info, _ = release.ParseInfo(version.Version, version.Registry, version.ImageDigests, version.BundleSums)
 	return l
@@ -169,13 +170,13 @@ func (l *Launcher) Execute(ctx context.Context, args []string) int {
 func (l *Launcher) usage() int {
 	fmt.Fprintln(l.out, "Usage: fartex <command>\n\n"+
 		"Install and run:\n"+
-		"  install [--yes] [--bundle FILE --sha256 HEX] [--host USER@SERVER]   install Fartex (guided, undoable)\n"+
+		"  install [--yes] [--bundle FILE] [--host USER@SERVER]                install Fartex (guided, undoable)\n"+
 		"  doctor [--json] [--fix]                                             check this machine\n"+
 		"  up | down | status | login-link | connect                            start, stop, look at, sign in\n"+
 		"  analysis start|stop                                                control the enabled analysis fleet\n"+
 		"Look after it:\n"+
 		"  operator add|list|disable|link                                      manage local operator identities\n"+
-		"  update [--check]   backup   restore FILE   uninstall [--remove-data]\n"+
+		"  update [--check] [--allow-downgrade]   backup   restore FILE   uninstall [--remove-data]\n"+
 		"  evidence export --out PATH | evidence verify-restore --input PATH --target EMPTY-DIR\n"+
 		"  bundle create|verify   model set|status|check|remove   preflight   version")
 	return 2

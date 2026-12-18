@@ -3,6 +3,7 @@ package ledger_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -921,10 +922,67 @@ func TestM6RecoveryRoleBoundaries(t *testing.T) {
 	}
 }
 
+func TestM6AuditFreshReceiptBeforeExpiry(t *testing.T) {
+	f := newRecoveryFixture(t)
+	m6ReadAccess(t, f.m6Fixture)
+	f.approve(t)
+	f.renew(t)
+	if count(t, f.db, `SELECT count(*) FROM containment_requests q JOIN containment_grants g ON q.id=g.request_id
+		JOIN containment_jobs j USING(job_id) WHERE q.case_id=$1 AND q.status='approved' AND j.status='queued'
+		AND q.recovery_receipt_id<>$2 AND g.expires_at>clock_timestamp()`, f.caseID, f.clearance.OwnerReceiptID) != 1 {
+		t.Fatal("missing unexpired queued recovery with a prior receipt")
+	}
+	q, api := f.requester, f.roles.API
+	root := f.parent.intent.Grant.Preview.Input.RequestID
+	_, op, rights, err := api.ContainmentRequest(q.Context, f.caseID, root, q.OperatorID)
+	if err != nil || op != f.in.ParentOperationID {
+		t.Fatal("missing parent request", err)
+	}
+	if slices.Contains(rights, "recover") {
+		t.Error("fresh receipt bypassed unexpired reservation in route permissions")
+	}
+	views, _, err := api.ContainmentViews(q.Context, f.caseID, q.OperatorID, nil, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range views {
+		if v.Preview.Input.RequestID == root {
+			if v.CanRecover {
+				t.Error("fresh receipt bypassed unexpired reservation in parent view")
+			}
+			return
+		}
+	}
+	t.Fatal("missing parent view")
+}
+
 func TestM6RecoveryExpiredReservation(t *testing.T) {
 	for _, status := range []string{"queued", "admitted"} {
 		t.Run(status, func(t *testing.T) {
 			f := newRecoveryFixture(t)
+			m6ReadAccess(t, f.m6Fixture)
+			checkRecovery := func(want bool) {
+				t.Helper()
+				q, api := f.requester, f.roles.API
+				root := f.parent.intent.Grant.Preview.Input.RequestID
+				_, op, rights, err := api.ContainmentRequest(q.Context, f.caseID, root, q.OperatorID)
+				if err != nil || op != f.in.ParentOperationID || slices.Contains(rights, "recover") != want {
+					t.Fatalf("expired reservation route permission, want recover=%v: %v, %v", want, rights, err)
+				}
+				views, _, err := api.ContainmentViews(q.Context, f.caseID, q.OperatorID, nil, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, v := range views {
+					if v.Preview.Input.RequestID == root {
+						if v.CanRecover != want {
+							t.Fatalf("expired reservation view, want recover=%v", want)
+						}
+						return
+					}
+				}
+				t.Fatal("missing parent of expired reservation")
+			}
 			fresh := f.scope.CredentialExpiresAt
 			var until time.Time
 			if err := f.db.QueryRow(t.Context(), "SELECT clock_timestamp()+interval '2 seconds'").Scan(&until); err != nil {
@@ -940,8 +998,10 @@ func TestM6RecoveryExpiredReservation(t *testing.T) {
 				f.admit(t, f.claim(t))
 			}
 			mustExec(t, f.db, "SELECT pg_sleep(greatest(0,extract(epoch FROM $1::timestamptz-clock_timestamp())))", until)
+			checkRecovery(false) // The original receipt has already been consumed.
 			f.scope.CredentialExpiresAt = fresh
 			f.renew(t)
+			checkRecovery(status == "queued")
 			if status == "admitted" {
 				if _, err := f.request(); err == nil || count(t, f.db, "SELECT count(*) FROM containment_jobs WHERE status='admitted'") != 1 {
 					t.Fatal("expired admitted recovery lost its reservation")

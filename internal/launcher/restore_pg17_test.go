@@ -248,6 +248,10 @@ func seedPG17(t *testing.T, db *ledger.DB) ledger.EvidenceItem {
 
 func checkRestoredClearancePG17(t *testing.T, db *ledger.DB) {
 	t.Helper()
+	if valuePG17(t, db, `SELECT count(*)::text FROM containment_audit
+		WHERE operation_id='fixture-operation' AND event='clearance' AND outcome='selected'`) != "1" {
+		t.Fatal("restore lost or duplicated the restricted containment receipt")
+	}
 	if valuePG17(t, db, `SELECT count(*)::text FROM containment_clearance_audit a
 		JOIN containment_recovery_receipts r USING(case_id,operation_id)
 		JOIN containment_clearances c USING(case_id,operation_id)
@@ -261,6 +265,9 @@ func checkRestoredClearancePG17(t *testing.T, db *ledger.DB) {
 		"UPDATE containment_clearance_audit SET recorded_at=now()",
 		"DELETE FROM containment_clearance_audit",
 		"TRUNCATE containment_clearance_audit",
+		"UPDATE containment_audit SET at=now()",
+		"DELETE FROM containment_audit",
+		"TRUNCATE containment_audit",
 	} {
 		var pgErr *pgconn.PgError
 		if _, err := db.Exec(t.Context(), stmt); !errors.As(err, &pgErr) || pgErr.Code != "42501" {
@@ -268,6 +275,11 @@ func checkRestoredClearancePG17(t *testing.T, db *ledger.DB) {
 		}
 	}
 	execPG17(t, db, "UPDATE containment_clearances SET recovery_receipt_id=NULL")
+	if valuePG17(t, db, `SELECT count(*)::text FROM containment_audit
+		WHERE event='clearance' AND outcome='withdrawn' AND operation_id='fixture-operation'
+		AND id>(SELECT min(id) FROM containment_audit WHERE event='clearance')`) != "1" {
+		t.Fatal("restored audit did not append a new receipt")
+	}
 	if valuePG17(t, db, `SELECT count(*)::text FROM containment_clearance_audit a
 		JOIN containment_recovery_receipts r ON r.id=a.old_receipt_id
 		WHERE a.new_receipt_id IS NULL AND a.id>(SELECT min(id) FROM containment_clearance_audit)`) != "1" {
@@ -323,6 +335,9 @@ func TestRestorePG17(t *testing.T) {
 			UPDATE containment_control SET incarnation='fixture-destination-incarnation';
 			UPDATE containment_admission_profiles SET incarnation='fixture-destination-incarnation'`},
 		{"missing", "DELETE FROM containment_stop_state"},
+		{"broken_chain", `ALTER TABLE containment_audit DISABLE TRIGGER containment_audit_immutable;
+			UPDATE containment_audit SET outcome='altered' WHERE event='clearance';
+			ALTER TABLE containment_audit ENABLE TRIGGER containment_audit_immutable`},
 		{"altered", `CREATE OR REPLACE FUNCTION cancel_restored_approvals() RETURNS bigint LANGUAGE sql AS $$SELECT 0::bigint$$;
 			CREATE OR REPLACE FUNCTION custody_json(v jsonb) RETURNS text LANGUAGE sql AS $$SELECT 'changed'::text$$;
 			DROP TRIGGER reach_requests_immutable ON reach_requests;
@@ -400,10 +415,10 @@ func TestRestorePG17(t *testing.T) {
 				if validArchive {
 					t.Fatalf("%s archive should restore successfully (pg_restore calls=%d, migrated=%t)", tc.name, engine.restores, engine.history != "")
 				}
-				if tc.name == "orphan" {
+				if tc.name == "orphan" || tc.name == "broken_chain" {
 					if !strings.Contains(f.out.String(), "ledger row load") || engine.history == "" ||
 						!reflect.DeepEqual(countsPG17(t, got), emptyCounts) || !reflect.DeepEqual(catalogPG17(t, got), fresh) {
-						t.Fatal("invalid foreign key did not roll back the entire load")
+						t.Fatal("invalid reference or audit chain did not roll back the entire load")
 					}
 					return
 				}
@@ -420,7 +435,7 @@ func TestRestorePG17(t *testing.T) {
 				return
 			}
 			if !validArchive {
-				t.Fatal("unsupported migration history, additional table or orphaned rows accepted")
+				t.Fatalf("restore accepted the invalid %s archive", tc.name)
 			}
 			for name, actual := range catalogPG17(t, got) {
 				if actual != fresh[name] {
@@ -453,7 +468,14 @@ func TestRestorePG17(t *testing.T) {
 				AND verification_key=sha256('synthetic endpoint'::bytea))::text`) != "true" {
 				t.Error("restore must retain endpoint history without restoring enrolment trust")
 			}
-			counts["case_events"] += 2
+			if valuePG17(t, got, `SELECT count(*)::text FROM containment_audit h
+				JOIN case_events e ON e.case_id=h.case_id AND e.payload->>'request_id'=h.request_id::text
+				WHERE h.event='cancelled_after_restore' AND h.operation_id='fixture-operation'
+				AND e.type='containment.updated'`) != "1" {
+				t.Error("restore must append exactly one cancellation and a scoped invalidation")
+			}
+			counts["containment_audit"]++
+			counts["case_events"] += 3
 			counts["audit_log"] += 3
 			counts["reach_restore_cancellations"] += 2
 			checkRestoredDispatchPG17(t, got)
@@ -471,13 +493,16 @@ func TestRestorePG17(t *testing.T) {
 			if valuePG17(t, got, "SELECT nextval('case_ref_seq')::text") != "43" {
 				t.Error("case reference sequence did not resume from the restored reference")
 			}
-			for _, table := range []string{"audit_log", "case_events", "custody_events", "finding_occurrences", "brokered_checkpoints"} {
+			for _, table := range []string{"audit_log", "case_events", "custody_events", "finding_occurrences", "brokered_checkpoints", "containment_audit"} {
 				sql := "SELECT (nextval(pg_get_serial_sequence('" + table + "', 'id')) = coalesce(max(id), 0) + 1)::text FROM " + table
 				if valuePG17(t, got, sql) != "true" {
 					t.Errorf("sequence did not resume after the last %s ID", table)
 				}
 			}
 			checkRestoredClearancePG17(t, got)
+			if valuePG17(t, got, "SELECT containment_audit_valid()::text") != "true" {
+				t.Error("restored cancellations and new events broke the audit chain")
+			}
 			after, valid, err := got.Custody(ctx, item.ID)
 			if err != nil || !valid || !evidence.Verify(item.SHA256, item.CaseID, after) || !reflect.DeepEqual(before, after) {
 				t.Error("restored custody chain changed or failed verification")

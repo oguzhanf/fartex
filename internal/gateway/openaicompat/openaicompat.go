@@ -275,6 +275,10 @@ type chatFunction struct {
 }
 
 func (p *Provider) buildBody(req gateway.TurnRequest) ([]byte, error) {
+	return p.encodeTurn(req, false)
+}
+
+func (p *Provider) encodeTurn(req gateway.TurnRequest, qualification bool) ([]byte, error) {
 	if p.fixture != nil {
 		if err := validateCapabilities(req, *p.fixture); err != nil {
 			return nil, err
@@ -290,12 +294,17 @@ func (p *Provider) buildBody(req gateway.TurnRequest) ([]byte, error) {
 		"stream":   false,
 	}
 	body[p.tokensField] = req.MaxOutputTokens
+	if qualification {
+		body["reasoning_effort"] = req.Effort
+	}
 	if p.fixture != nil {
 		body["store"] = false
 		if p.fixture.Streaming {
 			body["stream"] = true
 			body["stream_options"] = map[string]bool{"include_usage": true}
 		}
+	}
+	if p.fixture != nil || qualification {
 		if len(req.OutputSchema) != 0 {
 			body["response_format"] = map[string]any{
 				"type":        "json_schema",
@@ -307,7 +316,7 @@ func (p *Provider) buildBody(req gateway.TurnRequest) ([]byte, error) {
 		tools := make([]chatTool, 0, len(req.Tools))
 		for _, tool := range req.Tools {
 			tools = append(tools, chatTool{Type: "function", Function: chatFunction{
-				Name: tool.Name, Description: tool.Description, Parameters: tool.Schema, Strict: p.fixture != nil,
+				Name: tool.Name, Description: tool.Description, Parameters: tool.Schema, Strict: p.fixture != nil || qualification,
 			}})
 		}
 		body["tools"] = tools

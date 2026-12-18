@@ -1,19 +1,23 @@
 package launcher
 
 import (
+	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-const updateUsage = "Usage: fartex update [--yes] [--bundle FILE --sha256 HEX] [--registry PATH] [--check]"
+const updateUsage = "Usage: fartex update [--yes] [--allow-downgrade] [--bundle FILE [--sha256 HEX]] [--registry PATH] [--check]"
 const restoreMarkerName = "restore-pending.json"
 
 type restoreMarker struct {
@@ -34,6 +38,7 @@ func (l *Launcher) cmdUpdate(ctx context.Context, args []string) int {
 	var check bool
 	flags := flag.NewFlagSet("update", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	flags.BoolVar(&o.allowDowngrade, "allow-downgrade", false, "")
 	flags.BoolVar(&o.yes, "yes", false, "")
 	flags.BoolVar(&check, "check", false, "")
 	flags.BoolVar(&o.noOpen, "no-open", false, "")
@@ -143,14 +148,11 @@ func (l *Launcher) update(ctx context.Context, o installOptions) int {
 	if !ok {
 		return 1
 	}
-	if !validImageTag.MatchString(target) || target == "dev" || !l.info.HasDigests() && o.bundle == "" {
+	if !validImageTag.MatchString(target) || !releaseVersionPattern.MatchString(target) || !l.info.HasDigests() {
 		fmt.Fprintln(l.out, "This is a development build. It cannot update an installation. Use a release build.")
 		return 1
 	}
-	if o.bundle != "" && !l.info.HasDigests() && o.sha256 == "" {
-		fmt.Fprintln(l.out, "This is a development build. Give the bundle's checksum with --sha256 HEX.")
-		return 1
-	}
+
 	lock, err := lockState(home, true)
 	if err != nil {
 		return l.lockError()
@@ -186,12 +188,13 @@ func (l *Launcher) update(ctx context.Context, o installOptions) int {
 		}
 	}
 	old := strings.TrimPrefix(inst.state.Images.API, apiImage)
-	switch c := compareVersions(target, old); {
-	case target == old:
-		fmt.Fprintf(l.out, "Fartex %s is installed, and this program is version %s. There is nothing to update. To update, run the newer launcher (the bootstrap installs it) and then fartex update.\n", old, target)
-		return 0
-	case c < 0:
-		fmt.Fprintf(l.out, "Fartex %s is installed, and this program is older (%s). Fartex does not go back to an older version, because the data was changed for the newer one. Use the newer launcher, or restore a backup into a clean install of the older version.\n", old, target)
+	if !releaseVersionPattern.MatchString(old) {
+		fmt.Fprintln(l.out, "The installed version cannot be compared safely.")
+		return 1
+	}
+	rollback := compareVersions(target, old) <= 0
+	if rollback && !o.allowDowngrade {
+		fmt.Fprintf(l.out, "Refused an older or equal version (%s installed, %s requested). An operator must explicitly use --allow-downgrade. Older versions may be incompatible with your data.\n", old, target)
 		return 1
 	}
 	items := l.imageItems(target, o.registry, inst.state.Analysis)
@@ -243,11 +246,97 @@ func (l *Launcher) update(ctx context.Context, o installOptions) int {
 			return 1
 		}
 	}
+	if rollback {
+		if err := logDowngrade(home, old, target); err != nil {
+			fmt.Fprintln(l.out, "Cannot log --allow-downgrade. Update refused.")
+			return 1
+		}
+		fmt.Fprintf(l.out, "WARNING: Operator used --allow-downgrade %s -> %s. Recorded in downgrade.log.\n", old, target)
+	}
 	defer run.cleanupTemp()
 	if err := run.execute(ctx); err != nil {
 		return run.fail(ctx, err)
 	}
 	return run.succeed(ctx)
+}
+
+const maxDowngradeRecord = 4096
+
+// Check every link before appending. This detects inconsistent history, but
+// a writer with access to the whole log can still replace or truncate it.
+func downgradeChain(r io.Reader) (string, error) {
+	prev := strings.Repeat("0", sha256.Size*2)
+	reader := bufio.NewReaderSize(r, maxDowngradeRecord)
+	for {
+		line, err := reader.ReadSlice('\n')
+		if err == io.EOF && len(line) == 0 {
+			return prev, nil
+		}
+		if err != nil {
+			return "", errors.New("incomplete or unreadable downgrade record")
+		}
+		body, digest, ok := strings.Cut(string(line[:len(line)-1]), " hash=")
+		fields := strings.Split(body, " ")
+		if !ok || len(fields) != 7 || fields[2] != "--allow-downgrade" || fields[4] != "->" ||
+			!releaseVersionPattern.MatchString(fields[3]) || !releaseVersionPattern.MatchString(fields[5]) ||
+			fields[6] != "prev="+prev || digest != fmt.Sprintf("%x", sha256.Sum256([]byte(body))) {
+			return "", errors.New("invalid downgrade chain")
+		}
+		stamp, err := time.Parse(time.RFC3339, fields[0])
+		if err != nil || stamp.UTC().Format(time.RFC3339) != fields[0] {
+			return "", errors.New("invalid downgrade timestamp")
+		}
+		name, err := url.QueryUnescape(strings.TrimPrefix(fields[1], "operator="))
+		if err != nil || name == "" || "operator="+url.QueryEscape(name) != fields[1] {
+			return "", errors.New("invalid downgrade operator")
+		}
+		prev = digest
+	}
+}
+
+// The installation lock serializes overrides. Persist the operator decision
+// before starting an update, independently of its rollback journal.
+func logDowngrade(home, old, target string) error {
+	operator, err := user.Current()
+	if err != nil || operator.Username == "" || !releaseVersionPattern.MatchString(old) || !releaseVersionPattern.MatchString(target) {
+		return errors.New("invalid downgrade identity or version")
+	}
+	prefix := fmt.Sprintf("%s operator=%s --allow-downgrade %s -> %s prev=",
+		time.Now().UTC().Format(time.RFC3339), url.QueryEscape(operator.Username), old, target)
+	if len(prefix)+4*sha256.Size+len(" hash=\n") > maxDowngradeRecord {
+		return errors.New("oversized downgrade record")
+	}
+	path := filepath.Join(home, "downgrade.log")
+	flags := os.O_RDWR | os.O_APPEND
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		flags |= os.O_CREATE | os.O_EXCL
+	} else if err != nil {
+		return err
+	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("invalid downgrade log")
+	}
+	f, err := os.OpenFile(path, flags, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || info != nil && (!os.SameFile(info, opened) || info.Size() != opened.Size()) {
+		return errors.New("downgrade log changed while opening")
+	}
+	prev, err := downgradeChain(f)
+	if err != nil {
+		return err
+	}
+	body := prefix + prev
+	if _, err := fmt.Fprintf(f, "%s hash=%x\n", body, sha256.Sum256([]byte(body))); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	return syncStateDir(home)
 }
 
 func (u *updateRun) execute(ctx context.Context) error {
@@ -388,7 +477,7 @@ func (u *updateRun) succeed(ctx context.Context) int {
 	u.j.close()
 	_ = os.RemoveAll(u.prev)
 	// Remove the old own images that this machine got from a Fartex install.
-	if inst, err := openJournal(u.home, installJournalName); err == nil {
+	if inst, err := openJournal(u.home, installJournalName); err == nil && u.old != u.version {
 		for _, step := range inst.all() {
 			if step.Op == "image" && step.Data["localExisted"] != "true" && strings.HasSuffix(step.Data["local"], ":"+u.old) &&
 				l.allowedJournalImage(step, step.Data["local"]) {

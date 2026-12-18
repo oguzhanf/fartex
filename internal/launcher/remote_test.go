@@ -114,11 +114,13 @@ func remoteFixture(t *testing.T) (*Launcher, *fakeSSH, *bytes.Buffer, string, st
 	launcher := filepath.Join(dir, "fartex-linux-amd64")
 	_ = os.WriteFile(launcher, []byte("launcher bytes"), 0o755)
 	sum, _ := release.FileSHA256(launcher)
-	_ = os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sum+"  fartex-linux-amd64\n"), 0o644)
+	writeSignedFixture(t, launcher, sum, "0.1.0")
 	ssh := &fakeSSH{remoteSum: sum, uname: "Linux\nx86_64\n1000\n"}
 	ssh.known = func() bool { _, err := os.Stat(filepath.Join(home, "known_hosts")); return err == nil }
 	var out bytes.Buffer
 	app := New(ssh, &out)
+	app.info = releaseFixture()
+	app.verifySignature = verifySignedFixture
 	app.stdinTTY = func() bool { return false }
 	app.portFree = func(int) bool { return true }
 	app.goos, app.goarch = "windows", "amd64"
@@ -213,10 +215,10 @@ func TestRemoteInstallRefusesALauncherWithoutItsChecksum(t *testing.T) {
 }
 
 func TestRemoteInstallRefusesATamperedLauncher(t *testing.T) {
-	app, _, out, _, launcher := remoteFixture(t)
+	app, ssh, out, _, launcher := remoteFixture(t)
 	args := verifiedRemoteArgs(t, launcher)
 	_ = os.WriteFile(launcher, []byte("tampered"), 0o755)
-	if code := app.Execute(context.Background(), append([]string{"install", "--host", "admin@server.example", "--yes", "--host-key-fingerprint", testFingerprint}, args...)); code != 1 || !strings.Contains(out.String(), "does not match") {
+	if code := app.Execute(context.Background(), append([]string{"install", "--host", "admin@server.example", "--yes", "--host-key-fingerprint", testFingerprint}, args...)); code != 1 || ssh.find("scp") >= 0 || !strings.Contains(out.String(), "does not match") {
 		t.Fatalf("returned %d:\n%s", code, out)
 	}
 }

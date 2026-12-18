@@ -676,12 +676,12 @@ export default function GraphView(p: GraphViewProps) {
         lastTip = point;
         setTipPoint(point);
       }
-      const lines = pairs.map(({ id, path, trunk }) => {
+      const lines = pairs.map(({ id, path, trunk, arrowHalfHeight }) => {
         const i = relationships.current.edgeIndex.get(id)!;
         const e = g.edges[i];
         const style = reduceEdge({ src: g.ids[e.src], dst: g.ids[e.dst], eid: e.id, label: e.label }, s);
         const pattern = s.model.edges[i].presentation?.style ?? "solid";
-        return { path, trunk, ...relationshipStroke(pattern, style, s.theme.text, active === id ? s.theme.accent : undefined) };
+        return { path, trunk, arrowHalfHeight, ...relationshipStroke(pattern, style, s.theme.text, active === id ? s.theme.accent : undefined) };
       });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       renderer.paint(ctx, dots, lines, f);

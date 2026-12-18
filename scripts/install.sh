@@ -3,15 +3,17 @@
 # Test and packaging hook: FARTEX_INSTALL_DIR replaces ~/.local/bin (see README).
 set -eu
 
-# Replace this placeholder with the project's minisign public key before release.
-# Any value starting with RWQ_REPLACE_WITH_ counts as the placeholder.
-public_key=RWQ_REPLACE_WITH_PROJECT_PUBLIC_KEY
+# Fartex release signing key 624DB6AA91A398FD.
+public_key=RWT9mKORqrZNYsOGjSOubXX4cBr2Rq9PZKy30YjZ4/Mxid4EiJYfMX+L
+# Provisional, awaiting owner. Keep in sync with install.ps1.
+minimum_version=0.1.0
+manifest_max_bytes=1048576
+signature_max_bytes=4096
+launcher_max_bytes=134217728
 version=latest
 bundle=
 run=yes
 yes=no
-strict=no
-allow_unsigned=no
 proxy=${HTTPS_PROXY:-${https_proxy:-}}
 explicit_proxy=no
 release_base=${FARTEX_RELEASE_BASE:-https://github.com/oguzhanf/fartex/releases}
@@ -22,16 +24,15 @@ usage() {
 Install the Fartex launcher in ~/.local/bin and run fartex install.
 
 Usage: install.sh [--version TAG] [--bundle FILE] [--no-run]
-                  [--proxy URL] [--yes] [--require-signature | --allow-unsigned]
+                  [--proxy URL] [--yes] [--require-signature]
                   [--release-base URL] [--add-to-path | --no-path]
                   [-h | --help]
 
 The default version is latest. --bundle passes a local payload bundle to
 fartex install. For offline installation, obtain the verified launcher for
 your platform separately and run it with install --bundle FILE.
-With a release key, install minisign to verify the signature. If minisign
-is missing, only --allow-unsigned permits checksum-only installation.
---yes never grants this permission. --require-signature always takes precedence.
+Install minisign from a trusted source first. Verification is mandatory.
+--require-signature is retained for compatibility.
 Environment: HTTPS_PROXY, FARTEX_RELEASE_BASE, FARTEX_INSTALL_DIR (absolute
 path that replaces ~/.local/bin; for tests).
 EOF
@@ -55,8 +56,7 @@ while [ "$#" -gt 0 ]; do
             shift ;;
         --no-run) run=no ;;
         --yes) yes=yes ;;
-        --require-signature) strict=yes ;;
-        --allow-unsigned) allow_unsigned=yes ;;
+        --require-signature) : ;;
         --add-to-path|--no-path)
             case "$path_choice" in
                 auto|"$1") path_choice=$1 ;;
@@ -119,26 +119,18 @@ confirm() (
     case "$answer" in y|Y|[Yy][Ee][Ss]) exit 0 ;; *) exit 1 ;; esac
 )
 
-verify_signature=no
-case "$public_key" in
-    RWQ_REPLACE_WITH_*)
-        printf '%s\n' 'Fartex has a placeholder minisign key. Only checksum verification is available.' >&2
-        [ "$strict" = no ] || fail 4 'A signature is required. Obtain a bootstrap with the published Fartex minisign key and retry.' ;;
-    *)
-        if command -v minisign >/dev/null 2>&1; then
-            verify_signature=yes
-        else
-            printf '%s\n' 'Install minisign and rerun with --require-signature, or download these files and verify them in the same directory:' \
-                "$release_url/SHA256SUMS" "$release_url/SHA256SUMS.minisig" \
-                "minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -P '$public_key'" >&2
-            [ "$strict" = no ] || fail 4 'A signature is required. Install minisign and retry.'
-            [ "$allow_unsigned" = yes ] || fail 4 'Install minisign and retry, or explicitly use --allow-unsigned for checksum verification only.'
-            printf '%s\n' 'WARNING: minisign is unavailable. Skipping signature verification. Only the checksum will be checked.' >&2
-        fi ;;
-esac
+if ! command -v minisign >/dev/null 2>&1; then
+    printf '%s\n' 'Install minisign from a trusted source and retry. For manual verification on another trusted machine, download these files together:' \
+        "$release_url/SHA256SUMS" "$release_url/SHA256SUMS.minisig" "$release_url/$asset" \
+        "minisign -V -H -Q -m SHA256SUMS -x SHA256SUMS.minisig -P '$public_key'" \
+        'Require success and the trusted comment fartex <version> stable <unixSeconds> SHA256SUMS for the intended release.' \
+        "Then run sha256sum $asset or shasum -a 256 $asset and compare against the single exact $asset entry in SHA256SUMS." >&2
+    fail 4 'Stop if any check fails. No launcher has been installed.'
+fi
 
 temp=
 staged=
+side_stage=
 child=
 cleanup() {
     trap '' HUP INT TERM   # a second signal (a process group gets one per member) must not cut cleanup short
@@ -147,6 +139,7 @@ cleanup() {
         wait "$child" 2>/dev/null || :   # let it exit before its folder is removed
     fi
     [ -z "$staged" ] || rm -f "$staged" || :
+    [ -z "$side_stage" ] || rm -f "$side_stage" || :
     [ -z "$temp" ] || rm -rf "$temp" || :
 }
 trap cleanup 0
@@ -186,7 +179,9 @@ fi
 # Runs a command in the background and waits for it. A signal then reaches the
 # shell at once, and cleanup stops the child, so Ctrl+C never waits for a download.
 run() {
-    "$@" &
+    # POSIX sh measures file size in 512-byte blocks. Bound unknown-length
+    # responses and wget's header log in the downloader process itself.
+    (ulimit -f "$((dl_limit / 512))" || exit 1; exec "$@") &
     child=$!
     wait "$child"
     status=$?
@@ -198,9 +193,10 @@ run() {
 download() {
     dl_url=$release_url/$1
     dl_out=$temp/$1
+    dl_limit=$2
     case "$downloader" in
         curl)
-            set -- -q --proto "$protocols" --proto-redir '=https' --tlsv1.2 -fsSL -o "$dl_out"
+            set -- -q --proto "$protocols" --proto-redir '=https' --tlsv1.2 --max-filesize "$dl_limit" -fsSL -o "$dl_out"
             [ -z "$proxy" ] || set -- "$@" --proxy "$proxy"
             [ "$explicit_proxy" = no ] || set -- "$@" --noproxy ''
             [ "$loopback" = no ] || set -- "$@" --noproxy '*'
@@ -236,7 +232,8 @@ download() {
                 [ "$redirects" -lt 20 ] || return 1
             done ;;
     esac
-    [ -s "$dl_out" ] || return 1
+    dl_size=$(wc -c <"$dl_out") || return 1
+    [ "$dl_size" -gt 0 ] && [ "$dl_size" -le "$dl_limit" ] || return 1
 }
 
 # Prints the lowercase SHA-256 of one file.
@@ -251,15 +248,39 @@ sha256_of() {
     printf '%s\n' "${sum%% *}"
 }
 
-download SHA256SUMS || download_failed SHA256SUMS
-download SHA256SUMS.minisig || download_failed SHA256SUMS.minisig
-if [ "$verify_signature" = yes ]; then
-    minisign -Vm "$temp/SHA256SUMS" -x "$temp/SHA256SUMS.minisig" -P "$public_key" ||
-        fail 4 'The checksum signature did not verify. Retry with a trusted Fartex release.'
-fi
+download SHA256SUMS "$manifest_max_bytes" || download_failed SHA256SUMS
+manifest_size=$dl_size
+download SHA256SUMS.minisig "$signature_max_bytes" || download_failed SHA256SUMS.minisig
+# -Q prints only the authenticated trusted comment. Check the exit code
+# separately so that a failed verifier cannot supply a usable comment.
+comment=$(minisign -V -H -Q -m "$temp/SHA256SUMS" -x "$temp/SHA256SUMS.minisig" -P "$public_key") ||
+    fail 4 'The checksum signature did not verify. Retry with a trusted Fartex release.'
+printf '%s\n' "$comment" | LC_ALL=C awk -v wanted="$version" -v minimum="$minimum_version" '
+    function allowed(v, parts, lower, i, prerelease) {
+        prerelease = (v ~ /^[0-9.]+-/)
+        sub(/[-+].*/, "", v)
+        if (v ~ /(^|\.)0[0-9]/) return 0
+        split(v, parts, /\./); split(minimum, lower, /\./)
+        for (i=1; i<=3; i++) {
+            if (length(parts[i]) != length(lower[i])) return length(parts[i]) > length(lower[i])
+            if ("v" parts[i] != "v" lower[i]) return ("v" parts[i] > "v" lower[i])
+        }
+        return !prerelease
+    }
+    NR != 1 || $0 != "fartex " $2 " stable " $4 " SHA256SUMS" { exit 1 }
+    $2 !~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$/ { exit 1 }
+    wanted != "latest" && wanted != "v" $2 && wanted != $2 { exit 1 }
+    wanted == "latest" && !allowed($2) { exit 1 }
+    $4 !~ /^[1-9][0-9]*$/ || length($4) > 19 || (length($4) == 19 && "t" $4 > "t9223372036854775807") { exit 1 }
+' || fail 4 'The signed release details did not match the requested stable release.'
+printf '%s\n' "$comment" | awk '{ print "Verified Fartex " $2 " signed at Unix timestamp " $4 }'
+# Preserve trailing newlines through command substitution and detect NUL loss.
+manifest=$(cat "$temp/SHA256SUMS" && printf .) || fail 4 'Could not read SHA256SUMS.'
+manifest=${manifest%.}
+[ "$(printf '%s' "$manifest" | wc -c)" -eq "$manifest_size" ] || fail 4 'Invalid SHA256SUMS size.'
 # The line must be exactly "<64 hex>  <asset>" (or one space, or " *"). A
 # name with a path, a longer name, or a duplicate line is not accepted.
-expected=$(LC_ALL=C awk -v asset="$asset" '
+expected=$(printf '%s' "$manifest" | LC_ALL=C awk -v asset="$asset" '
     { sub(/\r$/, "") }
     $2 == asset || $2 == "*" asset {
         count++
@@ -267,9 +288,9 @@ expected=$(LC_ALL=C awk -v asset="$asset" '
             ($0 == $1 " " asset || $0 == $1 "  " asset || $0 == $1 " *" asset)) digest=tolower($1)
     }
     END { if (count != 1 || digest == "") exit 1; print digest }
-' "$temp/SHA256SUMS") || fail 4 "SHA256SUMS must contain exactly one valid checksum for $asset. Retry with a trusted Fartex release."
+') || fail 4 "SHA256SUMS must contain exactly one valid checksum for $asset. Retry with a trusted Fartex release."
 
-download "$asset" || download_failed "$asset"
+download "$asset" "$launcher_max_bytes" || download_failed "$asset"
 sha_failed() { fail 4 'SHA-256 verification is required and failed. Install sha256sum or shasum, check the download and retry.'; }
 actual=$(sha256_of "$temp/$asset") || sha_failed
 [ "$actual" = "$expected" ] || fail 4 "The SHA-256 checksum for $asset did not match. Retry with a trusted Fartex release."
@@ -302,6 +323,27 @@ chmod 0755 "$staged" || write_failed
 # Hash the staged copy as well, so that the file we install is the file we checked.
 actual=$(sha256_of "$staged") || sha_failed
 [ "$actual" = "$expected" ] || fail 4 "The SHA-256 checksum for $asset did not match. Retry with a trusted Fartex release."
+if [ "$platform" = linux ]; then
+    # Preserve the signed pair for remote installation. Never claim generic
+    # checksum files in the user's bin directory or follow sidecar links.
+    side_dir=$bin/.fartex-release
+    [ ! -L "$side_dir" ] || write_failed
+    if [ ! -d "$side_dir" ]; then mkdir -m 700 "$side_dir" || write_failed; fi
+    [ "$(stat -c '%u:%a' "$side_dir")" = "$(id -u):700" ] || write_failed
+    for name in SHA256SUMS SHA256SUMS.minisig; do
+        [ ! -d "$side_dir/$name" ] && [ ! -L "$side_dir/$name" ] || write_failed
+    done
+    for name in SHA256SUMS SHA256SUMS.minisig; do
+        side_stage=$(mktemp "$side_dir/.stage.XXXXXXXX") || write_failed
+        if [ "$name" = SHA256SUMS ]; then
+            printf '%s' "$manifest" >"$side_stage" || write_failed
+        else
+            cat "$temp/$name" >"$side_stage" || write_failed
+        fi
+        mv -f "$side_stage" "$side_dir/$name" || write_failed
+        side_stage=
+    done
+fi
 # A rename inside one folder replaces the old launcher in one step.
 mv -f "$staged" "$target" || write_failed
 staged=

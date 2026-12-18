@@ -630,21 +630,20 @@ DRILLS = {
 
 
 def update_preflight():
-    # M8 VerifyRelease uses a detached Ed25519 signature, not a minisign
-    # file. Shape alone never authenticates a root, pin or candidate.
+    # Presence and size only. The Go verifier must authenticate the minisign
+    # envelope and match the candidate against an independent pin.
     missing = []
     for root in (REL, Path("/rel2")):
-        for name, maximum in (("SHA256SUMS", 1 << 20), ("SHA256SUMS.sig", 64), ("release.json", 8 << 20)):
+        for name, maximum in (("SHA256SUMS", 1 << 20), ("SHA256SUMS.minisig", 4096), ("release.json", 8 << 20)):
             path = root / name
             if (root.is_symlink() or not path.is_file() or path.is_symlink()
                     or not os.statvfs(root).f_flag & os.ST_RDONLY
-                    or not 0 < path.stat().st_size <= maximum
-                    or (name == "SHA256SUMS.sig" and path.stat().st_size != 64)):
+                    or not 0 < path.stat().st_size <= maximum):
                 missing.append(str(path))
     print(json.dumps(dict(drill="interrupted-update", status="not_run", qualification=False,
                           absent_or_invalid=missing, signature_verified=False,
                           reason="missing or malformed M8 inputs" if missing else
-                          "independent M8 root, pin and verified update adapter unavailable")))
+                          "independent pin and verified update adapter unavailable")))
 
 
 def key_identity():

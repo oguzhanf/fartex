@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
 	"time"
+
+	"github.com/oguzhanf/fartex/internal/release/miniverify"
 )
 
 // ReleasePin is independently authenticated, expiring metadata for SHA256SUMS.
@@ -20,7 +24,7 @@ type ReleasePin struct {
 type VerifyRequest struct {
 	Candidate                           string
 	Root                                ed25519.PublicKey
-	RootID                              string // SHA-256 fingerprint of the raw public key
+	FixtureFingerprint                  string // Caller-supplied consistency check only.
 	Channel, Version, OS, Arch, Profile string
 	HighWater                           uint64 // Required known sequence. Zero means history is unavailable.
 	Pin                                 ReleasePin
@@ -42,8 +46,13 @@ func VerifyRelease(ctx context.Context, r VerifyRequest) (VerifiedRelease, error
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	if len(r.Root) != ed25519.PublicKeySize || fixtureDigest(r.Root) != r.RootID {
-		return zero, errors.New("untrusted release root")
+	// Schema 1 reconstructs every synthetic asset. Never let its caller's
+	// fixture root authenticate a production version or channel.
+	if r.Channel != "fixture" || !fixtureVersion.MatchString(r.Version) {
+		return zero, errors.New("expected a fixture release")
+	}
+	if len(r.Root) != ed25519.PublicKeySize || fixtureDigest(r.Root) != r.FixtureFingerprint {
+		return zero, errors.New("inconsistent fixture key fingerprint")
 	}
 	if r.HighWater == 0 {
 		return zero, errors.New("missing release sequence history")
@@ -83,12 +92,14 @@ func VerifyRelease(ctx context.Context, r VerifyRequest) (VerifiedRelease, error
 	if err != nil {
 		return zero, err
 	}
-	sig, err := read("SHA256SUMS.sig", ed25519.SignatureSize)
+	sig, err := read("SHA256SUMS.minisig", miniverify.MaxSignatureSize)
 	if err != nil {
 		return zero, err
 	}
-	if !ed25519.Verify(r.Root, raw, sig) {
-		return zero, errors.New("invalid detached signature")
+	id := sha256.Sum256(r.Root)
+	packet := append(append([]byte("Ed"), id[:8]...), r.Root...)
+	if err := miniverify.Verify(base64.StdEncoding.EncodeToString(packet), raw, sig, r.Version, r.Channel); err != nil {
+		return zero, err
 	}
 	digest := fixtureDigest(raw)
 	if digest != r.Pin.Digest {

@@ -141,7 +141,7 @@ func (l *Launcher) fullChecks(ctx context.Context, home string, port int, o chec
 		registry.Detail = "registries reachable"
 		if !reachable {
 			registry.Problem = "These image sources could not be reached: " + strings.Join(unreachable, ", ") + "."
-			registry.Fix = "Check your internet connection, proxy and firewall. Without internet, use an offline bundle: fartex install --bundle FILE --sha256 HEX. Or install on another machine with fartex install --host user@server."
+			registry.Fix = "Check your internet connection, proxy and firewall. Without internet, use an offline bundle: fartex install --bundle FILE with signed release files. Or install on another machine with fartex install --host user@server."
 		}
 	}
 	add(registry)

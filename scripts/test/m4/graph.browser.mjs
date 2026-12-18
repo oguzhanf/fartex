@@ -829,6 +829,9 @@ async function exercise(theme, view, doc, groupWord) {
     if (url.origin !== origin) { off.push(url.origin); return route.abort() }
     const path = url.pathname
     if (!path.startsWith('/api/')) return route.fulfill({ path: '/portal' + (path === '/' ? '/index.html' : path) })
+    if (path === '/api/v1/attention' || path === '/api/v1/cases/' + CASE_ID + '/attention') {
+      return route.fulfill({ json: { items: [], nextCursor: null } })
+    }
     if (path.endsWith('/graph/projection')) return route.fulfill({ json: doc })
     if (path.endsWith('/graph/changes')) {
       if (deny) return route.fulfill({ status: 403, json: { error: 'forbidden' } })

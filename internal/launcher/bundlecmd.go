@@ -60,7 +60,7 @@ func (l *Launcher) bundleVerify(args []string) int {
 		fmt.Fprintln(l.out, "The SHA-256 must be 64 hexadecimal digits.")
 		return 2
 	}
-	sum, err := l.bundleChecksum(l.hostArch(), sum)
+	sum, err := l.bundleChecksum(file, l.hostArch(), sum)
 	if err != nil {
 		fmt.Fprintln(l.out, err.Error())
 		return 1
@@ -68,6 +68,10 @@ func (l *Launcher) bundleVerify(args []string) int {
 	manifest, err := release.ReadBundle(file, sum, "")
 	if err != nil {
 		fmt.Fprintf(l.out, "The bundle was refused: %s.\n", err)
+		return 1
+	}
+	if manifest.Version != l.info.Version {
+		fmt.Fprintln(l.out, "The bundle version differs from the signed release.")
 		return 1
 	}
 	fmt.Fprintf(l.out, "The bundle is valid. Fartex %s for %s, %d images:\n", manifest.Version, manifest.Arch, len(manifest.Images))
@@ -125,7 +129,7 @@ func (l *Launcher) printBundleResult(out string) int {
 		fmt.Fprintln(l.out, "The bundle cannot be read back.")
 		return 1
 	}
-	fmt.Fprintf(l.out, "Bundle written to %s\nSHA-256 %s\nGive this checksum to fartex install --bundle with --sha256, or take it from the release's SHA256SUMS file.\n", out, sum)
+	fmt.Fprintf(l.out, "Bundle written to %s\nSHA-256 %s\nInstallation requires the publisher’s signed SHA256SUMS and SHA256SUMS.minisig beside the bundle.\n", out, sum)
 	return 0
 }
 

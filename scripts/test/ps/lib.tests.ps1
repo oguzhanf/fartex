@@ -32,6 +32,20 @@ function Get-HitCount { if (Test-Path -LiteralPath $ProxyHitsFile) { @(Get-Conte
 
 Write-Output "PowerShell $($PSVersionTable.PSVersion) on $([Environment]::OSVersion.Platform)"
 
+Test-Case 'bootstrap requires the pinned key and exposes no unsigned mode' {
+    Assert-True ($publicKey -ceq 'RWT9mKORqrZNYsOGjSOubXX4cBr2Rq9PZKy30YjZ4/Mxid4EiJYfMX+L') 'wrong public key'
+    Assert-True (-not (Get-Command -Name $Script).Parameters.ContainsKey('AllowUnsigned')) 'unsigned override present'
+}
+
+Test-Case 'temporary directory creation supplies the ACL atomically' {
+    # Linux skips the Windows setup in installer-trust.sh. Check both .NET
+    # creation paths here, since checking the resulting ACL misses a late fixup.
+    $source = [IO.File]::ReadAllText($Script)
+    Assert-True ($source -notmatch 'Set-Acl\s|CreateDirectory\(\s*\$temporaryDirectory\s*\)') 'unprotected creation or late ACL change'
+    Assert-True ($source -match 'SetAccessRuleProtection\(\s*\$true,\s*\$false\)') 'inherited rules still enabled'
+    Assert-True ($source -match 'Create(?:Directory)?\([^)]*\$acl\s*\)') 'creation lacks a security descriptor'
+}
+
 Test-Case 'Get-ReleaseUri accepts https and loopback http' {
     foreach ($u in 'https://github.com/oguzhanf/fartex/releases', 'http://127.0.0.1:8080/x', 'http://127.0.0.1/x', 'http://localhost:9/x', 'http://localhost') {
         [void](Get-ReleaseUri $u)
@@ -49,10 +63,15 @@ $sums = @{
     ok        = "$('a' * 64)  fartex-windows-amd64.exe"
     upper     = "$('A' * 64)  fartex-windows-amd64.exe"
     star      = "$('b' * 64) *fartex-windows-amd64.exe"
-    tab       = "$('c' * 64)`tfartex-windows-amd64.exe"
+    one       = "$('c' * 64) fartex-windows-amd64.exe"
     other     = "$('a' * 64)  fartex-linux-amd64`n$('d' * 64)  fartex-windows-amd64.exe"
 }
 $bad = @{
+    tab       = "$('c' * 64)`tfartex-windows-amd64.exe"
+    spaces    = "$('c' * 64)   fartex-windows-amd64.exe"
+    starspace = "$('c' * 64)  *fartex-windows-amd64.exe"
+    mixed     = "$($sums.ok)`n$($sums.ok) extra"
+    tabdup    = "$($sums.ok)`n$('a' * 64)`tfartex-windows-amd64.exe"
     dup       = "$('a' * 64)  fartex-windows-amd64.exe`n$('a' * 64)  fartex-windows-amd64.exe"
     path      = "$('a' * 64)  ./fartex-windows-amd64.exe"
     path2     = "$('a' * 64)  dir\fartex-windows-amd64.exe"
@@ -67,40 +86,42 @@ $bad = @{
     leading   = "x $('a' * 64)  fartex-windows-amd64.exe"
     empty     = ''
 }
-function Write-Manifest([string]$Text) {
-    $p = Join-Path $work ([Guid]::NewGuid().ToString('N'))
-    [IO.File]::WriteAllText($p, $Text + "`n")
-    $p
-}
 Test-Case 'Get-ExpectedChecksum accepts valid manifest lines' {
     foreach ($k in $sums.Keys) {
-        $r = Get-ExpectedChecksum -ManifestPath (Write-Manifest $sums[$k]) -AssetName 'fartex-windows-amd64.exe'
+        $r = Get-ExpectedChecksum -Manifest $sums[$k] -AssetName 'fartex-windows-amd64.exe'
         Assert-True ($r -match '^[0-9a-fA-F]{64}$') "form '$k' gave '$r'"
     }
-    $r = Get-ExpectedChecksum -ManifestPath (Write-Manifest $sums.other) -AssetName 'fartex-windows-amd64.exe'
+    $r = Get-ExpectedChecksum -Manifest $sums.other -AssetName 'fartex-windows-amd64.exe'
     Assert-True ($r -ceq ('d' * 64)) 'picked the wrong line'
 }
 Test-Case 'Get-ExpectedChecksum accepts CRLF' {
-    $p = Join-Path $work 'crlf'
-    [IO.File]::WriteAllText($p, "$('a' * 64)  fartex-windows-amd64.exe`r`n")
-    Assert-True ((Get-ExpectedChecksum -ManifestPath $p -AssetName 'fartex-windows-amd64.exe') -ceq ('a' * 64)) 'CRLF not accepted'
+    Assert-True ((Get-ExpectedChecksum -Manifest "$($sums.ok)`r`n" -AssetName 'fartex-windows-amd64.exe') -ceq ('a' * 64)) 'CRLF not accepted'
 }
 Test-Case 'Get-ExpectedChecksum refuses crafted manifests' {
     foreach ($k in $bad.Keys) {
-        $r = Get-ExpectedChecksum -ManifestPath (Write-Manifest $bad[$k]) -AssetName 'fartex-windows-amd64.exe'
+        $r = Get-ExpectedChecksum -Manifest $bad[$k] -AssetName 'fartex-windows-amd64.exe'
         Assert-True ($null -eq $r) "form '$k' accepted: '$r'"
     }
 }
 
 $asset = 'fartex-windows-amd64.exe'
-function Save-Test([string]$Path, [string]$Name = 'out') {
+function Save-Test([string]$Path, [long]$MaxBytes = 1048576) {
+    $Name = 'out'
     $dest = Join-Path $work ($Name + [Guid]::NewGuid().ToString('N'))
-    Save-ReleaseAsset -Uri (Get-ReleaseUri "$Base/$Path") -Destination $dest -DownloadProxy $null
+    Save-ReleaseAsset -Uri (Get-ReleaseUri "$Base/$Path") -Destination $dest -DownloadProxy $null -MaxBytes $MaxBytes
     $dest
 }
 Test-Case 'Save-ReleaseAsset downloads a file' {
     $f = Save-Test "good/latest/download/$asset"
     Assert-True ((Get-Content -LiteralPath $f -Raw) -match 'fake-launcher release=latest') 'wrong content'
+}
+Test-Case 'Save-ReleaseAsset enforces inclusive byte limits on all three downloads' {
+    foreach ($file in 'SHA256SUMS', 'SHA256SUMS.minisig', $asset) {
+        $path = "good/latest/download/$file"
+        $length = (Get-Item -LiteralPath (Save-Test $path)).Length
+        [void](Save-Test $path -MaxBytes $length)
+        Assert-Failure { [void](Save-Test $path -MaxBytes ($length - 1)) } "accepted oversized $file"
+    }
 }
 Test-Case 'Save-ReleaseAsset refuses a missing file (404)' { Assert-Failure { [void](Save-Test "good/download/v9.9.9/$asset") } '404 accepted' }
 Test-Case 'Save-ReleaseAsset refuses an empty file' { Assert-Failure { [void](Save-Test "empty/latest/download/$asset") } 'empty file accepted' }
@@ -115,7 +136,7 @@ Test-Case 'Save-ReleaseAsset uses the given proxy for https' {
     $before = Get-HitCount
     $proxy = [System.Net.WebProxy]::new($ProxyUrl)
     $dest = Join-Path $work 'proxied'
-    Assert-Failure { Save-ReleaseAsset -Uri (Get-ReleaseUri 'https://fartex.invalid/x') -Destination $dest -DownloadProxy $proxy } 'download did not fail'
+    Assert-Failure { Save-ReleaseAsset -Uri (Get-ReleaseUri 'https://fartex.invalid/x') -Destination $dest -DownloadProxy $proxy -MaxBytes 1024 } 'download did not fail'
     if ($before -ge 0) { Assert-True ((Get-HitCount) -gt $before) 'the proxy was not contacted' }
 }
 

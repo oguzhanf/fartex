@@ -170,14 +170,19 @@ func (s *GraphSnapshot) projectEdges(aliases map[string]string) {
 	s.Assertions = kept
 }
 
+// Keep the ETag and the document on the same public event watermark. Restricted
+// containment invalidations belong to the separately authorized projection.
+const graphVersionSQL = `SELECT COALESCE((SELECT max(id) FROM case_events
+		WHERE case_id = $1 AND type NOT LIKE 'containment.%'), 0),
+		(SELECT count(*) FROM endpoints WHERE id NOT IN (SELECT endpoint_id FROM collections WHERE case_id = $1))`
+
 // GraphVersion returns the version and the number of endpoints in the fleet that
 // this case does not use. The API makes its ETag from both.
 func (db *DB) GraphVersion(ctx context.Context, caseID string) (version int64, outside int, err error) {
 	if _, err := db.GetCase(ctx, caseID); err != nil {
 		return 0, 0, err
 	}
-	err = db.QueryRow(ctx, `SELECT COALESCE((SELECT max(id) FROM case_events WHERE case_id = $1), 0),
-		(SELECT count(*) FROM endpoints WHERE id NOT IN (SELECT endpoint_id FROM collections WHERE case_id = $1))`, caseID).Scan(&version, &outside)
+	err = db.QueryRow(ctx, graphVersionSQL, caseID).Scan(&version, &outside)
 	return version, outside, err
 }
 
@@ -241,8 +246,7 @@ func readGraph(ctx context.Context, tx pgx.Tx, caseID string, maxNodes int, doc 
 	if !exists {
 		return ErrNotFound
 	}
-	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT max(id) FROM case_events WHERE case_id = $1), 0),
-		(SELECT count(*) FROM endpoints WHERE id NOT IN (SELECT endpoint_id FROM collections WHERE case_id = $1))`, caseID).
+	if err := tx.QueryRow(ctx, graphVersionSQL, caseID).
 		Scan(&doc.Version, &doc.EndpointsOutside); err != nil {
 		return err
 	}

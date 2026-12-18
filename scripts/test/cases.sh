@@ -7,6 +7,22 @@ S=/scripts/install.sh
 root=$(mktemp -d)
 trap 'rm -rf "$root"' 0
 
+# The matrix isolates transport and staging. installer-trust.sh separately
+# exercises real cryptography, wrong keys and verifier absence.
+mkdir "$root/tools"
+cat >"$root/tools/minisign" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$FX_LOG.mini"
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -x ]; then cat "$2"; exit; fi
+    shift
+done
+exit 1
+EOF
+chmod +x "$root/tools/minisign"
+PATH=$root/tools:$PATH
+export PATH
+
 have() { command -v "$1" >/dev/null 2>&1; }
 if have curl; then DL=curl
 elif have wget && wget --version 2>/dev/null | grep -q '^GNU Wget'; then DL=wget
@@ -37,6 +53,12 @@ lacks() { ! grep -qF -- "$1" "$2" || die "$2 contains '$1'"; }
 tmp_clean() { [ -z "$(ls -A "$W/tmp")" ] || die "temp folder left behind: $(ls -lAR "$W/tmp")"; }
 no_launch() { [ ! -s "$W/launcher.log" ] || die "launcher ran: $(cat "$W/launcher.log")"; }
 nothing_installed() { absent "$T"; if [ -d "$BIN" ]; then [ -z "$(ls -A "$BIN")" ] || die "leftovers in bin: $(ls -A "$BIN")"; fi; }
+installed_files() {
+    [ "$(LC_ALL=C ls -A "$BIN")" = "$(printf '.fartex-release\nfartex')" ] || die "unexpected files in bin"
+    [ "$(stat -c %a "$BIN/.fartex-release")" = 700 ] || die 'sidecar folder is not private'
+    exists "$BIN/.fartex-release/SHA256SUMS"
+    exists "$BIN/.fartex-release/SHA256SUMS.minisig"
+}
 count() { n=$(grep -cF -- "$1" "$2" 2>/dev/null); echo "${n:-0}"; }
 shim() { # shim NAME 'body' : create a PATH shim
     printf '#!/bin/sh\n%s\n' "$2" >"$W/shim/$1"; chmod +x "$W/shim/$1"
@@ -72,14 +94,10 @@ c_non_https_refused() {
         nothing_installed; tmp_clean
     done
 }
-c_require_signature_placeholder() {
+c_unsigned_option_refused() {
     setup
-    inst --require-signature; rc_is 4
-    has 'A signature is required' "$W/out"; nothing_installed; no_launch; tmp_clean
-}
-c_placeholder_warns() {
-    setup
-    inst --no-run; has 'placeholder minisign key' "$W/out"
+    inst --allow-unsigned; rc_is 1
+    nothing_installed; no_launch; tmp_clean
 }
 c_no_downloader() {
     [ "$DL" = none ] || return 0
@@ -96,7 +114,9 @@ c_happy() {
     lacks '--yes' "$W/launcher.log"
     has "Installed $T" "$W/out"; tmp_clean
     absent "$W/home/.profile"
-    [ "$(ls -A "$BIN")" = fartex ] || die "extra files in bin: $(ls -A "$BIN")"
+    installed_files
+    has '0.1.0' "$W/out"
+    has '1700000000' "$W/out"
     "$T" probe | grep -q 'args=probe' || die 'installed launcher does not run'
 }
 c_no_run() { setup; inst --no-run; rc_is 0; exists "$T"; no_launch; tmp_clean; }
@@ -108,8 +128,16 @@ c_passes_flags() {
 c_pinned_version() {
     setup
     inst --version v0.0.1; rc_is 0; has 'release=0.0.1' "$W/launcher.log"
+    inst --version v0.1.0; rc_is 0; has 'release=0.1.0' "$W/launcher.log"
     setup
     inst; rc_is 0; has 'release=latest' "$W/launcher.log"
+}
+c_sidecar_symlink() {
+    setup
+    mkdir -p "$BIN" "$W/unrelated"
+    ln -s "$W/unrelated" "$BIN/.fartex-release"
+    inst; rc_is 5; absent "$T"; no_launch; tmp_clean
+    [ -z "$(ls -A "$W/unrelated")" ] || die 'wrote through a directory link'
 }
 c_arm64_selects_arm64_asset() {
     setup
@@ -229,7 +257,7 @@ c_rerun_replaces_atomically() {
     : >"$W/stop"; wait "$reader"
     [ ! -s "$W/reader" ] || die "launcher was missing or partial during replace: $(sort "$W/reader" | uniq -c)"
     [ "$(cat "$T")" = "$b" ] || die 'final launcher is not the latest'
-    [ "$(ls -A "$BIN")" = fartex ] || die "extra files in bin: $(ls -A "$BIN")"
+    installed_files
 }
 c_interrupt_leaves_no_temp() {
     sig=$1
@@ -265,22 +293,15 @@ c_proxy_not_used_for_loopback() {
 }
 c_signature_real_key() {
     setup
-    sed 's/^public_key=.*/public_key=RWQtestkey0123456789/' "$S" >"$W/install-key.sh"; SCRIPT=$W/install-key.sh
-    inst --no-run --yes; rc_is 4; has 'Install minisign' "$W/out"; has '--allow-unsigned' "$W/out"; nothing_installed; tmp_clean
-    inst --no-run; rc_is 4; nothing_installed; tmp_clean
-    inst --no-run --require-signature; rc_is 4; nothing_installed
-    inst --no-run --require-signature --allow-unsigned; rc_is 4; nothing_installed
-    inst --no-run --allow-unsigned; rc_is 0; exists "$T"; rm -f "$T"
-    has 'WARNING:' "$W/out"; has 'signature' "$W/out"; has 'checksum' "$W/out"
-    REL=tampered; inst --no-run --allow-unsigned; rc_is 4; nothing_installed; REL=good
-    # shellcheck disable=SC2016 # the shim expands its own variables
-    shim minisign 'echo "$@" >>"$FX_LOG.mini"; exit 0'
-    inst --no-run; rc_is 0; exists "$T"; rm -f "$T"
-    has '-Vm' "$W/launcher.log.mini"; has '-P RWQtestkey0123456789' "$W/launcher.log.mini"
+    inst --no-run --require-signature; rc_is 0; exists "$T"
+    has '-H' "$W/launcher.log.mini"
+    has '-P RWT9mKORqrZNYsOGjSOubXX4cBr2Rq9PZKy30YjZ4/Mxid4EiJYfMX+L' "$W/launcher.log.mini"
     has 'SHA256SUMS.minisig' "$W/launcher.log.mini"
-    shim minisign 'exit 1'
-    inst --no-run --yes; rc_is 4; has 'did not verify' "$W/out"; nothing_installed; tmp_clean
-    inst --no-run --allow-unsigned; rc_is 4; has 'did not verify' "$W/out"; nothing_installed; tmp_clean
+    setup
+    shim minisign 'echo "fartex 0.1.0 stable 1700000000 SHA256SUMS"; exit 1'
+    inst --yes; rc_is 4; has 'did not verify' "$W/out"; nothing_installed; no_launch; tmp_clean
+    shim minisign 'exit 0'
+    inst --yes; rc_is 4; nothing_installed; no_launch; tmp_clean
 }
 c_private_temp_folder() {
     [ "$DL" = curl ] || return 0
@@ -303,10 +324,10 @@ if [ -n "${FX_CASES:-}" ]; then   # stress mode: FX_CASES="c_interrupt_term c_ha
     printf 'SUMMARY ran=%s failed=%s\n' "$ran" "$failed"; [ "$failed" = 0 ]; exit
 fi
 for c in c_help c_bad_options c_unsupported_arch c_unsupported_os c_non_https_refused \
-         c_require_signature_placeholder c_placeholder_warns c_no_downloader; do run $c; done
+         c_unsigned_option_refused c_no_downloader; do run $c; done
 if [ "$DL" != none ]; then
     for c in c_happy c_no_run c_passes_flags c_pinned_version c_arm64_selects_arm64_asset c_tampered \
-             c_missing_asset c_missing_signature_file c_unknown_version c_empty_download \
+             c_missing_asset c_missing_signature_file c_unknown_version c_empty_download c_sidecar_symlink \
              c_checksum_line_traps c_checksum_line_forms c_redirect_to_http_refused \
              c_toctou_staged_file_rechecked c_readonly_home c_target_is_directory c_home_not_absolute \
              c_install_dir_override c_no_tty_optional_defaults_no c_no_path_flag_wins c_add_to_path_once \

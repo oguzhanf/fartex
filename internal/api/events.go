@@ -24,6 +24,10 @@ var (
 	eventWriteDeadline = 30 * time.Second
 )
 
+// Session, case and delegation checks cover at most one batch and 500 ms,
+// including the time spent projecting frames and flushing a slow connection.
+const eventAccessInterval = 500 * time.Millisecond
+
 // streamEvents sends the events of one case as Server-Sent Events. Each event
 // has an id (the case_events id), an event name (its type) and JSON data (its
 // payload). With a Last-Event-ID header, or a last_event_id query value for a
@@ -72,6 +76,22 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(auth.CookieName); err == nil {
 		sessionToken = cookie.Value
 	}
+	ctx = ledger.WithContainmentSession(ctx, sessionToken)
+	containmentScope := func(ctx context.Context) (string, error) {
+		if !registered {
+			return "", nil
+		}
+		fp, err := s.backend.Ledger.ContainmentScope(ctx, caseID, actor)
+		if errors.Is(err, ledger.ErrNotFound) {
+			return "", nil
+		}
+		return fp, err
+	}
+	initialScope, err := containmentScope(ctx)
+	if err != nil {
+		containmentFailure(w, "stream", err)
+		return
+	}
 	readAnalysis := func() (analysis.Progress, error) {
 		queryCtx, cancel := context.WithTimeout(ctx, databaseCheckTimeout)
 		defer cancel()
@@ -87,8 +107,13 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	header.Set("Content-Type", "text/event-stream")
 	header.Set("Cache-Control", "no-store")
 	header.Set("X-Accel-Buffering", "no")
+	var accessUntil time.Time
 	write := func(format string, args ...any) error {
-		_ = controller.SetWriteDeadline(time.Now().Add(eventWriteDeadline)) // each write restarts the deadline
+		deadline := time.Now().Add(eventWriteDeadline)
+		if !accessUntil.IsZero() && accessUntil.Before(deadline) {
+			deadline = accessUntil
+		}
+		_ = controller.SetWriteDeadline(deadline)
 		if _, err := fmt.Fprintf(w, format, args...); err != nil {
 			return err
 		}
@@ -104,8 +129,18 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		if err := write("event: reach.access_changed\ndata: {}\n\n"); err != nil {
 			return
 		}
+		if initialScope != "" {
+			if err := write("event: containment.access_changed\ndata: {}\n\n"); err != nil {
+				return
+			}
+		}
 	}
 	checkAccess := func() error {
+		// Invalidations can still be sent when the previous access expired.
+		accessUntil = time.Time{}
+		deadline := time.Now().Add(eventAccessInterval)
+		ctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
 		session, err := s.backend.Auth.Authenticate(ctx, sessionToken)
 		if errors.Is(err, auth.ErrNoSession) || err == nil && session.Operator.ID != actor {
 			_ = write("event: session.ended\ndata: {}\n\n")
@@ -122,6 +157,11 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			_ = write("event: reach.access_changed\ndata: {}\n\n")
 			return errClientGone
 		}
+		if fp, err := containmentScope(ctx); err != nil || fp != initialScope {
+			_ = write("event: containment.access_changed\ndata: {}\n\n")
+			return errClientGone
+		}
+		accessUntil = deadline
 		return nil
 	}
 
@@ -135,11 +175,6 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, event := range events {
-				if registered || strings.HasPrefix(event.Type, "agent.") {
-					if err := checkAccess(); err != nil {
-						return err
-					}
-				}
 				eventType, data, err := s.visibleCaseEvent(ctx, event, actor, registered)
 				if err != nil {
 					return err
@@ -147,6 +182,13 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 				last = event.ID
 				if eventType == "" {
 					continue
+				}
+				// A slow projection or previous write can exhaust a batch's
+				// authorization window. Check again immediately before delivery.
+				if !time.Now().Before(accessUntil) {
+					if err := checkAccess(); err != nil {
+						return err
+					}
 				}
 				if err := write("id: %d\nevent: %s\ndata: %s\n\n", event.ID, eventType, data); err != nil {
 					return errClientGone
@@ -170,6 +212,12 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	// On reconnect an empty current scope can also be a withdrawal. Frames
 	// never carry or advance a case_events replay ID.
 	if analysisErr == nil && (analysisBefore.ScopeToken != "" || s.backend.EventReader != nil && given != "") {
+		if !time.Now().Before(accessUntil) {
+			if err := checkAccess(); err != nil {
+				logStreamError(err)
+				return
+			}
+		}
 		if err := write("event: analysis.updated\ndata: {}\n\n"); err != nil {
 			return
 		}
@@ -233,6 +281,16 @@ func (state *analysisStreamState) changed(current analysis.Progress, now time.Ti
 }
 
 func (s *Server) visibleCaseEvent(ctx context.Context, event ledger.CaseEvent, actor string, registered bool) (string, []byte, error) {
+	if strings.HasPrefix(event.Type, "containment.") {
+		var ref struct {
+			Request string `json:"request_id"`
+		}
+		if !registered || event.Type != "containment.updated" || json.Unmarshal(event.Payload, &ref) != nil ||
+			!s.backend.Ledger.ContainmentEventVisible(ctx, event.CaseID, actor, ref.Request) {
+			return "", nil, nil
+		}
+		return "containment.updated", []byte("{}"), nil
+	}
 	switch event.Type {
 	case ledger.EventAgentRun, ledger.EventAgentStep, ledger.EventAgentNote:
 		// Roster access controls only agent frames, including historical replay.

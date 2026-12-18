@@ -295,15 +295,15 @@ func (l *Launcher) installRemote(ctx context.Context, opts installOptions) int {
 		}
 	}
 	if launcher == "" {
-		return fail("Give the launcher for the server with --remote-launcher fartex-linux-%s. Download it from the release page together with SHA256SUMS in the same folder.", arch)
+		return fail("Give the launcher for the server with --remote-launcher fartex-linux-%s. Download it from the release page together with SHA256SUMS and SHA256SUMS.minisig in the same folder.", arch)
 	}
-	sum, err := l.verifiedLauncherSum(ctx, launcher, opts.remoteLauncher != "", opts.remoteLauncherSum)
+	sum, err := l.verifiedLauncherSum(launcher, arch, opts.remoteLauncherSum)
 	if err != nil {
 		return fail("%s.", capitalFirst(strings.TrimSuffix(err.Error(), ".")))
 	}
 	var bsum string
 	if opts.bundle != "" {
-		bsum, err = l.bundleChecksum(arch, opts.sha256)
+		bsum, err = l.bundleChecksum(opts.bundle, arch, opts.sha256)
 		if err != nil {
 			return fail("%s", err)
 		}
@@ -343,7 +343,20 @@ func (l *Launcher) installRemote(ctx context.Context, opts installOptions) int {
 		command += " --install-podman"
 	}
 	if opts.bundle != "" {
-		remoteBundle := dir + "/bundle-" + bsum[:12] + ".tar"
+		bundleDir := dir + "/bundle-" + bsum[:12]
+		name := filepath.Base(opts.bundle)
+		if !remotePathPattern.MatchString(name) || !validRemotePath(name) {
+			return fail("Invalid remote bundle name.")
+		}
+		if r := l.ssh(ctx, home, target, opts.identity, "umask 077 && mkdir -p -- "+remoteFileArg(bundleDir)); !r.ok() {
+			return fail("Cannot prepare the remote bundle directory.")
+		}
+		for _, sidecar := range []string{"SHA256SUMS", "SHA256SUMS.minisig"} {
+			if err := l.upload(ctx, home, target, opts, filepath.Join(filepath.Dir(opts.bundle), sidecar), bundleDir+"/"+sidecar); err != nil {
+				return fail("%s.", capitalFirst(err.Error()))
+			}
+		}
+		remoteBundle := bundleDir + "/" + name
 		fmt.Fprintln(l.out, "Sending the bundle to the server.")
 		if err := l.upload(ctx, home, target, opts, opts.bundle, remoteBundle); err != nil {
 			return fail("%s.", capitalFirst(err.Error()))
@@ -406,35 +419,38 @@ func (l *Launcher) remotePort(ctx context.Context, home string, t sshTarget, opt
 	return state.Port
 }
 
-// verifiedLauncherSum returns the SHA-256 of the launcher to upload. A launcher
-// given on the command line must match signed release sums or an explicit sum.
-func (l *Launcher) verifiedLauncherSum(ctx context.Context, path string, external bool, supplied string) (string, error) {
-	sum, err := release.FileSHA256(path)
+// A file read from disk for upload must be authenticated even if it is
+// the path returned by os.Executable. Its contents could have changed.
+func (l *Launcher) verifiedLauncherSum(file, arch, supplied string) (string, error) {
+	asset := "fartex-linux-" + arch
+	dir, name := filepath.Dir(file), filepath.Base(file)
+	if name != asset && name != "fartex" {
+		return "", fmt.Errorf("use the signed fartex-linux-%s release file with --remote-launcher", arch)
+	}
+	if name == "fartex" {
+		// Only an absent bootstrap directory permits adjacent sidecars.
+		metadata := filepath.Join(dir, ".fartex-release")
+		info, err := os.Lstat(metadata)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			// Older installations keep both files beside the launcher.
+		case err != nil:
+			return "", err
+		case !info.IsDir() || info.Mode()&os.ModeSymlink != 0:
+			return "", errors.New("invalid .fartex-release directory")
+		default:
+			dir = metadata
+		}
+	}
+	// The signed entry always keeps the platform name.
+	want, err := l.signedChecksum(filepath.Join(dir, asset), supplied)
 	if err != nil {
-		return "", fmt.Errorf("the launcher %s cannot be read", path)
+		return "", err
 	}
-	if !external {
-		return sum, nil
+	sum, err := release.FileSHA256(file)
+	if err != nil || sum != want {
+		return "", errors.New("the launcher does not match the signed SHA256SUMS")
 	}
-	sumsPath := filepath.Join(filepath.Dir(path), "SHA256SUMS")
-	if ok, _ := release.VerifySignature(ctx, sumsPath, sumsPath+".minisig", release.PlaceholderKey, l.runner.Run); ok {
-		data, err := os.ReadFile(sumsPath)
-		if err != nil {
-			return "", errors.New("the signed SHA256SUMS could not be read")
-		}
-		sums, err := release.ParseSums(string(data))
-		if err != nil || sums[filepath.Base(path)] != sum || supplied != "" && !strings.EqualFold(sum, supplied) {
-			return "", errors.New("the launcher does not match the signed SHA256SUMS")
-		}
-		return sum, nil
-	}
-	if supplied == "" {
-		return "", errors.New("a remote launcher needs signed SHA256SUMS or an independently verified checksum given with --sha256 (or --remote-launcher-sha256)")
-	}
-	if !strings.EqualFold(sum, supplied) {
-		return "", errors.New("the launcher does not match the checksum you gave, so it was not sent")
-	}
-	fmt.Fprintln(l.out, "Warning: Fartex is trusting this remote launcher on your word using the checksum you supplied.")
 	return sum, nil
 }
 

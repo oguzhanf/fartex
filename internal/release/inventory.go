@@ -175,7 +175,8 @@ func RegisteredMaterial(name, version string) string {
 		return "Apache-2.0 AND MIT"
 	case [2]string{"golang.org/x/crypto", "v0.56.0"}, [2]string{"golang.org/x/sys", "v0.48.0"}, [2]string{"github.com/google/uuid", "v1.6.0"}, [2]string{"YARA-X", "1.25.0"}:
 		return "BSD-3-Clause"
-	case [2]string{"github.com/anthropics/anthropic-sdk-go", "v1.84.0"},
+	case [2]string{"aead.dev/minisign", "v0.4.0"},
+		[2]string{"github.com/anthropics/anthropic-sdk-go", "v1.84.0"},
 		[2]string{"node", "22.16.0-bookworm-slim"},
 		[2]string{"github.com/duckdb/duckdb-go/v2", "v2.20001.0"},
 		[2]string{"github.com/duckdb/duckdb-go-bindings", "v0.20001.0"},

@@ -10,13 +10,14 @@ import (
 
 type installOptions struct {
 	yes, dryRun, rollback, noOpen, installPodman bool
+	allowDowngrade                               bool
 	port                                         int
 	bundle, sha256, registry, runtimeName        string
 	host, identity, hostKey, remoteHome          string
 	remoteLauncher, remoteLauncherSum            string
 }
 
-const installUsage = "Usage: fartex install [--yes] [--dry-run] [--port N] [--engine docker|podman] [--bundle FILE --sha256 HEX] [--registry PATH] [--host USER@SERVER [--identity FILE] [--host-key-fingerprint SHA256:...] [--remote-launcher FILE --remote-launcher-sha256 HEX]] [--rollback] [--no-open] [--install-podman]"
+const installUsage = "Usage: fartex install [--yes] [--dry-run] [--port N] [--engine docker|podman] [--bundle FILE [--sha256 HEX]] [--registry PATH] [--host USER@SERVER [--identity FILE] [--host-key-fingerprint SHA256:...] [--remote-launcher FILE [--remote-launcher-sha256 HEX]]] [--rollback] [--no-open] [--install-podman]"
 
 func parseInstallOptions(args []string) (installOptions, string) {
 	var o installOptions

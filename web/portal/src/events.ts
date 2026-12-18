@@ -119,6 +119,7 @@ export function openEventStream(o: StreamOptions): EventStreamHandle {
   let lastNum = -Infinity;
   if (lastId !== undefined && Number.isFinite(Number(lastId))) lastNum = Number(lastId);
   const state = (s: LiveState) => {
+    if (!closed && typeof window !== "undefined") window.dispatchEvent(new Event(o.url + ":attention:" + (s.kind === "live" ? "sync" : "lost")));
     if (!closed) o.onState(s);
   };
   const analysis = (notice: "refresh" | "access") => {
@@ -137,6 +138,10 @@ export function openEventStream(o: StreamOptions): EventStreamHandle {
         lastNum = n;
       }
       lastId = e.id;
+    }
+    if (typeof window !== "undefined" && ["reach.access_changed", "reach.updated", "graph.changed", "agent.run"].includes(e.type)) {
+      window.dispatchEvent(new CustomEvent(o.url + ":attention:" + (e.type === "reach.access_changed" ? "access" : "change"),
+        { detail: { type: e.type, data: e.type === "reach.updated" ? e.data : "" } }));
     }
     if (e.type === "reach.access_changed") analysis("refresh");
     o.onEvent(e);

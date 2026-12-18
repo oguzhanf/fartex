@@ -17,7 +17,7 @@ import (
 // The launcher is built independently of the ledger. The real restore test
 // checks this contract against the embedded migrations. An archive must have
 // exactly one COPY block for every table, including those that are empty.
-const restoreSchemaVersion = 52
+const restoreSchemaVersion = 53
 
 const restoreTables = `
 agent_authorities agent_epochs agent_exercises agent_handoffs agent_notes agent_permits
@@ -29,13 +29,14 @@ brief_delivery brief_judgements brief_previews brief_records brief_releases brie
 brief_slots brief_sources brief_triggers brief_visibility brief_work brokered_artifacts
 brokered_audit brokered_checkpoints brokered_download_permissions brokered_execution
 brokered_objects brokered_outcomes brokered_rotation brokered_sessions case_events cases
-collection_files collections containment_admission_profiles containment_admissions
+collection_files collections containment_admission_profiles containment_admissions containment_audit
+containment_audit_head
 containment_clearance_audit containment_clearances containment_control containment_decisions
 containment_delegations containment_dispatch_receipts containment_dispatches
 containment_endpoints containment_grants containment_inventory containment_jobs
 containment_members containment_observation_evidence containment_observations containment_observers
 containment_parents containment_rearms containment_recovery_receipts containment_release_proofs containment_release_proposals
-containment_requests containment_reviews
+containment_refusal_counts containment_requests containment_reviews
 containment_stop_events containment_stop_operators containment_stop_state containment_targets
 custody_events custody_grants detection_match_keys
 detection_runs edge_sources edges endpoints entities evidence finding_entities

@@ -97,7 +97,7 @@ func (l *Launcher) printAlternatives(result preflightResult, registryDown bool) 
 			advice = append(advice, "If you cannot start the engine, use the other one if it is installed (--runtime podman or --runtime docker), or install on a Linux server with --host user@server.")
 		case "registry":
 			advice = append(advice,
-				"Another way, with no internet on this machine: copy the offline bundle fartex-bundle-"+l.info.Version+"-"+l.hostArch()+".tar and run fartex install --bundle FILE --sha256 HEX (the checksum is in SHA256SUMS).",
+				"Another way, with no internet on this machine: copy the offline bundle fartex-bundle-"+l.info.Version+"-"+l.hostArch()+".tar and run fartex install --bundle FILE with SHA256SUMS and SHA256SUMS.minisig beside it.",
 				"Another way: install on a Linux server that has internet, with fartex install --host user@server.")
 			if l.getenv("HTTPS_PROXY") == "" && l.getenv("https_proxy") == "" {
 				advice = append(advice, "If your network needs a proxy, set HTTPS_PROXY and set the same proxy for the container engine.")
@@ -117,29 +117,25 @@ func (l *Launcher) printAlternatives(result preflightResult, registryDown bool) 
 	}
 }
 
-// checkBundleFile makes sure that a checksum for the bundle is known, from
-// --sha256 or from the release, and that the bundle is for this machine.
+// Operator-supplied and embedded checksums are additional constraints.
 func (l *Launcher) checkBundleFile(opts *installOptions) error {
 	if _, err := os.Stat(opts.bundle); err != nil {
 		return fmt.Errorf("The bundle %s cannot be read: %v.", opts.bundle, pathError(err))
 	}
-	sum, err := l.bundleChecksum(l.hostArch(), opts.sha256)
+	sum, err := l.bundleChecksum(opts.bundle, l.hostArch(), opts.sha256)
 	opts.sha256 = sum
 	return err
 }
 
-func (l *Launcher) bundleChecksum(arch, supplied string) (string, error) {
-	if want := l.info.Bundles[arch]; want != "" {
-		if supplied != "" && !strings.EqualFold(supplied, want) {
-			return "", errors.New("The --sha256 checksum differs from the checksum compiled into this release.")
-		}
-		return want, nil
+func (l *Launcher) bundleChecksum(file, arch, supplied string) (string, error) {
+	sum, err := l.signedChecksum(file, supplied)
+	if err != nil {
+		return "", err
 	}
-	if supplied == "" {
-		return "", errors.New("There is no compiled-in bundle checksum. Give the expected checksum with --sha256 HEX.")
+	if want := l.info.Bundles[arch]; want != "" && sum != want {
+		return "", errors.New("The signed bundle checksum differs from the checksum compiled into this release.")
 	}
-	fmt.Fprintln(l.out, "Warning: Fartex is trusting this bundle on your word using the checksum you supplied.")
-	return strings.ToLower(supplied), nil
+	return sum, nil
 }
 
 func pathError(err error) string {

@@ -225,6 +225,9 @@ var matrix = map[string]decision{
 	"containment_endpoints":         {},
 	"containment_recovery_receipts": {},
 	"containment_clearance_audit":   {},
+	"containment_audit":             {},
+	"containment_audit_head":        {},
+	"containment_refusal_counts":    {},
 }
 
 // agentsMatrix holds what the investigator role may do on the older tables. A
@@ -250,6 +253,7 @@ var briefsMatrix = map[string]spec{
 // sequences: which role may call nextval. Nothing may call setval.
 var sequences = map[string][]string{
 	"containment_clearance_audit_id_seq": {},
+	"containment_audit_id_seq":           {},
 	"case_ref_seq":                       {ledger.RoleAPI},
 	"custody_events_id_seq":              {},
 	"case_events_id_seq":                 {ledger.RoleBriefs, ledger.RoleAPI, ledger.RoleCollector, ledger.RoleDetect, ledger.RoleAgents},

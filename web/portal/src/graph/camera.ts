@@ -14,6 +14,8 @@ export interface View {
   cy: number;
   /** Pixels per world unit. */
   s: number;
+  /** A small Activity graph can open above the normal zoom limit. */
+  maxScale?: number;
   /** Compact cards can use surplus width in Trail or height in Activity. */
   spread?: number;
 }
@@ -47,11 +49,9 @@ export interface Pad {
 export const PAD: Pad = { x: 24, left: 24, top: 46, bottom: 14 };
 
 export const MIN_SCALE = 0.001;
-/**
- * Never larger than 1:1: a card at 1:1 is the size it was drawn at, and a larger scale would only make it blurry and
- * wider than its column. The shapes and the compact cards do not grow with the scale anyway.
- */
+/** Default limit for ordinary views. */
 export const MAX_SCALE = 1;
+const SMALL_ACTIVITY_MAX = 1.25;
 
 /** The renderer is given a fixed square frame, so that adding nodes never moves the view. */
 export const BBOX_HALF = 8192;
@@ -73,6 +73,13 @@ export function horizontalScale(v: View) {
 /** Leave a channel above Activity for links that skip columns. Fit centres,
  * including half-row file offsets, since compact cards stay 26 CSS pixels high. */
 export function spreadActivityRows(v: View, bounds: Rect, size: Size): View {
+  // Full cards grow with the column pitch. Leave enough gutter for a
+  // measured "logged on to" caption, arrow and padding, plus space above
+  // the first row for the route that skips the middle column.
+  if (bounds.x1 - bounds.x0 <= 2 * COL_W + CARD_W) {
+    const full = fitView(bounds, size, { ...PAD, top: 80 }, SMALL_ACTIVITY_MAX);
+    if (full.s * GUTTER >= 96) return { ...full, maxScale: SMALL_ACTIVITY_MAX };
+  }
   const height = bounds.y1 - bounds.y0 - CARD_H;
   const top = Math.max(72, Math.min(151, size.h - 15 - height * (43 / ROW_H)));
   const s = Math.min(44 / ROW_H, (size.h - top - 15) / Math.max(ROW_H, height));
@@ -98,13 +105,13 @@ export function visibleRect(v: View, size: Size, margin = 0): Rect {
 
 /** Zoom by `factor` and keep the world point under `anchor` (a screen point) where it is. */
 export function zoomAt(v: View, size: Size, factor: number, anchor: P): View {
-  const s = clamp(v.s * factor, MIN_SCALE, MAX_SCALE);
+  const s = clamp(v.s * factor, MIN_SCALE, v.maxScale ?? MAX_SCALE);
   const w = screenToWorld(v, size, anchor);
   const next = { ...v, s };
   return { ...next, cx: w.x - (anchor.x - size.w / 2) / horizontalScale(next), cy: w.y - (anchor.y - size.h / 2) / s };
 }
 
-/** A step cut short at 1:1 must undo by the same amount. A pan, refit, wheel
+/** A step cut short at the zoom limit must undo by the same amount. A pan, refit, wheel
  * or pinch produces a different view, so it cannot restore an old camera. */
 export function createButtonZoom() {
   let capped: { before: View; after: View } | undefined;
@@ -114,7 +121,8 @@ export function createButtonZoom() {
     if (direction === "out" && v === last?.after) return last.before;
     const factor = direction === "in" ? 1.4 : 1 / 1.4;
     const next = zoomAt(v, size, factor, { x: size.w / 2, y: size.h / 2 });
-    if (v.s < MAX_SCALE && v.s * factor > MAX_SCALE) capped = { before: v, after: next };
+    const limit = v.maxScale ?? MAX_SCALE;
+    if (v.s < limit && v.s * factor > limit) capped = { before: v, after: next };
     return next;
   };
 }
@@ -144,7 +152,7 @@ export function boundsOfSlots(slots: Iterable<Slot>): Rect | null {
   return r;
 }
 
-/** All of `bounds` on screen, centred in the canvas below the header band, never larger than 1:1. */
+/** All of `bounds` on screen, centred in the canvas below the header band. */
 export function fitView(bounds: Rect, size: Size, pad: Pad, maxScale = 1): View {
   const cw = Math.max(1, bounds.x1 - bounds.x0);
   const ch = Math.max(1, bounds.y1 - bounds.y0);
@@ -172,7 +180,7 @@ export function openSmallTrail(bounds: Rect, size: Size, selected: P | null, cou
   const pad = { ...PAD, x: 16, left: 16 };
   const options = { bounds, size, selected, pad, cardable: true, anchor: "right" as const };
   if (tall) {
-    const v = openingView({ ...options, floor: 0.75 });
+    const v = openingView({ ...options, floor: LOD.compactEnterScale });
     const spread = Math.max(1, (size.w - 2 * pad.x) / ((bounds.x1 - bounds.x0) * v.s));
     return { ...v, spread };
   }

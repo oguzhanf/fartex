@@ -71,7 +71,7 @@ Use [owner requirements](../owner-requirements.md), [design goals](../design-goa
 
 Release 1.0 requires **Linux amd64**, **Linux arm64**, **Windows 11 with Docker Desktop** and **macOS with Docker Desktop**. Each needs its own installation and exit evidence.
 
-Use minisign only for release signatures. A later code task must move `internal/release/trust.go` to minisign. The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
+Use minisign only for release signatures. The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. On 2026-12-16 the public key and Go verifier were still pending. See the 2026-12-17 as-built record below. All eight M1e unsigned bootstrap findings remain open.
 
 A newer release must restore and upgrade an older backup in one step. This is not yet implemented. After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
 
@@ -435,3 +435,23 @@ The altered source changed two functions, a trigger, an RLS policy, grants, migr
 The tests caught 5/5 changes to disposable copies of the implementation. They detected missing approval cancellation, missing case-reference or table-owned sequence resets, triggers left disabled and acceptance of an incomplete migration history.
 
 With Go 1.26.12 the default suite recorded 3,664 passed, 0 failed and 35 skipped. The `fartex_fake` suite recorded 3,679 passed, 0 failed and 35 skipped. Focused reruns supplied PostgreSQL 17 clients and a read-only Git index for three skipped tests in each variant. Including their subtests, the combined totals were 3,669 and 3,684 passed respectively, with 0 failed and 32 skipped in each. The separate launcher PostgreSQL fixture passed all six scenarios plus the parent test.
+
+### As built 2026-12-17 — release trust
+
+The [release verifier](../../internal/release/signature.go) pins the owner's public key with ID `624DB6AA91A398FD`. The [M1e record](M1e-install-and-deploy.md#as-built-2026-12-17--release-authentication) describes the signed manifest and filename checks. The [M8 snapshot verifier](../../internal/release/trust.go) reads `SHA256SUMS.minisig` through the same minisign checks. It accepts caller-supplied keys only for the `fixture` channel, a `-fixture` version and reconstructed synthetic assets. Installation approval keys and test signers cannot authorize a production release.
+
+The focused Go tests exercised synthetic inventories and disposable signers. The [interrupted-update preflight](../../scripts/test/m9/drill_driver.py) checks presence and size only. It cannot supply signature or rollback evidence. The [release gate](../../internal/qualification/m9/release_gate.go) still lacks an independently authenticated release pin and owner-signed release evidence. The earlier `signing key unset` result records the historical run. All eight M1e unsigned bootstrap findings remain open. Unapproved release policies remain provisional, awaiting owner. Qualification and publication remain blocked.
+
+### As built 2026-12-18 — release verification rerun
+
+The tested snapshot preceded unrelated concurrent edits. With Go 1.26.12 and PostgreSQL 17.12, the default suite recorded 4,843 passes and `fartex_fake` recorded 4,858. Each had 34 skips and zero failures. All eight restore scenarios, `go vet ./...` and the Windows amd64 cross-build passed. The [M1e rerun](M1e-install-and-deploy.md#as-built-2026-12-18--signing-and-bootstrap-rerun) used disposable keys. All eight owner-signed handovers remain unverified and release qualification remains blocked.
+
+### As built 2026-12-18 — independent release signing review
+
+The [public fixture](../../internal/release/testdata/minisign) contains `test.pub`, `SHA256SUMS` and a prehashed Ed25519 signature made with Minisign 2.0.1. The [Go regression test](../../internal/release/signature_test.go) verifies the manifest with the disposable public key and checks a byte-for-byte signature round trip. Production verification rejects that root. The snapshot verifier uses `FixtureFingerprint` only to check consistency within a synthetic fixture.
+
+The [M1e review](M1e-install-and-deploy.md#as-built-2026-12-18--independent-release-signing-review) records the signer's digest and password checks, enforcement of prehashed signatures with `-H`, strict manifest parsing, the provisional version floor and download limits, and Linux launcher verification using `.fartex-release`. The transport lanes and isolated Windows ACL probes covered specific installer behavior. A full native Windows installation remains unverified.
+
+The [updater](../../internal/launcher/update.go) validates the existing SHA-256 chain before appending an override to `downgrade.log`. Each record includes the escaped OS username, UTC timestamp, installed and requested versions, previous digest and record digest. Invalid or legacy logs block the override. A refused downgrade writes nothing to the log. The log is append-only by convention. A writer with access to the file can truncate it or recompute the chain.
+
+The historical M1e **NOT PASS** stands. Owner-signed engine handovers and independent release evidence remain outstanding. Release qualification and publication remain blocked.

@@ -4,13 +4,13 @@
 
 **Architecture:** Three layers. (1) Published artefacts: launcher binaries and container images, built reproducibly, with checksums and signatures, plus an offline bundle. (2) A small bootstrap per platform (`install.ps1`, `install.sh`) that only downloads, verifies and starts the launcher. (3) The launcher itself, which does all real work: `fartex install` (guided), `doctor`, `update`, `backup`, `restore`, `uninstall`. Logic lives in the launcher (Go, tested), not in shell scripts.
 
-**Tech stack:** Go launcher (stdlib), PowerShell 5.1+ and POSIX `sh` bootstraps, GitHub Releases and GitHub Container Registry for distribution, offline Ed25519 release signatures.
+**Tech stack:** Go launcher (stdlib and `aead.dev/minisign`), PowerShell 5.1+ and POSIX `sh` bootstraps, GitHub Releases and GitHub Container Registry for distribution, offline Ed25519 release signatures.
 
 ## Owner decisions, 2026-12-16
 
 Release 1.0 requires **Linux amd64**, **Linux arm64**, **Windows 11 with Docker Desktop** and **macOS with Docker Desktop**. Each needs its own installation and exit evidence.
 
-Use minisign only for release signatures. A later code task must move `internal/release/trust.go` to minisign. The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. The public key has not been supplied. Release trust roots remain unset and all eight M1e unsigned bootstrap findings remain open.
+Use minisign only for release signatures. The owner generates and holds the Ed25519 key pair offline and supplies only the public key. The private key must never enter the repository, logs, model context or any agent. On 2026-12-16 the public key and Go verifier were still pending. See the 2026-12-17 as-built record below. All eight M1e unsigned bootstrap findings remain open.
 
 A newer release must restore and upgrade an older backup in one step. This is not yet implemented. After a database restore, cancel every restored pending or approved request. The analyst must request and approve again with a fresh preview. Implementation and verification remain separate work.
 
@@ -323,7 +323,7 @@ Host cleanup verified zero `fxiy` containers, images, networks, and volumes and 
 
 | Item | State |
 |---|---|
-| Signing key (`minisign`) | Not created. `scripts/release/sign.sh` is the hook; it needs `FARTEX_MINISIGN_KEY`. Until a key exists: releases are unsigned, `install.sh` cannot bootstrap them (finding above), `.rpm` files need `rpm --nosignature` (Fedora 45 refuses unsigned packages otherwise), and `fartex update` can only trust the digests compiled into the new launcher and the bundle checksum. The plan said update checks a signature; it does not yet. |
+| Signing key (`minisign`) | At the time of this run the release was unsigned. Bootstrap failed, Fedora 45 refused unsigned RPMs by default and update relied on compiled digests and the bundle checksum. See the 2026-12-17 release authentication record for the verifier changes. |
 | Podman | **Supported, Podman 4.9 or newer (root and rootless).** `kit.yaml` is unchanged and Docker is unchanged. A Podman overlay, `deploy/compose/podman.yaml`, is added only when the engine is Podman. It replaces the tmpfs owner options `uid=65532,gid=65532` (Podman refuses them) with Podman's `U` option: same owner (65532:65532) and same mode (0700 for the scratch folders, key copies 0400). The one remaining difference: Docker names the owner in the mount, Podman takes it from the container user (both are 65532 for these services; the lanes check it). Fedora and RHEL mount a host folder at `/run/secrets` in every container, which fails with a read-only root, so the overlay also adds a 64 KiB tmpfs (0555, noexec, nosuid, nodev) at `/run/secrets` for services that have secrets. Read-only root, dropped capabilities, no-new-privileges, internal networks and the 127.0.0.1-only publish are unchanged and were proved on Podman. podman-compose is not supported (it appends tmpfs lists and fails with "duplicate mount destination"); `doctor` and `install` say so and print the Compose v2 install command. Decision for the owner: none open. |
 | arm64 | Launchers for arm64 are built; arm64 images and the arm64 bundle are not. `detect` needs an arm64 Chainsaw. |
 | Failure log location | A failed install removes the state folder, so its log is written to the operating system's temporary folder (`fartex-install-failed-<time>.log`, no secret). This is the one place outside the state folder that an install writes to. |
@@ -490,4 +490,43 @@ With a configured release key and no minisign, both installers now exit 4 even w
 
 Both focused harness cases first reproduced exit 0 with automatic consent. They then passed under Git sh and PowerShell 7, with the PowerShell case also passing under Windows PowerShell 5.1. These isolated runs used stub downloads and temporary fixture names, with Linux platform selection simulated under Git sh. The tests caught eight of eight mutations across both scripts covering automatic consent, missing warnings, strict mode and rejected signatures. The full platform matrix and real signing were not exercised.
 
-The placeholder keys and signature format are unchanged. The single key agreement test in `internal/release/release_test.go` was skipped while the format was undecided. The eight unsigned bootstrap findings remain open. The owner chose minisign on 2026-12-16. Go verifier work remains open.
+That run retained placeholder keys and skipped the key agreement test in `internal/release/release_test.go` while the format was undecided. The eight unsigned bootstrap findings remained open. The owner chose minisign on 2026-12-16. The Go verifier was still pending then.
+
+### As built, 2026-12-17 — release authentication
+
+The [Go verifier](../../internal/release/signature.go) and both installers pin the owner's public key with ID `624DB6AA91A398FD`. The installers require minisign. The launcher verifies in process with [aead.dev/minisign v0.4.0](../decisions/S4-licence-register.md#release-verification). It checks the key ID, the file signature over SHA256SUMS (BLAKE2b-512 for `ED`, raw bytes for legacy `Ed`) and the global signature over the file signature followed by the trusted comment.
+
+The [signing script](../../scripts/release/sign.sh) appends the literal filename `SHA256SUMS` to the four fields `fartex <version> <channel> <unixSeconds>`. Each asset is bound by its exact filename and digest in the signed manifest. The timestamp is a positive decimal Unix time in seconds. It does not establish freshness. The implementation uses `stable`. Release channel policy remains provisional, awaiting owner.
+
+The launcher checks the signed manifest beside an offline bundle or a launcher supplied for remote installation. A supplied digest adds a check and cannot waive signature verification. An older or equal update requires `--allow-downgrade`, which leaves signature checks in force. The launcher refuses the override if it cannot record the version change in `downgrade.log`.
+
+The [Go tests](../../internal/release/signature_test.go) exercised disposable Ed25519 keys, including a key copying the production ID and a signature from minisign 2.0.1. The installer key agreement test runs again. The tests caught 17/17 verifier mutations, including individual changes to key ID, file signature and global signature checks. The shell and PowerShell installer harnesses each passed 17 cases and caught 13/13 mutations. The signing harness passed four cases and caught 4/4 mutations.
+
+The code and fixture tests resolve the unsigned bootstrap behavior. Docker containers ran each distribution's native `sh`, minisign 2.0.1 and a temporary installer copy pinned to a disposable key. A local curl stand-in served a synthetic launcher. In all four distributions, a missing signature stopped installation with exit 3 before the launcher download. A valid signature allowed the installer to fetch, install and run the launcher. These checks stopped before engine handover. Closing each historical finding still requires an owner-signed release and verified handover in that lane. The historical NOT PASS stands.
+
+| Distribution | Bootstrap fixture | Docker handover with owner signature | Podman handover with owner signature |
+|---|---|---|---|
+| Debian bookworm-slim | Both cases passed | Open, unverified | Open, unverified |
+| Ubuntu 24.04 | Both cases passed | Open, unverified | Open, unverified |
+| Fedora latest | Both cases passed | Open, unverified | Open, unverified |
+| Alpine latest | Both cases passed | Open, unverified | Open, unverified |
+
+### As built, 2026-12-18 — signing and bootstrap rerun
+
+New regression tests failed before the fixes. The launcher now accepts safe nested paths emitted by the release build while requiring an exact asset name. The signer rejects duplicate `release.json` entries and checks that both inputs still match the private copies before publishing the signature. The lane runner records a missing signature at handover as a finding.
+
+With real minisign and disposable keys, the shell installer passed 18 cases, PowerShell passed 17 and the signer passed 6. The harnesses caught 14/14, 13/13 and 6/6 mutations respectively. Seven transport lanes passed 158 shell and 16 PowerShell cases with a stand-in verifier. Debian, Ubuntu, Fedora and Alpine each passed both native-shell fixtures, refusing the missing signature and running the signed synthetic launcher.
+
+Owner-signed engine handovers verified **0/8**. Each distribution still requires a release signed by the owner and a successful handover on both Docker and Podman. All eight findings remain open.
+
+### As built, 2026-12-18 — independent release signing review
+
+The review reproduced a changed launcher reaching the signing step. The [offline signer](../../scripts/release/sign.sh) now checks every listed SHA-256 digest before invoking minisign. It accepts the two-space format emitted by the release build and rejects duplicate names, traversal, symlinks and non-regular files. It signs the staged manifest and compares the manifest and release metadata with their staged copies before publishing. Other assets are checked before signing only. Keep the release directory unchanged throughout signing.
+
+The signer passes the signing input through a file descriptor and leaves Minisign prompts and errors on standard error. The [sign-mode harness](../../scripts/test/installer-trust.sh) passed 14 cases, including a visible password prompt, a wrong-password diagnostic and successful signing with an encrypted disposable key. The harness checked that the output disclosed neither the password nor the key path or contents.
+
+The Go verifier and both installers now accept only prehashed Ed25519 (`ED`) and reject legacy `Ed`. Both installers require Minisign with `-H`, display the verified version and signature timestamp, and parse the verified manifest once in memory. They require an exact, unique launcher entry. The minimum version for `latest` is `0.1.0`. Both installers cap downloads at 1 MiB for the manifest, 4 KiB for its signature and 128 MiB for the launcher. The version floor and download limits are provisional, awaiting owner.
+
+On Linux the bootstrap stores `SHA256SUMS` and `SHA256SUMS.minisig` in `.fartex-release` beside the installed `fartex`. Remote installation verifies that executable against the signed `fartex-linux-<arch>` entry. It checks adjacent files from older installations only when the sidecar directory is absent.
+
+The Windows installer applies a current-user-only ACL when creating the temporary directory, before writing any content. Isolated native ACL probes passed under Windows PowerShell 5.1 and PowerShell 7. These probes covered directory creation only. The seven transport lanes used a stand-in verifier and passed 162 shell and 18 PowerShell cases. This evidence does not establish a full native Windows installation or an owner-signed engine handover. The historical **NOT PASS** stands.

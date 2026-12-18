@@ -138,9 +138,13 @@ func TestRollbackRestoresDataAfterACrashAtEveryUndoRecord(t *testing.T) {
 			}
 			f.app.journalAfter = nil
 			f.app.info = f.info
-			if f.run("update", "--yes", "--no-open") != 0 || f.engine.db != "cases=3" ||
+			// Recovery completes first. The original launcher must then refuse
+			// the new request to update the recovered installation to itself.
+			f.out.Reset()
+			if f.run("update", "--yes", "--no-open") != 1 || !strings.Contains(f.out.String(), "older or equal") ||
+				f.stateVersion(t) != "0.1.0" || f.engine.db != "cases=3" ||
 				f.engine.runningVersion != "0.1.0" || pendingRestore(f.home) {
-				t.Fatal("the previous version and data were not recovered")
+				t.Fatal("the previous version and data were not recovered before refusal", f.out)
 			}
 		})
 	}
@@ -375,8 +379,11 @@ func TestConnectRejectsInvalidRecordedPathsBeforeSSH(t *testing.T) {
 	}
 }
 
-func TestRemoteLauncherNeedsIndependentChecksum(t *testing.T) {
+func TestRemoteLauncherNeedsSignedChecksum(t *testing.T) {
 	app, ssh, _, _, launcher := remoteFixture(t)
+	if err := os.Remove(filepath.Join(filepath.Dir(launcher), "SHA256SUMS.minisig")); err != nil {
+		t.Fatal(err)
+	}
 	code := app.Execute(context.Background(), []string{"install", "--host", "admin@server.example", "--yes", "--host-key-fingerprint", testFingerprint, "--remote-launcher", launcher})
 	if code == 0 || ssh.find("scp") >= 0 {
 		t.Fatal("remote launcher was uploaded on the strength of an adjacent checksum file")

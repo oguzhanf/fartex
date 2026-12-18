@@ -7,7 +7,7 @@ case "$family" in
 debian)
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    common="bash ca-certificates curl socat openssh-server openssh-client procps iproute2 iptables kmod xz-utils jq e2fsprogs util-linux sudo busybox python3"
+    common="bash ca-certificates minisign curl socat openssh-server openssh-client procps iproute2 iptables kmod xz-utils jq e2fsprogs util-linux sudo busybox python3"
     if [ "$runtime" = docker ]; then
         # shellcheck disable=SC2086
         apt-get install -y -qq --no-install-recommends $common docker.io docker-cli docker-compose
@@ -18,7 +18,7 @@ debian)
     rm -rf /var/lib/apt/lists/*
     ;;
 fedora)
-    common="bash ca-certificates curl socat openssh-server openssh-clients procps-ng iproute iptables kmod xz jq e2fsprogs util-linux sudo findutils busybox python3"
+    common="bash ca-certificates minisign curl socat openssh-server openssh-clients procps-ng iproute iptables kmod xz jq e2fsprogs util-linux sudo findutils busybox python3"
     if [ "$runtime" = docker ]; then
         # shellcheck disable=SC2086
         dnf -y -q --setopt=timeout=30 --setopt=retries=5 install $common moby-engine docker-compose
@@ -29,7 +29,7 @@ fedora)
     dnf clean all
     ;;
 alpine)
-    common="bash ca-certificates curl socat openssh openssh-server procps iproute2 iptables kmod xz jq e2fsprogs util-linux sudo coreutils findutils busybox-extras python3"
+    common="bash ca-certificates minisign curl socat openssh openssh-server procps iproute2 iptables kmod xz jq e2fsprogs util-linux sudo coreutils findutils busybox-extras python3"
     if [ "$runtime" = docker ]; then
         # shellcheck disable=SC2086
         apk add --no-cache $common docker docker-cli-compose
@@ -41,7 +41,7 @@ alpine)
 ubuntu)
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    common="bash ca-certificates curl socat openssh-server openssh-client procps iproute2 iptables kmod xz-utils jq e2fsprogs util-linux sudo busybox python3"
+    common="bash ca-certificates minisign curl socat openssh-server openssh-client procps iproute2 iptables kmod xz-utils jq e2fsprogs util-linux sudo busybox python3"
     if [ "$runtime" = docker ]; then
         # shellcheck disable=SC2086
         apt-get install -y -qq --no-install-recommends $common docker.io docker-compose-v2

@@ -1,0 +1,48 @@
+{
+  "id": "chatcmpl-079bc9f8-9412-48d3-a331-8d92e7668396",
+  "object": "chat.completion",
+  "created": 1797575104,
+  "model": "abliterated-model-large-v2",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "refusal": null,
+        "reasoning": "private marker",
+        "name": null,
+        "tool_call_id": null,
+        "tool_calls": [
+          {
+            "id": "call_a67b193e98782504",
+            "type": "function",
+            "function": {
+              "name": "read_occurrence",
+              "arguments": "{\"id\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+            }
+          }
+        ],
+        "function_call": null,
+        "annotations": null
+      },
+      "logprobs": null,
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 382,
+    "completion_tokens": 36,
+    "total_tokens": 418,
+    "prompt_tokens_details": {
+      "cached_tokens": 128,
+      "created_cache_tokens": 192,
+      "multimodal_tokens": null
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 16
+    }
+  },
+  "service_tier": null,
+  "prompt_logprobs": null
+}

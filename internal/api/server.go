@@ -40,6 +40,10 @@ type Server struct {
 // without a backend still serves the M0 routes; every other API route answers
 // 401.
 type Backend struct {
+	// Only the isolated decision authority implements these capabilities.
+	// Neither is installed by default. The API pool retains no table grants.
+	ContainmentAuthority ContainmentAuthority
+	ContainmentSigner    ledger.ContainmentSigner
 	// Optional isolated fixture lane. Neither capability is provisioned by default.
 	BriefLane *ledger.DB
 	BriefKey  []byte

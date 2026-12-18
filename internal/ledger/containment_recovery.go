@@ -3,6 +3,7 @@ package ledger
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"reflect"
 	"slices"
 	"time"
@@ -15,7 +16,7 @@ import (
 // RequestContainmentRecovery creates only a proposal. No old grant, approval
 // or remaining lifetime carries over to the new decision.
 func (db *DB) RequestContainmentRecovery(ctx context.Context, caseID, parentOperationID string, actor c.Actor, clearanceID string) (c.View, error) {
-	if db == nil || db.Pool == nil || ctx == nil || ctx.Err() != nil || !ValidID(caseID) ||
+	if db == nil || db.Pool == nil || ctx == nil || !ValidID(caseID) ||
 		!ValidID(clearanceID) || len(parentOperationID) != 64 {
 		return c.View{}, reach.ErrContainmentDenied
 	}
@@ -25,7 +26,10 @@ func (db *DB) RequestContainmentRecovery(ctx context.Context, caseID, parentOper
 	if err := db.QueryRow(ctx, `SELECT g.binding#>'{Preview,Input,Proposal}'
 		FROM containment_admissions a JOIN containment_grants g USING(operation_id,job_id)
 		WHERE a.case_id=$1 AND a.operation_id=$2 AND a.direction='apply'`,
-		caseID, parentOperationID).Scan(&proposal); err != nil || proposal.Definition.Direction != c.Apply {
+		caseID, parentOperationID).Scan(&proposal); err != nil {
+		return c.View{}, containmentDecisionFailure(ctx, err)
+	}
+	if proposal.Definition.Direction != c.Apply {
 		return c.View{}, reach.ErrContainmentDenied
 	}
 	proposal.Definition.Direction = c.Recover
@@ -72,8 +76,9 @@ func (db *DB) RequestContainmentRecovery(ctx context.Context, caseID, parentOper
 			return err
 		}
 		view = c.View{State: "proposed", Preview: c.Preview{Input: x.input}}
+		digest, _ := c.ProposalDigest(x.input)
 		return writeAudit(ctx, x.Tx, x.policy.Now, actor.OperatorID, "containment.proposed", "containment_request", x.request,
-			map[string]string{"case_id": caseID, "parent_operation_id": parentOperationID, "clearance_id": clearanceID, "observation_id": observationID})
+			map[string]string{"case_id": caseID, "session_id": x.session, "digest": hex.EncodeToString(digest[:]), "parent_operation_id": parentOperationID, "clearance_id": clearanceID, "observation_id": observationID})
 	})
 	if err != nil {
 		return c.View{}, err

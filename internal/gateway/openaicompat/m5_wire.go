@@ -137,6 +137,7 @@ type callParts struct {
 }
 
 type wireCompletion struct {
+	qualification, modelMatched bool
 	stream, done, role, refused bool
 	id, finish                  string
 	content                     strings.Builder
@@ -156,6 +157,23 @@ func (c *wireCompletion) packet(data []byte, model string) bool {
 	var obj fields
 	if dec.Decode(&obj) != nil {
 		return false
+	}
+	if c.qualification {
+		c.modelMatched = obj["model"] == model
+		// Ignore supplemental accounting metadata. Both aggregate counts
+		// remain mandatory, and total_tokens must agree when supplied.
+		if usage, ok := obj["usage"].(fields); ok {
+			for key := range usage {
+				switch key {
+				case "prompt_tokens", "completion_tokens", "total_tokens":
+				default:
+					delete(usage, key)
+				}
+			}
+		}
+		delete(obj, "service_tier")
+		delete(obj, "provider")
+		delete(obj, "prompt_logprobs")
 	}
 	priorUsage := c.usageSeen
 	if obj["usage"] != nil {
@@ -185,6 +203,11 @@ func (c *wireCompletion) packet(data []byte, model string) bool {
 		return false
 	}
 	choice, _ := choices[0].(fields)
+	if c.qualification {
+		delete(choice, "stop_reason")
+		delete(choice, "native_finish_reason")
+		delete(choice, "token_ids")
+	}
 	key := "message"
 	if c.stream {
 		key = "delta"
@@ -193,6 +216,22 @@ func (c *wireCompletion) packet(data []byte, model string) bool {
 		return false
 	}
 	message, _ := choice[key].(fields)
+	if c.qualification {
+		// Some thinking models return private reasoning separately. Never
+		// treat it as output, retain it in history or include it in reports.
+		delete(message, "reasoning_content")
+		delete(message, "reasoning")
+		// Some servers serialize unused assistant fields as explicit nulls.
+		// Keep populated fields (including legacy calls) for rejection below.
+		for _, key := range []string{"name", "tool_call_id", "function_call", "annotations"} {
+			if message[key] == nil {
+				delete(message, key)
+			}
+		}
+		if calls, ok := message["tool_calls"].([]any); ok && len(calls) == 0 {
+			delete(message, "tool_calls")
+		}
+	}
 	if !only(message, "role", "content", "tool_calls", "refusal") {
 		return false
 	}
@@ -269,6 +308,14 @@ func (c *wireCompletion) fragment(call fields) bool {
 	if !ok {
 		return false
 	}
+	if c.qualification {
+		// Tool argument whitespace is insignificant. Reject duplicate keys
+		// before normalizing the history returned to the caller.
+		if gateway.ValidateUniqueJSON([]byte(args)) != nil {
+			return false
+		}
+		args = compact([]byte(args))
+	}
 	c.calls[index].args.WriteString(args)
 	return true
 }
@@ -303,8 +350,40 @@ func (c *wireCompletion) decode(data []byte, model string) bool {
 	return valid && c.done
 }
 
+// PrepareQualification checks the exact body before a caller reserves spend.
+// This strict, non-streaming operation does not change GenerateTurn, grant
+// route admission, or expose the credential to the caller.
+func (p *Provider) PrepareQualification(req gateway.TurnRequest, limit int) (func(context.Context) (gateway.TurnResult, error), error) {
+	if p.fixture != nil || !strings.HasPrefix(p.baseURL, "https://") ||
+		(req.Effort != gateway.EffortLow && req.Effort != gateway.EffortMedium) ||
+		(len(req.Tools) == 0 && len(req.OutputSchema) == 0) || gateway.ValidateWireRequest(req) != nil {
+		return nil, gateway.ErrBadRequest{}
+	}
+	body, err := p.encodeTurn(req, true)
+	if err != nil || len(body) > limit {
+		return nil, gateway.ErrBadRequest{}
+	}
+	return func(ctx context.Context) (gateway.TurnResult, error) {
+		ctx, cancel := p.deadline(ctx)
+		defer cancel()
+		data, header, err := p.do(ctx, http.MethodPost, "/chat/completions", body)
+		if err != nil {
+			return gateway.TurnResult{}, err
+		}
+		c := wireCompletion{qualification: true}
+		out, err := p.strictResult(ctx, req, data, header, nil, &c)
+		if c.modelMatched {
+			out.ModelFamily, out.ModelID = Family, p.model
+		}
+		return out, err
+	}, nil
+}
+
 func (p *Provider) fixtureResult(ctx context.Context, req gateway.TurnRequest, data []byte, header http.Header, readErr error) (gateway.TurnResult, error) {
-	c := wireCompletion{stream: p.fixture.Streaming}
+	return p.strictResult(ctx, req, data, header, readErr, &wireCompletion{stream: p.fixture.Streaming})
+}
+
+func (p *Provider) strictResult(ctx context.Context, req gateway.TurnRequest, data []byte, header http.Header, readErr error, c *wireCompletion) (gateway.TurnResult, error) {
 	valid := c.decode(data, p.model)
 	if readErr != nil {
 		return gateway.TurnResult{}, gateway.NotRetryable(readErr, c.usage)

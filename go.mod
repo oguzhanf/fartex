@@ -3,6 +3,7 @@ module github.com/oguzhanf/fartex
 go 1.26.12
 
 require (
+	aead.dev/minisign v0.4.0
 	github.com/anthropics/anthropic-sdk-go v1.84.0
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 	github.com/go-ldap/ldap/v3 v3.4.15

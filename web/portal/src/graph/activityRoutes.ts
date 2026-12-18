@@ -1,10 +1,16 @@
 import type { P, Size } from "./camera";
-import { ARROW, type Branch } from "./gutter";
+import { ARROW, ARROW_HALF_HEIGHT, type Branch, type Pair } from "./gutter";
 import type { LabelBox } from "./labels";
 
 const mid = (b: LabelBox) => (b.y0 + b.y1) / 2;
 const long = (e: Branch) => (e.span ?? 0) > 1;
 const side = (b: LabelBox, other: LabelBox) => b.x0 < other.x0 ? b.x1 : b.x0;
+// Use the outer quarters for a pair, then as much of the face as possible
+// for larger fans while leaving room for the 4 px half-height of an arrow.
+const split = (b: LabelBox, count: number) => {
+  const half = (b.y1 - b.y0) / 2;
+  return count > 2 ? Math.max(0, half - ARROW_HALF_HEIGHT) : Math.max(7.5, half / 2);
+};
 const port = (b: LabelBox, other: LabelBox, offset: number) => {
   const limit = Math.max(0, (b.y1 - b.y0) / 2 - 2);
   return { x: side(b, other), y: mid(b) + Math.max(-limit, Math.min(limit, offset)) };
@@ -14,14 +20,16 @@ const port = (b: LabelBox, other: LabelBox, offset: number) => {
  * children, and disjoint intervals can use the same height. The caller
  * supplies stable ID order to break ties between equal spans. */
 export function activityRoutes(edges: Branch[], occupied: LabelBox[], size: Size) {
-  const faces = new Map<string, { above: boolean; level: boolean; skips: number; used: number }>();
+  type Face = { above: boolean; level: boolean; skips: number; used: number; arrivals: Branch[]; upper: number };
+  const faces = new Map<string, Face>();
   function face(b: LabelBox, other: LabelBox) {
     const key = side(b, other) + ":" + mid(b);
-    if (!faces.has(key)) faces.set(key, { above: false, level: false, skips: 0, used: 0 });
+    if (!faces.has(key)) faces.set(key, { above: false, level: false, skips: 0, used: 0, arrivals: [], upper: 0 });
     return faces.get(key)!;
   }
   const skips = edges.filter(long).sort((a, b) => b.span! - a.span!);
   for (const e of edges) {
+    if (!long(e) && (e.span ?? 1) > 0) face(e.target, e.source).arrivals.push(e);
     for (const [b, other] of [[e.source, e.target], [e.target, e.source]]) {
       const f = face(b, other);
       if (long(e)) f.skips++;
@@ -30,14 +38,34 @@ export function activityRoutes(edges: Branch[], occupied: LabelBox[], size: Size
     }
   }
 
+  // Share one ordered set of ports across all approaches to a face.
+  // Put skip stubs between upper and level arrivals so their longer
+  // captions can occupy the full height of a compact card.
+  function offsetAt(f: Face, b: LabelBox, index: number) {
+    const count = f.skips + Math.max(f.arrivals.length, Number(f.level));
+    if (count < 2) return -split(b, count);
+    const reach = Math.max(1, (b.y1 - b.y0) / 2 - ARROW_HALF_HEIGHT);
+    return reach * (2 * index / (count - 1) - 1);
+  }
+  const arrivals = new Map<Branch, { offset: number; bend: number }>();
+  for (const f of faces.values()) {
+    const rows = f.arrivals;
+    if (rows.length + f.skips < 2) continue;
+    rows.sort((a, b) => mid(a.source) - mid(b.source));
+    f.upper = rows.filter(e => mid(e.source) < mid(e.target)).length;
+    rows.forEach((edge, i) => {
+      const offset = offsetAt(f, edge.target, i < f.upper ? i : i + f.skips);
+      const bend = i < f.upper ? f.upper - 1 - i : i - f.upper;
+      arrivals.set(edge, { offset, bend });
+    });
+  }
+
   // Higher runs turn closer to the card. Give every vertical in a column
   // a distinct x, even when several different rows are expanded.
   const columns = new Map<number, number>();
   function exit(b: LabelBox, other: LabelBox) {
     const f = face(b, other);
-    const n = f.used++;
-    const first = f.above ? -5 : -10;
-    const point = port(b, other, first + n * Math.min(7, (3 - first) / Math.max(1, f.skips - 1)));
+    const point = port(b, other, offsetAt(f, b, f.upper + f.used++));
     const i = columns.get(point.x) ?? 0;
     columns.set(point.x, i + 1);
     const x = point.x + Math.sign(other.x0 - b.x0) * (ARROW + 2 + 4 * i);
@@ -74,18 +102,36 @@ export function activityRoutes(edges: Branch[], occupied: LabelBox[], size: Size
     const { source, target } = edge;
     const a = face(source, target), b = face(target, source);
     const dy = mid(target) - mid(source);
+    const arrival = arrivals.get(edge);
     if (!dy) {
-      const shift = a.above || b.above || a.skips || b.skips ? 7.5 : 0;
-      const start = port(source, target, shift), end = port(target, source, shift);
-      return [{ x: start.x, y: Math.min(start.y, end.y) }, { x: end.x, y: Math.min(start.y, end.y) }];
+      const count = 1 + Math.max(a.skips, b.skips);
+      const shift = arrival?.offset ?? (a.above || b.above || count > 1 ? Math.min(split(source, count), split(target, count)) : 0);
+      const start = port(source, target, shift);
+      const end = port(target, source, start.y - mid(source));
+      return [{ x: start.x, y: end.y }, end];
     }
     const start = port(source, target, a.level ? Math.sign(dy) * 11 : a.skips ? 7.5 : 0);
-    const end = port(target, source, b.level ? -Math.sign(dy) * 11 : b.skips ? 7.5 : 0);
+    const end = port(target, source, arrival?.offset ?? (b.level ? -Math.sign(dy) * 11 : b.skips ? 7.5 : 0));
     const n = columns.get(start.x) ?? 0;
-    const x = start.x + Math.sign(end.x - start.x) * (n ? ARROW + 2 + 4 * n : 5);
+    const x = start.x + Math.sign(end.x - start.x) * ((n ? ARROW + 2 + 4 * n : 5) + 4 * (arrival?.bend ?? 0));
     return [start, { x, y: start.y }, { x, y: end.y }, end];
   }
   const local = edges.filter(e => !long(e) && (e.span ?? 1) > 0)
     .map(edge => ({ edge, path: adjacent(edge) })).sort((a, b) => a.path.length - b.path.length);
   return { outer, local };
+}
+
+/** Size the final routes once per layout. Compare only neighbouring tips
+ * on each vertical face and leave a pixel between their bases. */
+export function spaceActivityArrows(pairs: Pair[]) {
+  const tips = pairs.map(pair => ({ pair, tip: pair.path.at(-1)! }))
+    .sort((a, b) => a.tip.x - b.tip.x || a.tip.y - b.tip.y);
+  for (let i = 1; i < tips.length; i++) {
+    const a = tips[i - 1], b = tips[i];
+    if (a.tip.x !== b.tip.x) continue;
+    const half = Math.max(0.5, (b.tip.y - a.tip.y - 1) / 2);
+    if (half >= ARROW_HALF_HEIGHT) continue;
+    a.pair.arrowHalfHeight = Math.min(a.pair.arrowHalfHeight ?? ARROW_HALF_HEIGHT, half);
+    b.pair.arrowHalfHeight = half;
+  }
 }

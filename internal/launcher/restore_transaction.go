@@ -47,6 +47,11 @@ DECLARE
     owned record;
     next_id bigint;
 BEGIN
+    -- COPY loads the original links with user triggers disabled. Validate
+    -- them before any new receipt can advance either imported head.
+    IF public.containment_audit_valid() IS NOT TRUE THEN
+        RAISE EXCEPTION 'invalid containment audit chain';
+    END IF;
     FOR fk IN TABLE pg_temp.restore_fks LOOP
         EXECUTE format('ALTER TABLE %s ALTER CONSTRAINT %I NOT DEFERRABLE', fk.relation, fk.conname);
     END LOOP;
@@ -56,12 +61,13 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE %s ENABLE TRIGGER USER', target);
     END LOOP;
+    -- Include trigger-allocated IDs. Their owned sequences have no column default.
     FOR owned IN
         SELECT c.oid::regclass AS relation, a.attname,
                pg_get_serial_sequence(c.oid::regclass::text, a.attname)::regclass AS seq
         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
-          AND a.attnum > 0 AND NOT a.attisdropped AND (a.atthasdef OR a.attidentity <> '')
+          AND a.attnum > 0 AND NOT a.attisdropped
     LOOP
         IF owned.seq IS NOT NULL THEN
             EXECUTE format('SELECT greatest(max(%I), 0) + 1 FROM %s', owned.attname, owned.relation) INTO next_id;

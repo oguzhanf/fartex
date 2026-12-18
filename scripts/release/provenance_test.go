@@ -85,7 +85,7 @@ func TestM8S4RegisterMatchesInventory(t *testing.T) {
 			t.Error("S4 Node digest differs from the registered API builder")
 		}
 	}
-	if len(seen) != 34 || len(accepted) != 0 || !seen["node"] {
+	if len(seen) != 35 || len(accepted) != 0 || !seen["node"] || !seen["aead.dev/minisign"] {
 		t.Fatalf("review S4 coverage: %d rows, %d missing acceptances", len(seen), len(accepted))
 	}
 }

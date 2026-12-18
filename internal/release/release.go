@@ -1,10 +1,9 @@
 // Package release holds what the launcher knows about its own release: the
 // image digests that are compiled into it, the strict reader of SHA256SUMS,
-// the offline bundle format, and the hook for a minisign signature check.
+// the offline bundle format, and minisign signature verification.
 package release
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -21,10 +20,6 @@ var Services = []string{"api", "collector", "detect", "gateway", "agents", "conn
 
 // AnalysisServices are available as a complete optional release set on amd64.
 var AnalysisServices = []string{"analysis", "lake-query", "yara"}
-
-// PlaceholderKey is the public key that the bootstraps and the launcher carry
-// until the owner publishes a real minisign key. It never verifies anything.
-const PlaceholderKey = "RWQ_REPLACE_WITH_PROJECT_PUBLIC_KEY"
 
 var (
 	digestPattern   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -136,6 +131,17 @@ func (i Info) Ref(service string) string {
 // ParseSums reads SHA256SUMS strictly. A line is a 64-digit hexadecimal
 // checksum, one or two spaces or a space and an asterisk, and a bare file name.
 func ParseSums(text string) (map[string]string, error) {
+	return parseSums(text, false)
+}
+
+// ParseReleaseSums also accepts the relative paths that build.sh emits for
+// images, licences and SBOMs. Preserve every path so only a root-level entry
+// can match the launcher's lookup by bare filename.
+func ParseReleaseSums(text string) (map[string]string, error) {
+	return parseSums(text, true)
+}
+
+func parseSums(text string, allowNested bool) (map[string]string, error) {
 	sums := map[string]string{}
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if line == "" {
@@ -153,8 +159,13 @@ func ParseSums(text string) (map[string]string, error) {
 		default:
 			return nil, errors.New("a line of the checksum file is not valid")
 		}
-		if rest == "" || strings.ContainsAny(rest, "/\\ \t") || rest == "." || rest == ".." {
-			return nil, errors.New("a name in the checksum file is not a plain file name")
+		if strings.ContainsAny(rest, ":\\ \t\r\x00") || !allowNested && strings.Contains(rest, "/") {
+			return nil, errors.New("invalid checksum file name")
+		}
+		for _, part := range strings.Split(rest, "/") {
+			if part == "" || part == "." || part == ".." {
+				return nil, errors.New("invalid checksum path component")
+			}
 		}
 		if _, dup := sums[rest]; dup {
 			return nil, errors.New("the checksum file names a file twice")
@@ -184,30 +195,6 @@ func FileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-// ExecFunc runs a program. The launcher passes its own runner.
-type ExecFunc func(ctx context.Context, name string, args ...string) (stdout, stderr string, exitCode int, err error)
-
-// VerifySignature checks sumsPath against its minisign signature with the
-// minisign program. It never reads or writes a key file: the public key is an
-// argument. The placeholder key is refused, so an unsigned release is never
-// reported as signed.
-func VerifySignature(ctx context.Context, sumsPath, sigPath, publicKey string, run ExecFunc) (bool, error) {
-	if strings.HasPrefix(publicKey, "RWQ_REPLACE_WITH_") {
-		return false, errors.New("this release has no signing key yet (the key in this program is a placeholder), so the signature cannot be checked")
-	}
-	if run == nil {
-		return false, errors.New("no way to run minisign")
-	}
-	_, stderr, code, err := run(ctx, "minisign", "-V", "-m", sumsPath, "-x", sigPath, "-P", publicKey)
-	if err != nil || code != 0 {
-		if code == -1 {
-			return false, errors.New("minisign is not installed, so the signature cannot be checked")
-		}
-		return false, fmt.Errorf("the signature does not match: %s", strings.TrimSpace(stderr))
-	}
-	return true, nil
 }
 
 // FileSHA256Bytes returns the SHA-256 of data as lowercase hexadecimal.

@@ -24,6 +24,8 @@ func (s *Server) registerRoutes() {
 
 	// Everything else needs a session.
 	s.registerBriefRoutes()
+	s.registerContainmentRoutes()
+	s.registerAttentionRoutes()
 	rt.add("GET", "/api/v1/session", false, s.getSession)
 	rt.add("POST", "/api/v1/session/logout", false, s.logout)
 
@@ -51,6 +53,7 @@ func (s *Server) registerRoutes() {
 	rt.add("GET", "/api/v1/cases/{id}/timeline", false, s.getTimeline)
 	rt.add("GET", "/api/v1/cases/{id}/graph", false, s.getGraph)
 	rt.add("GET", "/api/v1/cases/{id}/graph/projection", false, s.graphRoute(s.getGraphProjection))
+	rt.add("GET", "/api/v1/cases/{id}/graph/replay", false, s.graphRoute(s.getGraphReplay))
 	rt.add("GET", "/api/v1/cases/{id}/graph/changes", false, s.graphRoute(s.getGraphChanges))
 	rt.add("GET", "/api/v1/cases/{id}/graph/assertions/{assertion}", false, s.graphRoute(s.getGraphAssertion))
 	rt.add("POST", "/api/v1/cases/{id}/graph/merges", false, s.graphRoute(s.mergeGraphEntities))

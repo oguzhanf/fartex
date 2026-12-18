@@ -76,6 +76,17 @@ describe("counted Trail openings", () => {
     const step = createButtonZoom();
     expect(step(step(v, stage, "in"), stage, "out")).toEqual(v);
   });
+  it("fits all nine findings below the live replay controls without narrowing the caption lane", () => {
+    const shorter = { ...stage, h: 420 };
+    const v = openSmallTrail(bounds, shorter, null, true);
+    expect(horizontalScale(v) * COL_W).toBeGreaterThanOrEqual(300);
+    expect(v.s * ROW_H).toBeGreaterThanOrEqual(30);
+    for (let row = 0; row < 9; row++) {
+      const { y } = worldToScreen(v, shorter, { x: 3 * COL_W, y: row * ROW_H });
+      expect(y - 13).toBeGreaterThanOrEqual(34);
+      expect(y + 13).toBeLessThanOrEqual(shorter.h);
+    }
+  });
 });
 
 describe("zoomAt", () => {
@@ -93,6 +104,19 @@ describe("zoomAt", () => {
     near(ordinary.cx, moved.cx);
     near(ordinary.cy, moved.cy);
     near(step({ ...start, s: 0.5 }, size, "in").s, 0.7);
+  });
+  it("fills a short Activity stage with full cards while capping magnification", () => {
+    const bounds = { x0: 0, x1: 2 * COL_W + CARD_W, y0: -26, y1: 26 };
+    for (const w of [1224, 3000]) {
+      const stage = { w, h: 353 };
+      const fit = spreadActivityRows(defaultView(bounds, stage, { x: 24, top: 46, bottom: 14 }), bounds, stage);
+      expect(fit.s).toBeGreaterThanOrEqual(1.2);
+      expect(fit.s).toBeLessThanOrEqual(1.25);
+      near(horizontalScale(fit), fit.s);
+      const right = worldToScreen(fit, stage, { x: bounds.x1, y: 0 });
+      expect(right.x).toBeLessThanOrEqual(w - 24);
+      expect(zoomAt(fit, stage, 1.4, right).s).toBeGreaterThanOrEqual(fit.s);
+    }
   });
   it("reserves the upper routing channel while fitting ten Activity rows including the staggered file", () => {
     const bounds = { x0: 0, x1: COL_W * 5 + CARD_W, y0: -26, y1: ROW_H * 9.5 + 26 };

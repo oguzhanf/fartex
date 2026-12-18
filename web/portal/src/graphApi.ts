@@ -73,6 +73,17 @@ export interface GraphProjection {
   recordedAt: string;
 }
 
+export type ReplayQuery = (
+  | { mode: "revision"; knownAt: Revision }
+  | { mode: "incident"; knownAt: Revision; from: string; through: string }
+) & { cursor?: string; limit?: number };
+
+export interface ReplayPage {
+  projection: GraphProjection;
+  unknownTime: readonly GraphAssertion[];
+  nextCursor: string | null;
+}
+
 export interface GraphChanges {
   after: Revision;
   through: Revision;
@@ -87,7 +98,7 @@ export interface GraphChanges {
 }
 
 async function readGraph<T>(
-  caseId: string, route: string, query: GraphQuery | { after: Revision; scope: string }, signal: AbortSignal,
+  caseId: string, route: string, query: GraphQuery | ReplayQuery | { after: Revision; scope: string }, signal: AbortSignal,
 ): Promise<T> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -120,6 +131,16 @@ export async function fetchGraphProjection(caseId: string, query: GraphQuery, si
     throw new ApiError(409, "graph_reset", "The graph revision changed.");
   }
   checkLabels(page.edges);
+  return page;
+}
+
+export async function fetchReplay(caseId: string, query: ReplayQuery, signal: AbortSignal): Promise<ReplayPage> {
+  const page = await readGraph<ReplayPage>(caseId, "replay", query, signal);
+  if (!validRevision(page.projection.revision) || page.projection.revision !== query.knownAt) {
+    throw new ApiError(409, "graph_reset", "Replay checkpoint unavailable.");
+  }
+  checkLabels(page.projection.edges);
+  checkLabels(page.unknownTime);
   return page;
 }
 

@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Operator } from "./api";
-import { Cases } from "./Cases";
 import { isModalOpen, runCommand } from "./commands";
 import { clampPanel, loadPrefs, savePrefs, type LayoutPrefs } from "./layoutPrefs";
 import { createKeymap } from "./keymap";
@@ -16,6 +15,8 @@ import { describeState, fetchStatus, guardOverlap, type StateView, type StatusRe
 import { ErrorLine, NowContext, useTick } from "./ui";
 
 const CaseWorkspace = lazy(() => import("./workspace/CaseWorkspace"));
+const Cases = lazy(() => import("./Cases").then(m => ({ default: m.Cases })));
+const Attention = lazy(() => import("./shell/NeedsAttention"));
 const Palette = lazy(() => import("./shell/Palette"));
 const KeyHelp = lazy(() => import("./shell/KeyHelp"));
 /** The graph demo is in `vite dev` and in a build made with VITE_DEMO=1. A production build has neither the route nor the code. */
@@ -262,7 +263,7 @@ export function App() {
     );
   } else {
     let inner;
-    if (route.name === "cases") inner = <Cases />;
+    if (route.name === "cases") inner = <Suspense fallback={<p role="status">Loading cases…</p>}><Cases /></Suspense>;
     else if (route.name === "case") {
       inner = (
         <Suspense fallback={<p className="ws-message" role="status">Loading the case...</p>}>
@@ -280,7 +281,9 @@ export function App() {
       );
     }
     body = (
-      <AppFrame route={route} heading={pageTitle(route)} operator={operator} view={view} last={last} onSignOut={signOut}>
+      <AppFrame route={route} heading={pageTitle(route)} operator={operator} view={view} last={last} onSignOut={signOut}
+        attention={(route.name === "cases" || route.name === "case") &&
+          <Suspense fallback={null}><Attention key={operator.id} operatorId={operator.id} caseId={route.name === "case" ? route.id : null} /></Suspense>}>
         {logoutError && <ErrorLine message={logoutError} />}
         {inner}
       </AppFrame>

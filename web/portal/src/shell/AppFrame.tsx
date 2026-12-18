@@ -17,11 +17,12 @@ interface Props {
   view: StateView | null;
   last: StatusResponse | null;
   onSignOut: () => void;
+  attention?: ReactNode;
   children: ReactNode;
 }
 
 /** The persistent shell: rail, context bar, canvas and status strip. */
-export function AppFrame({ route, heading, operator, view, last, onSignOut, children }: Props) {
+export function AppFrame({ route, heading, operator, view, last, onSignOut, attention, children }: Props) {
   const { prefs, update } = useLayout();
   const s = useShell();
   const railW = prefs.railCollapsed ? RAIL_NARROW : RAIL_WIDE;
@@ -43,7 +44,9 @@ export function AppFrame({ route, heading, operator, view, last, onSignOut, chil
         onToggle={() => update({ railCollapsed: !prefs.railCollapsed })}
         onSignOut={onSignOut}
       />
-      <ContextBar heading={heading} caseInfo={route.name === "case" ? s.caseInfo : null} strip={s.strip} onPalette={shell.openPalette} />
+      <ContextBar heading={heading} caseInfo={route.name === "case" ? s.caseInfo : null} strip={s.strip} onPalette={shell.openPalette}>
+        {attention}
+      </ContextBar>
       <main className={stale ? "main stale" : "main"} data-tone={stale ? staleTone : undefined} id="main">
         {stale && (
           <div className="stale-label" role="status">

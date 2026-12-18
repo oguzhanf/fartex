@@ -22,10 +22,14 @@ fx() {
 # Read a unique expected digest from the staged release. Verify both the
 # launcher's own entry and the bundle before changing the disposable engine.
 offline_bundle_args() {
-    local dir=$1 version=$2 entry digest
+    local dir=$1 version=$2 entry digest key comment
     local -n result=$3
     local bundle="fartex-bundle-$version-amd64.tar"
     [ -x "$dir/fartex-linux-amd64" ] || return 1
+    key=$(sed -n 's/^public_key=//p' /usr/local/sbin/install.sh) || return 1
+    [ -n "$key" ] || return 1
+    comment=$(minisign -V -Q -m "$dir/SHA256SUMS" -x "$dir/SHA256SUMS.minisig" -P "$key") || return 1
+    [[ "$comment" =~ ^"fartex $version stable "(0|[1-9][0-9]*)" SHA256SUMS"$ ]] || return 1
     for entry in fartex-linux-amd64 "$bundle"; do
         digest=$(awk -v file="$entry" '$2 == file && NF == 2 { print $1 }' "$dir/SHA256SUMS") || return 1
         [[ "$digest" =~ ^[a-fA-F0-9]{64}$ ]] || return 1
@@ -633,24 +637,24 @@ case_bundle() {
     local good=$REL/fartex-bundle-0.1.0-amd64.tar
     local sum; sum=$(sha256sum "$good" | cut -d' ' -f1)
     fx bundle verify "$good" > "$OUT" 2>&1; [ $? = 0 ] && ok "bundle verify accepts the release bundle" || bad "bundle verify" "$(tail -3 "$OUT")"
-    # corrupted: flip one byte in the middle
-    cp "$good" /tmp/corrupt.tar
-    printf '\xff' | dd of=/tmp/corrupt.tar bs=1 seek=3000000 conv=notrunc 2>/dev/null
-    fx install --yes --no-open --bundle /tmp/corrupt.tar --sha256 "$sum" > "$OUT" 2>&1; local rc=$?
+    # Preserve the signed filename and sidecars, then flip one byte.
+    local staged; staged=$(mktemp -d) || return 1
+    cp "$good" "$REL/SHA256SUMS" "$REL/SHA256SUMS.minisig" "$staged/" || { bad "stage signed bundle"; return; }
+    local corrupt="$staged/${good##*/}"
+    printf '\xff' | dd of="$corrupt" bs=1 seek=3000000 conv=notrunc 2>/dev/null
+    fx install --yes --no-open --bundle "$corrupt" --sha256 "$sum" > "$OUT" 2>&1; local rc=$?
     [ "$rc" != 0 ] && in_out 'checksum\|does not match\|refused' && ok "a corrupted bundle is refused before anything is loaded" || bad "corrupted bundle" "rc=$rc $(tail -3 "$OUT")"
     expect_residue_only "machine is clean after the corrupted bundle" "$FAILURE_LOG"
     fx install --yes --no-open --bundle "$good" --sha256 "$(printf '%064d' 0)" > "$OUT" 2>&1; rc=$?
     [ "$rc" != 0 ] && ok "a wrong --sha256 is refused" || bad "a wrong --sha256 is refused"
     expect_residue_only "machine is clean after the wrong checksum" "$FAILURE_LOG"
-    # The unhealthy update fixture has no compiled-in bundle checksum. It
-    # exercises the architecture gate after explicit checksum verification.
-    rm -rf /tmp/wrongarch; mkdir -p /tmp/wrongarch; for s in $(release_services "$REL"); do cp "$REL/images/fartex-$s.tar" "/tmp/wrongarch/fartex-$s.tar"; done
-    local members='['; for s in $(release_services "$REL"); do members="$members{\"name\":\"fartex-$s\",\"ref\":\"fartex-$s:0.1.0\"},"; done
-    printf '%s]' "${members%,}" > /tmp/wrongarch/members.json
-    fx bundle pack --from-dir /tmp/wrongarch --version 0.1.0 --arch arm64 --out /tmp/arm.tar > "$OUT" 2>&1
-    local asum; asum=$(sha256sum /tmp/arm.tar | cut -d' ' -f1)
-    "$REL3/fartex-linux-amd64" install --yes --no-open --bundle /tmp/arm.tar --sha256 "$asum" > "$OUT" 2>&1; rc=$?
-    [ "$rc" != 0 ] && in_out 'the bundle is for arm64 processors' && ok "a bundle for another architecture is refused" || bad "wrong architecture" "rc=$rc $(tail -5 "$OUT")"
+    local arm="$REL/fartex-bundle-0.1.0-arm64.tar"
+    if [ -f "$arm" ]; then
+        fx install --yes --no-open --bundle "$arm" > "$OUT" 2>&1; rc=$?
+        [ "$rc" != 0 ] && in_out 'the bundle is for arm64 processors\|checksum compiled into this release' && ok "a bundle for another architecture is refused" || bad "wrong architecture" "rc=$rc $(tail -5 "$OUT")"
+    else
+        skip "signed arm64 fixture not staged"
+    fi
     expect_residue_only "machine is clean after the wrong architecture" "$FAILURE_LOG"
     # the good bundle with the network unplugged: no registry, no internet
     reset_machine; drop_third
@@ -766,7 +770,7 @@ case_update() {
     all_healthy "$REL2" && ok "healthy on 0.2.0" || bad "healthy on 0.2.0"
     [ -n "$approval_key_before" ] && [ "$(approval_key_hash)" = "$approval_key_before" ] &&
         ok "update keeps the approval key" || bad "update changed or lost the approval key"
-    "$REL2/fartex-linux-amd64" update --yes "${update_args[@]}" > "$OUT" 2>&1; in_out 'nothing to update' && ok "updating again is a no-op" || bad "second update no-op" "$(tail -2 "$OUT")"
+    "$REL2/fartex-linux-amd64" update --yes "${update_args[@]}" > "$OUT" 2>&1; [ $? != 0 ] && in_out 'older or equal' && ok "same version refused" || bad "same version refused" "$(tail -2 "$OUT")"
     "$FARTEX" update --yes "${baseline_args[@]}" > "$OUT" 2>&1; [ $? != 0 ] && in_out 'older' && ok "the older launcher refuses to go back" || bad "downgrade refused" "$(tail -2 "$OUT")"
 }
 
@@ -841,25 +845,21 @@ CONF
 }
 
 
-# The bootstrap against the release folder exactly as scripts/release/build.sh wrote it: no
-# SHA256SUMS.minisig, because the owner's signing key does not exist yet. install.sh downloads
-# that file unconditionally, so this is a finding, not a pass, until the owner signs the release
-# or install.sh skips the signature fetch while its key is the placeholder.
+# Deliberately withhold the detached signature even for a signed release.
 case_bootstrap_unsigned() {
     new_case "bootstrap against a release as built (no SHA256SUMS.minisig)"
     local srv=/srv/rel2x dir=/opt/fxbin2
     rm -rf $srv $dir; mkdir -p $srv/download/0.1.0 $dir
     cp "$REL/fartex-linux-amd64" "$REL/SHA256SUMS" $srv/download/0.1.0/
-    [ ! -e "$REL/SHA256SUMS.minisig" ] || { skip "this release folder has a signature file, so it is not the unsigned case"; return; }
     pkill -f 'httpd -f -p 127.0.0.1:8081' || true
     local httpd="busybox httpd"; busybox --list 2>/dev/null | grep -qx httpd || httpd="busybox-extras httpd"
     ($httpd -f -p 127.0.0.1:8081 -h $srv >/dev/null 2>&1 &)
     sleep 1
     FARTEX_RELEASE_BASE=http://127.0.0.1:8081 FARTEX_INSTALL_DIR=$dir sh /usr/local/sbin/install.sh --version 0.1.0 --yes --no-run > "$OUT" 2>&1; local rc=$?
-    if [ "$rc" = 0 ] && [ -x $dir/fartex ]; then
-        ok "install.sh installs the launcher from an unsigned release"
+    if [ "$rc" = 3 ] && [ ! -e $dir/fartex ] && in_out 'SHA256SUMS.minisig'; then
+        ok "install.sh refuses the missing signature before installing"
     else
-        finding "install.sh cannot bootstrap a release without SHA256SUMS.minisig (exit $rc)" "$(tail -3 "$OUT" | tr '\n' ' ')"
+        bad "install.sh should refuse a missing signature" "rc=$rc"
     fi
     pkill -f 'httpd -f -p 127.0.0.1:8081' || true
     rm -rf $srv $dir
@@ -867,13 +867,11 @@ case_bootstrap_unsigned() {
 
 case_bootstrap() {
     new_case "bootstrap hand-over: scripts/install.sh downloads the launcher, checks it, runs fartex install"
+    [ -s "$REL/SHA256SUMS.minisig" ] || { finding "signed release required for bootstrap hand-over" "missing SHA256SUMS.minisig"; return; }
     local srv=/srv/rel dir=/opt/fxbin
     rm -rf $srv $dir; mkdir -p $srv/download/0.1.0 $dir
     cp "$REL/fartex-linux-amd64" "$REL/SHA256SUMS" $srv/download/0.1.0/
-    # The bootstrap always downloads the signature file. The release is not signed yet (the key is the
-    # owner's), so this is a plain test file that is not a signature; install.sh checks it only when its
-    # own public key is not the placeholder.
-    printf 'untrusted comment: fxie test file, not a signature\n' > $srv/download/0.1.0/SHA256SUMS.minisig
+    cp "$REL/SHA256SUMS.minisig" $srv/download/0.1.0/
     pkill -f 'httpd -f -p 127.0.0.1:8080' || true
     local httpd="busybox httpd"; busybox --list 2>/dev/null | grep -qx httpd || httpd="busybox-extras httpd"
     ($httpd -f -p 127.0.0.1:8080 -h $srv >/dev/null 2>&1 &)

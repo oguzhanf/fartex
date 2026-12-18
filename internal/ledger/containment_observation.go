@@ -155,6 +155,56 @@ func (db *DB) RecordContainmentObservation(ctx context.Context, o c.Observation)
 	return v, nil
 }
 
+// Both individual reads and list pages verify the same signed snapshot.
+// The caller must also compare the typed report to the original JSONB so
+// extra fields or case aliases cannot change custody references.
+type observationSnapshot struct {
+	Facts struct {
+		observationFacts
+		Superseded bool
+	}
+	Raw    json.RawMessage
+	At     *time.Time
+	Digest string
+}
+
+type verifiedObservation struct {
+	snapshot *observationSnapshot
+	intent   c.Intent
+	report   c.Observation
+}
+
+func (s *observationSnapshot) verify(caseID, operationID string) (*verifiedObservation, error) {
+	if s == nil || s.At == nil {
+		return nil, ErrNoContainmentObservation
+	}
+	i, err := s.Facts.intent(operationID)
+	var o c.Observation
+	if err != nil || json.Unmarshal(s.Raw, &o) != nil || o.CaseID != caseID {
+		return nil, reach.ErrContainmentDenied
+	}
+	historical, err := s.Facts.evaluate(i, o, *s.At)
+	if err != nil {
+		return nil, err
+	}
+	h := verdictDigest(historical)
+	if hex.EncodeToString(h[:]) != s.Digest {
+		return nil, reach.ErrContainmentDenied
+	}
+	return &verifiedObservation{s, i, o}, nil
+}
+
+func (o *verifiedObservation) current(stamp time.Time) (c.Verdict, error) {
+	v, err := o.snapshot.Facts.evaluate(o.intent, o.report, stamp)
+	if err == nil && o.snapshot.Facts.Superseded {
+		// A recovery may already have reversed the control. Keep the
+		// signed proof in history and disclose no child details.
+		v = c.Verdict{State: "unknown", Effect: c.CheckUnknown, Coverage: c.CheckUnknown,
+			ResidualAccess: c.CheckUnknown, Gaps: []string{"current_effect_unconfirmed"}}
+	}
+	return v, err
+}
+
 // ContainmentVerdict checks the latest report only. Reproduce the original
 // commitment before evaluating freshness again with the database clock.
 func (db *DB) ContainmentVerdict(ctx context.Context, caseID, operationID, actorID string) (c.Verdict, error) {
@@ -168,37 +218,23 @@ func (db *DB) ContainmentVerdict(ctx context.Context, caseID, operationID, actor
 	}
 	var v c.Verdict
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
-		var facts observationFacts
-		var raw, digest []byte
-		var at *time.Time
+		var snapshot observationSnapshot
+		var digest []byte
 		var stamp time.Time
 		err := tx.QueryRow(ctx, "SELECT * FROM containment_observation_view($1,$2,$3,$4)",
-			caseID, operationID, actorID, token).Scan(&facts, &raw, &at, &digest)
+			caseID, operationID, actorID, token).Scan(&snapshot.Facts, &snapshot.Raw, &snapshot.At, &digest)
 		if err != nil {
 			return err
 		}
-		if at == nil {
-			return ErrNoContainmentObservation
-		}
-		i, err := facts.intent(operationID)
-		var o c.Observation
-		if err != nil || json.Unmarshal(raw, &o) != nil || o.CaseID != caseID {
-			return reach.ErrContainmentDenied
-		}
-		historical, err := facts.evaluate(i, o, *at)
+		snapshot.Digest = hex.EncodeToString(digest)
+		o, err := snapshot.verify(caseID, operationID)
 		if err != nil {
 			return err
 		}
-		h := verdictDigest(historical)
-		if !bytes.Equal(h[:], digest) {
-			return reach.ErrContainmentDenied
-		}
-		// Reject alternate JSON spellings or extra fields, including case
-		// aliases that could make SQL and Go see different custody references.
-		if err = tx.QueryRow(ctx, "SELECT clock_timestamp() WHERE $1::jsonb=$2::jsonb", raw, o).Scan(&stamp); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT clock_timestamp() WHERE $1::jsonb=$2::jsonb", snapshot.Raw, o.report).Scan(&stamp); err != nil {
 			return err
 		}
-		v, err = facts.evaluate(i, o, stamp)
+		v, err = o.current(stamp)
 		return err
 	})
 	if err != nil {

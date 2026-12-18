@@ -1,6 +1,6 @@
 import cytoscape from "cytoscape";
 import type { P } from "./camera";
-import { ARROW } from "./gutter";
+import { ARROW, ARROW_HALF_HEIGHT } from "./gutter";
 
 export interface Dot {
   id: string;
@@ -15,6 +15,7 @@ export interface Dot {
 
 interface Line {
   path: P[];
+  arrowHalfHeight?: number;
   trunk?: P[][];
   color: string;
   pattern: string;
@@ -50,14 +51,14 @@ export function paintLines(ctx: CanvasRenderingContext2D, lines: Line[], ratio: 
   }
   for (const [paths, style] of trunks) stroke(paths, style);
   for (const line of lines) {
-    const { path, trunk } = line;
+    const { path, trunk, arrowHalfHeight = ARROW_HALF_HEIGHT } = line;
     stroke([trunk ? path.slice(-2) : path], line);
     const { x, y } = path[path.length - 1];
     const base = x + (path[path.length - 2].x < x ? -ARROW : ARROW);
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(base, y - 4);
-    ctx.lineTo(base, y + 4);
+    ctx.lineTo(base, y - arrowHalfHeight);
+    ctx.lineTo(base, y + arrowHalfHeight);
     ctx.closePath();
     ctx.fill();
   }
